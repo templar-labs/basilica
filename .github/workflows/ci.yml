@@ -76,6 +76,8 @@ jobs:
           sudo unzip -q -o /tmp/${PROTOC_ZIP} -d /usr/local
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
+      - name: Refresh the apt package index
+        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
@@ -193,6 +195,8 @@ jobs:
           sudo unzip -q -o /tmp/${PROTOC_ZIP} -d /usr/local
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
+      - name: Refresh the apt package index
+        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
@@ -241,6 +245,8 @@ jobs:
           sudo unzip -q -o /tmp/${PROTOC_ZIP} -d /usr/local
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
+      - name: Refresh the apt package index
+        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
@@ -310,6 +316,8 @@ jobs:
           sudo unzip -q -o /tmp/${PROTOC_ZIP} -d /usr/local
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
+      - name: Refresh the apt package index
+        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
@@ -376,6 +384,8 @@ jobs:
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
 
+      - name: Refresh the apt package index
+        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:

@@ -5,7 +5,7 @@ On-demand access to the Basilica GPU cloud — via CLI, Python SDK, and programm
 This repository is the public surface for Basilica users: the `basilica` CLI, the Python and Rust SDKs, and runnable examples.
 
 This distribution is generated from `public/` in the
-[Basilica development monorepo](https://github.com/one-covenant/basilica-backend).
+[Basilica development monorepo](https://github.com/templar-labs/tplr).
 CLI/SDK releases and public issues remain here. Maintainers carry accepted
 community changes into the monorepo before regenerating this public tree;
 see [contributing](.github/CONTRIBUTING.md).
@@ -42,7 +42,9 @@ basilica skills install
 - **Rent GPUs directly** — SSH-accessible machines (secure cloud or community cloud) for training, inference, and interactive work.
 - **Deploy services** — stand up public HTTP endpoints, inference servers (vLLM, SGLang), Tau agents, or custom containers.
 - **Drive it from Python** — provision, monitor, and tear down resources programmatically with the Python SDK.
-- **Fund with TAO** — top up credits directly from a TAO wallet and track deposits.
+- **Fund with a card** — buy credits with `basilica fund --usd 25` or from the Python SDK (0.37.0 or newer), and track payments with `basilica fund list`.
+
+> **TAO deposits are no longer accepted.** Do not send TAO to a Basilica deposit address, including one issued earlier: it will not be credited automatically. Existing credits are not affected.
 
 ## CLI at a glance
 

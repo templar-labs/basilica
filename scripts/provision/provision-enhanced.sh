@@ -24,7 +24,7 @@ rollback() {
     log_error "Deployment failed. Starting rollback..."
     
     if [[ ! -f "$DEPLOYMENT_STATE_FILE" ]]; then
-        log_warn "No deployment state to rollback"
+        log_warning "No deployment state to rollback"
         return
     fi
     
@@ -49,7 +49,7 @@ rollback() {
         esac
     done < <(tac "$DEPLOYMENT_STATE_FILE")
     
-    log_warn "Rollback completed"
+    log_warning "Rollback completed"
 }
 
 # Run pre-flight checks
@@ -89,24 +89,11 @@ generate_configurations() {
     return 0
 }
 
-# Create wallets
-create_wallets() {
-    log_header "Creating development wallets"
-    
-    if ! "$SCRIPT_DIR/wallet-manager.sh" create-all "$ENV"; then
-        log_error "Failed to create wallets"
-        return 1
-    fi
-    
-    record_action "created:wallets"
-    return 0
-}
-
 # Deploy binaries
 deploy_binaries() {
     log_header "Deploying binaries"
     
-    local services=("executor" "miner" "validator")
+    local services=("verifier")
     
     for service in "${services[@]}"; do
         if ! "$SCRIPT_DIR/deploy.sh" "$service" "$ENV"; then
@@ -138,8 +125,7 @@ deploy_service_files() {
 start_services() {
     log_header "Starting services"
     
-    # Start in dependency order
-    local services=("executor" "miner" "validator")
+    local services=("verifier")
     
     for service in "${services[@]}"; do
         log_info "Starting $service..."
@@ -165,7 +151,7 @@ validate_deployment() {
     
     # Check service status
     if ! "$SCRIPT_DIR/service-manager.sh" status "$ENV"; then
-        log_warn "Some services may not be running properly"
+        log_warning "Some services may not be running properly"
     fi
     
     # Run basic connectivity test
@@ -197,29 +183,24 @@ provision_all() {
         return 1
     fi
     
-    # Phase 4: Wallets
-    if ! create_wallets; then
-        return 1
-    fi
-    
-    # Phase 5: Deployment
+    # Phase 4: Deployment
     if ! deploy_binaries; then
         return 1
     fi
     
-    # Phase 6: Service setup
+    # Phase 5: Service setup
     if ! deploy_service_files; then
         return 1
     fi
     
-    # Phase 7: Start services
+    # Phase 6: Start services
     if ! start_services; then
         return 1
     fi
     
-    # Phase 8: Validation
+    # Phase 7: Validation
     if ! validate_deployment; then
-        log_warn "Deployment validation had warnings"
+        log_warning "Deployment validation had warnings"
     fi
     
     local end_time=$(date +%s)
@@ -231,7 +212,7 @@ provision_all() {
     log_info "Next steps:"
     echo "  1. Check service status: ./scripts/basilica.sh manage status"
     echo "  2. View logs: ./scripts/basilica.sh manage logs <service>"
-    echo "  3. For production, replace development wallets with real Bittensor wallets"
+    echo "  3. Create the node SSH CA and set the service tokens: ./scripts/provision/configure.sh keys --env $ENV"
     
     return 0
 }
@@ -255,9 +236,6 @@ main() {
         config)
             generate_configurations
             ;;
-        wallets)
-            create_wallets
-            ;;
         deploy)
             deploy_binaries
             ;;
@@ -278,7 +256,6 @@ Commands:
     servers     Setup servers with dependencies
     build       Build binaries
     config      Generate configurations
-    wallets     Create development wallets
     deploy      Deploy binaries to servers
     services    Deploy and start services
     validate    Validate deployment
@@ -290,7 +267,6 @@ Environment:
 Features:
     - Pre-flight checks before deployment
     - Automatic rollback on failure
-    - Development wallet creation
     - Systemd service management
     - Deployment validation
     

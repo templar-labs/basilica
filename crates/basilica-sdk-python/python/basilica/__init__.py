@@ -30,7 +30,7 @@ Distributed training (NCCL collectives -- DDP, DiLoCo, FSDP):
     >>>
     >>> @basilica.distributed(
     ...     name="dlc-hello",
-    ...     image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+    ...     image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     ...     world_size=WorldSize(min=2, target=2, max=2),
     ...     gpu_count=1,
     ...     gpu_models=["A100"],
@@ -63,6 +63,7 @@ import asyncio
 import os
 import re
 import time
+import uuid
 import warnings
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Literal, Optional, Union
@@ -206,11 +207,17 @@ from .exceptions import (
     DeploymentNotFound,
     DeploymentTimeout,
     DistributedError,
+    InsufficientBalanceError,
     NetworkError,
     QuotaExceeded,
     RateLimitError,
     RendezvousUnavailable,
     ResourceError,
+    SandboxDisconnected,
+    SandboxError,
+    SandboxNotFound,
+    SandboxOperationError,
+    SandboxTimeout,
     SourceError,
     StorageError,
     UDTerminalState,
@@ -461,6 +468,10 @@ def __getattr__(name):
         from basilica.rl import RlNamespace
 
         return RlNamespace
+    if name == "Sandboxes":
+        from basilica.sandbox import Sandboxes
+
+        return Sandboxes
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -469,6 +480,8 @@ __all__ = [
     "BasilicaClient",
     # RL training namespace (client.rl; module: basilica.rl)
     "RlNamespace",
+    # Sandboxes, beta (client.sandboxes; module: basilica.sandbox)
+    "Sandboxes",
     # Decorator API
     "deployment",
     "DeployedFunction",
@@ -494,6 +507,12 @@ __all__ = [
     "NetworkError",
     "RateLimitError",
     "SourceError",
+    "InsufficientBalanceError",
+    "SandboxError",
+    "SandboxNotFound",
+    "SandboxOperationError",
+    "SandboxDisconnected",
+    "SandboxTimeout",
     # Response types
     "HealthCheckResponse",
     "RentalResponse",
@@ -615,6 +634,7 @@ class BasilicaClient:
         self._base_url = base_url
         self._client = _BasilicaClient(base_url, api_key)
         self._rl = None
+        self._sandboxes = None
 
     @property
     def base_url(self) -> str:
@@ -632,6 +652,17 @@ class BasilicaClient:
 
             self._rl = RlNamespace(self._client)
         return self._rl
+
+    @property
+    def sandboxes(self) -> "Sandboxes":
+        """Sandboxes (beta): short-lived isolated containers for agents
+        and RL rollouts. Async methods; ``client.sandboxes.sync`` blocks.
+        See :mod:`basilica.sandbox`."""
+        if self._sandboxes is None:
+            from basilica.sandbox import Sandboxes
+
+            self._sandboxes = Sandboxes(self._client._sandboxes())
+        return self._sandboxes
 
     def _build_deploy_request(
         self,
@@ -1734,7 +1765,9 @@ class BasilicaClient:
         Check API health status.
 
         Returns:
-            HealthCheckResponse with status, version, and validator info
+            HealthCheckResponse with status, version and timestamp. Its
+            healthy_validators and total_validators fields are deprecated and
+            kept only for compatibility: validators no longer exist.
         """
         return self._client.health_check()
 
@@ -1876,7 +1909,19 @@ class BasilicaClient:
         return self._client.get_rental(rental_id_or_name)
 
     def stop_rental(self, rental_id_or_name: str) -> None:
-        """Stop a rental by ID or name."""
+        """Stop a GPU rental by ID or name. Use stop_cpu_rental for a CPU rental.
+
+        Returns None when the rental is not running: it was stopped now, or the
+        API did not find it and none of the account's active rentals is it
+        (already stopped, a retry after a lost response, or a name that never
+        existed).
+
+        Raises:
+            ValueError, PermissionError, ConnectionError or RuntimeError:
+                The stop was refused or failed, or the API did not find the
+                rental and could not confirm that it is gone. The rental may
+                still be running and billing.
+        """
         self._client.stop_rental(rental_id_or_name)
 
     def list_rentals(
@@ -1949,7 +1994,7 @@ class BasilicaClient:
             topology_spread: Topology spread configuration for pod distribution
             health_check: Custom health check configuration (HealthCheckConfig)
             websocket: WebSocket configuration (WebSocketConfig)
-            public_metadata: Enable public metadata enrollment for validator verification
+            public_metadata: Enable public metadata enrollment, so others can verify what the deployment runs
 
         Returns:
             DeploymentResponse with deployment details
@@ -2083,6 +2128,46 @@ class BasilicaClient:
     def list_usage_history(self, limit: int = 50, offset: int = 0) -> Dict[str, Any]:
         """Get usage history for billing."""
         return self._client.list_usage_history(limit, offset)
+
+    def create_card_purchase(
+        self, amount_usd: int, idempotency_key: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Buy credits with a card.
+
+        Nothing is charged until someone opens the returned `checkout_url`
+        and pays there. Credits are added shortly after the purchase is
+        `completed`; poll `get_card_purchase(purchase["id"])` to see that.
+
+        If this call fails or times out, the purchase may still exist. Check
+        `list_card_purchases()` for a `pending` one for the same amount and use
+        its `checkout_url` before you create another.
+
+        Args:
+            amount_usd: Whole US dollars ($10-$5000 per purchase).
+            idempotency_key: Your own key, unique to each purchase. A new one
+                is generated when omitted.
+
+        Returns:
+            Dict with `id`, `checkout_url`, `requested_amount_cents` and
+            `status`.
+        """
+        if isinstance(amount_usd, bool) or not isinstance(amount_usd, int):
+            raise TypeError("amount_usd must be a whole number of US dollars (int)")
+        if amount_usd <= 0:
+            raise ValueError("amount_usd must be positive")
+        if idempotency_key is None:
+            idempotency_key = str(uuid.uuid4())
+        elif isinstance(idempotency_key, str) and not idempotency_key.strip():
+            raise ValueError("idempotency_key must not be empty; omit it to generate one")
+        return self._client.create_card_purchase(amount_usd * 100, idempotency_key)
+
+    def get_card_purchase(self, purchase_id: str) -> Dict[str, Any]:
+        """Get a card purchase; `status` is `pending`, `completed` or `expired`."""
+        return self._client.get_card_purchase(purchase_id)
+
+    def list_card_purchases(self, limit: int = 50, offset: int = 0) -> Dict[str, Any]:
+        """List card purchases under the `purchases` key."""
+        return self._client.list_card_purchases(limit, offset)
 
     # -------------------------------------------------------------------------
     # SSH Key Management Methods
@@ -2866,4 +2951,27 @@ class BasilicaClient:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
             None, lambda: self._client.list_usage_history(limit, offset)
+        )
+
+    async def create_card_purchase_async(
+        self, amount_usd: int, idempotency_key: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Buy credits with a card asynchronously; see `create_card_purchase`."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None, lambda: self.create_card_purchase(amount_usd, idempotency_key)
+        )
+
+    async def get_card_purchase_async(self, purchase_id: str) -> Dict[str, Any]:
+        """Get a card purchase asynchronously."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, self.get_card_purchase, purchase_id)
+
+    async def list_card_purchases_async(
+        self, limit: int = 50, offset: int = 0
+    ) -> Dict[str, Any]:
+        """List card purchases asynchronously."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            None, lambda: self.list_card_purchases(limit, offset)
         )

@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Main error type for the Basilica SDK
+///
+/// New variants may be added in a minor release; match with a wildcard arm.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ApiError {
     /// HTTP client error
     #[error("HTTP client error: {0}")]
@@ -54,10 +57,6 @@ pub enum ApiError {
     #[error("Request timeout")]
     Timeout,
 
-    /// Validator communication error
-    #[error("Validator communication error: {message}")]
-    ValidatorCommunication { message: String },
-
     /// Quota exceeded error
     #[error("Quota exceeded: {message}")]
     QuotaExceeded { message: String },
@@ -65,6 +64,46 @@ pub enum ApiError {
     /// Generic API response error with status code
     #[error("API error ({status}): {message}")]
     ApiResponse { status: u16, message: String },
+
+    /// HTTP 402: the account balance does not cover the request.
+    #[error("Insufficient balance: {message}")]
+    InsufficientBalance { message: String },
+
+    /// A sandbox route (`/v1/sandboxes`) answered with its error envelope
+    /// `{"error":{"code","message","request_id"}}`. `insufficient_balance`
+    /// maps to [`ApiError::InsufficientBalance`] instead.
+    #[error("Sandbox API error ({status} {}): {message} (request id {request_id})", code_str(*.code))]
+    Sandbox {
+        status: u16,
+        code: SandboxErrorCode,
+        message: String,
+        request_id: String,
+    },
+}
+
+/// The `code` of a sandbox API error envelope. Codes this SDK does not know
+/// parse as [`SandboxErrorCode::Unknown`].
+pub use basilica_protocol::sandbox::rest::ErrorCode as SandboxErrorCode;
+
+/// The wire string of a sandbox error code (`"quota_exceeded"`).
+pub fn code_str(code: SandboxErrorCode) -> &'static str {
+    match code {
+        SandboxErrorCode::InvalidRequest => "invalid_request",
+        SandboxErrorCode::ImageNotAllowed => "image_not_allowed",
+        SandboxErrorCode::QuotaExceeded => "quota_exceeded",
+        SandboxErrorCode::RateLimited => "rate_limited",
+        SandboxErrorCode::InsufficientBalance => "insufficient_balance",
+        SandboxErrorCode::NotFound => "not_found",
+        SandboxErrorCode::Forbidden => "forbidden",
+        SandboxErrorCode::Conflict => "conflict",
+        SandboxErrorCode::SandboxClusterUnavailable => "sandbox_cluster_unavailable",
+        SandboxErrorCode::BillingUnavailable => "billing_unavailable",
+        SandboxErrorCode::SandboxesDisabled => "sandboxes_disabled",
+        SandboxErrorCode::Unauthorized => "unauthorized",
+        SandboxErrorCode::TokenExpired => "token_expired",
+        SandboxErrorCode::Internal => "internal",
+        _ => "unknown",
+    }
 }
 
 /// Result type alias
@@ -86,9 +125,10 @@ impl ApiError {
             ApiError::Internal { .. } => "BASILICA_API_INTERNAL_ERROR",
             ApiError::ServiceUnavailable => "BASILICA_API_SERVICE_UNAVAILABLE",
             ApiError::Timeout => "BASILICA_API_TIMEOUT",
-            ApiError::ValidatorCommunication { .. } => "BASILICA_API_VALIDATOR_COMM_ERROR",
             ApiError::QuotaExceeded { .. } => "BASILICA_API_QUOTA_EXCEEDED",
             ApiError::ApiResponse { .. } => "BASILICA_API_RESPONSE_ERROR",
+            ApiError::InsufficientBalance { .. } => "BASILICA_API_INSUFFICIENT_BALANCE",
+            ApiError::Sandbox { .. } => "BASILICA_API_SANDBOX_ERROR",
         }
     }
 
@@ -97,9 +137,14 @@ impl ApiError {
         matches!(
             self,
             ApiError::HttpClient(_)
-                | ApiError::ValidatorCommunication { .. }
                 | ApiError::Timeout
                 | ApiError::ServiceUnavailable
+                | ApiError::Sandbox {
+                    code: SandboxErrorCode::RateLimited
+                        | SandboxErrorCode::SandboxClusterUnavailable
+                        | SandboxErrorCode::BillingUnavailable,
+                    ..
+                }
         )
     }
 
@@ -116,7 +161,8 @@ impl ApiError {
                 | ApiError::BadRequest { .. }
                 | ApiError::Conflict { .. }
                 | ApiError::QuotaExceeded { .. }
-        )
+                | ApiError::InsufficientBalance { .. }
+        ) || matches!(self, ApiError::Sandbox { status, .. } if (400..500).contains(status))
     }
 }
 

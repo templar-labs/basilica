@@ -13,13 +13,15 @@ Start here:
 Use these repo-local skills for agent work:
 
 - [Account operations](.claude/skills/basilica-account-ops/SKILL.md)
-  - login, device-code auth, API tokens, balance, TAO funding, deposit tracking
+  - login, device-code auth, API tokens, balance, card funding, payment history
 - [Rentals operations](.claude/skills/basilica-rentals-ops/SKILL.md)
   - machine discovery, SSH keys, direct rentals, volumes, copy/exec/ssh, teardown
 - [Serverless operations](.claude/skills/basilica-serverless-ops/SKILL.md)
   - `basilica deploy`, `summon`, vLLM, SGLang, Tau, scale/logs/share-token
 - [SDK operations](.claude/skills/basilica-sdk-ops/SKILL.md)
   - Python automation, SDK caveats, blocking deploy semantics, low-level API gaps
+- [Sandbox operations (beta)](.claude/skills/basilica-sandbox-ops/SKILL.md)
+  - isolated sandboxes for agent tool calls and RL rollouts: `basilica sandbox`, `client.sandboxes`, cleanup by job id
 
 For a single end-to-end playbook with copyable flows, use:
 
@@ -30,10 +32,11 @@ For a single end-to-end playbook with copyable flows, use:
 
 If the request is about:
 
-- account setup, credits, deposits, or top-up: use `basilica-account-ops`
+- account setup, credits, card funding, or top-up: use `basilica-account-ops`
 - direct GPU/CPU machines, SSH access, training boxes, or persistent rented hosts: use `basilica-rentals-ops`
 - HTTP services, inference endpoints, public URLs, or self-hosted apps: use `basilica-serverless-ops`
 - Python code, notebooks, scripts, CI automation, or typed programmatic access: use `basilica-sdk-ops`
+- running untrusted or agent-generated code in an isolated, short-lived container (agent tools, RL rollouts, test runs): use `basilica-sandbox-ops` (beta; see `docs/sandboxes.md`)
 - distributed PyTorch / NCCL collective workloads (DDP, DiLoCo, FSDP), multi-rank training with `torch.distributed`: use the `@basilica.distributed` SDK surface (see "Distributed Training" below)
 
 ## Distributed Training
@@ -49,7 +52,7 @@ from basilica import ProviderFilter, WorldSize
 
 @basilica.distributed(
     name="dlc-...",
-    image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+    image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=4, max=4),
     gpu_count=1,
     gpu_models=["A100"],
@@ -76,7 +79,7 @@ and `basilica.distributed(...)` returns a `DistributedTraining` directly
 ```python
 training = basilica.distributed(
     name="dlc-byo-launcher",
-    image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+    image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     command=[
         "torchrun",
         "--rdzv-backend=etcd",
@@ -120,8 +123,8 @@ Rules:
   mid-run scale), `examples/22_distributed_with_bench.py` (bench-result
   inspection + JSON dump).
 - User-facing runbooks in the backend repository:
-  [distributed NCCL](https://github.com/one-covenant/basilica-backend/blob/main/docs/runbooks/USER-RUNBOOK-DISTRIBUTED-NCCL.md) and
-  [bring your own trainer image](https://github.com/one-covenant/basilica-backend/blob/main/docs/runbooks/BRINGING-YOUR-OWN-TRAINER-IMAGE.md).
+  [distributed NCCL](https://github.com/templar-labs/tplr/blob/main/docs/runbooks/USER-RUNBOOK-DISTRIBUTED-NCCL.md) and
+  [bring your own trainer image](https://github.com/templar-labs/tplr/blob/main/docs/runbooks/BRINGING-YOUR-OWN-TRAINER-IMAGE.md).
 
 ## Canonical Agent Rules
 
@@ -167,7 +170,7 @@ Do not create chargeable resources unless the user asked for it. These usually i
 Safe read-mostly operations include:
 
 - `basilica balance`
-- `basilica fund`
+- `basilica fund --usd <amount>` (creates a checkout; nothing is charged until someone pays it)
 - `basilica fund list`
 - `basilica ls`
 - `basilica ps`
@@ -200,9 +203,9 @@ Be careful with stale examples in old docs or transcripts.
 
 ### 7. Know the current gaps
 
-- CLI exposes balance + deposit flows, but not a rich spend-history surface
-- SDK exposes balance + usage history, but does not cleanly expose the full deposit-account flow in the public Python wrapper
-- for deposit address creation/history, prefer the CLI
+- CLI exposes balance + card funding, but not a rich spend-history surface
+- Python SDK exposes balance, usage history and card purchases (`create_card_purchase`, `get_card_purchase`, `list_card_purchases`). The card methods need basilica-sdk 0.37.0 or newer; before that, use `basilica fund --usd <amount>`
+- TAO deposits are no longer accepted: never direct a user to send TAO
 
 ## Repo Pointers
 

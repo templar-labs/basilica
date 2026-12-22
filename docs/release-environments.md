@@ -16,7 +16,7 @@ restrictions.
 
 ## Required GitHub-side setup
 
-Go to **Settings → Environments** in the `one-covenant/basilica` repo and for
+Go to **Settings → Environments** in the `templar-labs/basilica` repo and for
 each of `cli-release` and `pypi`:
 
 1. **Add protection rule: Required reviewers.** Add the maintainers who should

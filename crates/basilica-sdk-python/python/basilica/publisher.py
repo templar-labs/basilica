@@ -39,9 +39,10 @@ import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Optional, Tuple, Union
+from typing import Any, Callable, Iterable, Iterator, Optional, Sequence, Tuple, Union
 
-from basilica._retry import backoff_s, call_with_retry
+from basilica import _multipart
+from basilica._retry import call_with_retry
 from basilica.exceptions import BasilicaError
 
 _log = logging.getLogger(__name__)
@@ -54,11 +55,22 @@ _REV_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789._-")
 #: parent-first, so unbounded patch chains make late-join cost unbounded.
 DEFAULT_ANCHOR_EVERY = 30
 
-#: Multipart part size for artifact uploads (see ``_upload``).
+#: Multipart part size for artifact uploads (see ``_upload``); larger when a
+#: file would need more than ``UPLOAD_MAX_PARTS`` parts.
 UPLOAD_PART_SIZE = 64 * 2**20
-#: Read timeout for store calls: a large multipart completion can take
-#: minutes, and botocore's 60 s default retried completions that had landed.
+#: Most parts one multipart upload may have (S3 and R2).
+UPLOAD_MAX_PARTS = 10_000
+#: Read timeout for CompleteMultipartUpload only: a large multipart
+#: completion can take minutes, and botocore's 60 s default retried
+#: completions that had landed.
 UPLOAD_READ_TIMEOUT_S = 900
+#: Read timeout for every other store request (each part, ListParts, HEAD,
+#: abort): a request on a connection that died during a network outage fails
+#: after this long instead of the completion's 900 s, so the upload resumes
+#: soon after the network is back. The timeout is per socket operation, so a
+#: slow but live link does not trip it.
+UPLOAD_PART_TIMEOUT_ENV = "BASILICA_UPLOAD_PART_TIMEOUT_S"
+DEFAULT_UPLOAD_PART_TIMEOUT_S = 60
 #: Slack when comparing the store's LastModified with the local clock.
 UPLOAD_CLOCK_SKEW_S = 300
 #: Connect timeout for store calls: a laptop on a slow link can take a few
@@ -70,12 +82,26 @@ UPLOAD_CONNECT_TIMEOUT_S = 30
 #: 64 MiB part, not the upload.
 UPLOAD_MAX_ATTEMPTS_ENV = "BASILICA_UPLOAD_MAX_ATTEMPTS"
 DEFAULT_UPLOAD_MAX_ATTEMPTS = 10
-#: Whole-upload restarts once a request has used up its attempts (a network
-#: outage longer than the per-request backoff, or the store refusing a
-#: multipart completion with InvalidPart for parts it accepted). The failed
-#: multipart upload is aborted first; the restart uploads from the start.
+#: Upload rounds without progress before a transient failure may give up.
+#: A round ends when a request has used up its attempts (a network outage
+#: longer than the per-request backoff, or the store refusing a completion
+#: with InvalidPart); the next round resumes the SAME multipart upload and
+#: sends only the parts the store does not hold. A round that gets a new part
+#: into the bucket resets the count.
 UPLOAD_RESTARTS_ENV = "BASILICA_UPLOAD_RESTARTS"
 DEFAULT_UPLOAD_RESTARTS = 3
+#: Seconds without a new part in the bucket before a transient failure may
+#: give up. The upload gives up only when BOTH this and the restarts are
+#: spent, so it rides out a network outage of up to this long. 0 gives the
+#: count-only rule.
+UPLOAD_STALL_ENV = "BASILICA_UPLOAD_STALL_S"
+DEFAULT_UPLOAD_STALL_S = 1800
+#: Parts uploaded at once (worker threads); memory is this many parts.
+UPLOAD_CONCURRENCY_ENV = "BASILICA_UPLOAD_CONCURRENCY"
+DEFAULT_UPLOAD_CONCURRENCY = 10
+#: Send Content-MD5 with every part and object (the store checks the bytes).
+#: Set 0 to turn it off.
+UPLOAD_CONTENT_MD5_ENV = "BASILICA_UPLOAD_CONTENT_MD5"
 #: Error text of store failures that a fresh upload can get past.
 _TRANSIENT_UPLOAD_MARKERS = (
     "InvalidPart",
@@ -100,10 +126,13 @@ _TRANSIENT_UPLOAD_MARKERS = (
 ENCODE_THREADS_ENV = "BASILICA_PUBLISH_ENCODE_THREADS"
 DEFAULT_ENCODE_THREADS = 1
 
-#: Per-tensor encode workers (diff, index encoding, digest release the GIL).
-#: 1 encodes serially on the calling thread.
+#: Per-tensor encode workers (the NaN/Inf check, diff, index encoding and
+#: digest release the GIL). 1 encodes serially on the calling thread. The
+#: default grows with the host: 4 up to 39 cores, one per 8 cores above,
+#: at most 16 (a 125B patch on a 120-core trainer host: 15). Each worker
+#: holds a few temporaries of the tensor it encodes.
 ENCODE_WORKERS_ENV = "BASILICA_PUBLISH_ENCODE_WORKERS"
-DEFAULT_ENCODE_WORKERS = 4
+DEFAULT_ENCODE_WORKERS = min(16, max(4, (os.cpu_count() or 4) // 8))
 
 #: PULSE patch format the publisher emits: 1 (C2.4), 2 (#2156: rice-gap
 #: indices and zigzag-delta values, about half the bytes of v1) or 3 (v2 with
@@ -174,6 +203,42 @@ def _rejection_from_session(core: Any, session: str, revision: str):
     return None
 
 
+class RelayUnavailable(BasilicaError):
+    """The policy's relay is not running, so no replica can load weights.
+
+    Replicas fetch every revision through a small per-policy relay. When the
+    platform cannot run it (no capacity is the usual cause), a revision stays
+    ``Validated`` or ``Loading`` however long the trainer waits. Nothing is
+    wrong with the published weights: retry later, or ask the Basilica team.
+    ``reason`` is the session condition's token (``RelayUnschedulable`` or
+    ``RelayNotReady``) and ``detail`` its text."""
+
+    def __init__(self, message: str, *, reason: Optional[str] = None, detail: Optional[str] = None):
+        super().__init__(message)
+        self.reason = reason
+        self.detail = detail
+
+
+#: Seconds between reads of the session's ``Relay`` condition while a
+#: revision waits, and how long that condition must hold before the wait
+#: gives up (a relay normally runs within seconds).
+RELAY_CHECK_EVERY_S = 15.0
+RELAY_TIMEOUT_S = 300.0
+
+
+def _relay_condition_from_session(core: Any, session: str):
+    """(reason, message) of the session's ``Relay`` condition, or None.
+    Best effort: any read or parse failure is None (the wait goes on)."""
+    try:
+        conditions = json.loads(core.rl_get_session(session)).get("conditions") or []
+    except Exception:  # noqa: BLE001 - advisory read
+        return None
+    for c in conditions:
+        if c.get("type") == "Relay":
+            return c.get("reason"), c.get("message") or ""
+    return None
+
+
 class RevisionSuperseded(BasilicaError):
     """A newer revision went Active while this one was loading.
 
@@ -190,6 +255,51 @@ class PublishError(BasilicaError):
     """
 
 
+#: Error text on a 400 refusal that does not prove the revision is unrecorded
+#: (publish finding F1): an API without idempotent replay answers "already
+#: exists" after a lost 201, and an older API answering 400 on an rv race says
+#: "concurrent publish detected" (which may have lost to an earlier attempt of
+#: the same revision). Keep the uploaded object in both cases.
+_UNSETTLED_REFUSAL = re.compile(
+    r"already exists|concurrent publish detected",
+    re.IGNORECASE,
+)
+
+#: Error text of a 409 optimistic-concurrency conflict on revision registration
+#: (publish finding F3: concurrent operator/replica status writes bumped the
+#: RLPolicy resourceVersion). Nothing was recorded by the conflicting request
+#: and the API replays identical manifests, so repeating the POST is safe.
+_REGISTER_CONFLICT = re.compile(
+    r"concurrent publish detected",
+    re.IGNORECASE,
+)
+
+#: Bounded retries for 409 concurrent-publish conflicts inside ``_register``.
+REGISTER_CONFLICT_RETRIES_ENV = "BASILICA_REGISTER_CONFLICT_RETRIES"
+DEFAULT_REGISTER_CONFLICT_RETRIES = 4
+REGISTER_CONFLICT_BACKOFF_S = 0.25
+
+
+def _register_refused(exc: BaseException) -> bool:
+    """Whether a failed ``_register`` proved the server refused the manifest
+    without recording it (publish finding F1).
+
+    Only a 400 (mapped by the core to ``ValueError``) proves refusal; a
+    timeout (``ConnectionError``), 5xx or 409 (``RuntimeError``), or an
+    unparseable 2xx body (``json.JSONDecodeError``, a ``ValueError`` subclass)
+    leaves the commit unsettled, so the uploaded artifact stays in the bucket.
+    """
+    if not isinstance(exc, ValueError) or isinstance(exc, json.JSONDecodeError):
+        return False
+    return _UNSETTLED_REFUSAL.search(str(exc)) is None
+
+
+def _is_register_conflict(exc: BaseException) -> bool:
+    """Whether ``exc`` is a retryable 409 concurrent-publish conflict from
+    ``rl_create_revision`` (publish finding F3)."""
+    return isinstance(exc, RuntimeError) and _REGISTER_CONFLICT.search(str(exc)) is not None
+
+
 class NonFiniteWeights(BasilicaError, ValueError):
     """The state handed to ``publish`` contains NaN or Inf values.
 
@@ -202,6 +312,37 @@ class NonFiniteWeights(BasilicaError, ValueError):
     """
 
 
+#: IEEE layouts whose non-finite values are exactly the all-ones exponent:
+#: (unsigned view of the same width, exponent mask). BF16 has no numpy dtype,
+#: so it is matched by its torch dtype name.
+_EXPONENT_MASKS = {
+    "bfloat16": ("<u2", 0x7F80),
+    "float16": ("<u2", 0x7C00),
+    "float32": ("<u4", 0x7F800000),
+    "float64": ("<u8", 0x7FF0000000000000),
+}
+#: Cells per slice of the bit test: bounds its temporaries (two arrays of
+#: the slice) on multi-GB tensors.
+_NON_FINITE_SLICE = 1 << 26
+
+
+def _count_non_finite_bits(cells: Any, mask: int) -> int:
+    """Count cells whose exponent bits are all ones (NaN or Inf), slice by slice.
+
+    One pass of integer ufuncs, which release the GIL: about 25 times faster
+    than torch's isfinite on a single BF16 thread, which the publisher's
+    encode scope runs with (2026-11-24: 360 GB took about 20 of the 43 min
+    of a Qwen3.8-Flash-Next patch publish)."""
+    import numpy as np  # noqa: PLC0415
+
+    m = cells.dtype.type(mask)
+    bad = 0
+    for start in range(0, cells.size, _NON_FINITE_SLICE):
+        part = cells[start : start + _NON_FINITE_SLICE]
+        bad += int(np.count_nonzero(np.bitwise_and(part, m) == m))
+    return bad
+
+
 def _count_non_finite(tensor: Any) -> Tuple[int, int]:
     """(non-finite count, element count) for a floating or complex tensor
     or array; (0, n) for anything that cannot hold NaN/Inf."""
@@ -211,6 +352,14 @@ def _count_non_finite(tensor: Any) -> Tuple[int, int]:
         if isinstance(tensor, torch.Tensor):
             if not (tensor.is_floating_point() or tensor.is_complex()):
                 return 0, tensor.numel()
+            layout = _EXPONENT_MASKS.get(str(tensor.dtype).removeprefix("torch."))
+            if layout is not None and tensor.device.type == "cpu":
+                import numpy as np  # noqa: PLC0415
+
+                flat = tensor.detach().contiguous().reshape(-1)
+                int_dtype = {2: torch.int16, 4: torch.int32, 8: torch.int64}[flat.element_size()]
+                cells = flat.view(int_dtype).numpy().view(np.dtype(layout[0]))
+                return _count_non_finite_bits(cells, layout[1]), tensor.numel()
             return int((~torch.isfinite(tensor)).sum()), tensor.numel()
     except ImportError:
         pass
@@ -219,7 +368,22 @@ def _count_non_finite(tensor: Any) -> Tuple[int, int]:
     arr = np.asarray(tensor)
     if not np.issubdtype(arr.dtype, np.inexact):
         return 0, arr.size
+    layout = _EXPONENT_MASKS.get(arr.dtype.name) if arr.dtype.byteorder in ("=", "<", "|") else None
+    if layout is not None:
+        cells = np.ascontiguousarray(arr).reshape(-1).view(np.dtype(layout[0]))
+        return _count_non_finite_bits(cells, layout[1]), arr.size
     return int((~np.isfinite(arr)).sum()), arr.size
+
+
+def _non_finite_check(revision: str) -> Callable[[str, Any], None]:
+    """``_refuse_non_finite`` for one tensor: encode_step's per-tensor check."""
+
+    def check(name: str, tensor: Any) -> None:
+        bad, total = _count_non_finite(tensor)
+        if bad:
+            raise _non_finite_error(name, bad, total, revision)
+
+    return check
 
 
 def _refuse_non_finite(
@@ -232,13 +396,17 @@ def _refuse_non_finite(
     for name, tensor in named:
         bad, total = _count_non_finite(tensor)
         if bad:
-            raise NonFiniteWeights(
-                f"refusing to publish revision {revision!r}: tensor {name!r} has "
-                f"{bad} NaN/Inf value(s) of {total}. Nothing was uploaded and the "
-                "handle is unchanged; check the training step that produced it "
-                "(a non-finite loss or gradient norm)."
-            )
+            raise _non_finite_error(name, bad, total, revision)
         yield name, tensor
+
+
+def _non_finite_error(name: str, bad: int, total: int, revision: str) -> "NonFiniteWeights":
+    return NonFiniteWeights(
+        f"refusing to publish revision {revision!r}: tensor {name!r} has "
+        f"{bad} NaN/Inf value(s) of {total}. Nothing was uploaded and the "
+        "handle is unchanged; check the training step that produced it "
+        "(a non-finite loss or gradient norm)."
+    )
 
 
 def _env_int(name: str, default: int, minimum: int) -> int:
@@ -470,9 +638,48 @@ class PolicyStorage:
     secret_access_key: Optional[str] = None
     backend: str = "r2"
     addressing: Optional[str] = None
+    payload_signing: bool = False
 
     def __post_init__(self) -> None:
         check_storage(self.backend, self.endpoint, self.region, self.addressing)
+
+    @classmethod
+    def from_managed_policy(cls, policy_response: Any) -> "PolicyStorage":
+        """Build upload coordinates from a managed-relay ``create_policy`` response.
+
+        Accepts either the full dict returned by
+        ``client.rl.create_policy(..., storage_mode="managed")`` (which carries a
+        ``"storage"`` block) or the inner ``storage`` dict directly.
+        """
+        if not isinstance(policy_response, dict):
+            raise ValueError(
+                "policy_response must be a dict returned by create_policy(..., storage_mode='managed')"
+            )
+        storage = policy_response.get("storage") if "storage" in policy_response else policy_response
+        if not isinstance(storage, dict):
+            raise ValueError(
+                "policy_response does not contain a managed 'storage' block "
+                "(only returned once when storage_mode='managed')"
+            )
+        missing = [
+            key
+            for key in ("endpoint", "bucket", "accessKeyId", "secretAccessKey")
+            if not isinstance(storage.get(key), str) or not storage[key].strip()
+        ]
+        if missing:
+            raise ValueError(
+                f"managed storage block is missing required field(s): {', '.join(missing)}"
+            )
+        return cls(
+            bucket=storage["bucket"],
+            endpoint=storage["endpoint"],
+            region="auto",
+            access_key_id=storage["accessKeyId"],
+            secret_access_key=storage["secretAccessKey"],
+            backend="s3-compatible",
+            addressing="path",
+            payload_signing=True,
+        )
 
     def effective_region(self) -> Optional[str]:
         """Region for the upload client. ``None`` leaves boto3's own
@@ -527,6 +734,13 @@ class RlPolicyHandle:
     promotes to an anchor. The handle learns of the rejection from
     ``wait_until_active``, or, before encoding a patch, from one status read
     of the parent when the parent was not yet seen Active.
+
+    Base match (``base_match=True`` or BASILICA_RL_BASE_MATCH=1, #2931): when
+    a fresh handle's first anchor is exactly the policy's pinned base, as
+    found in this machine's Hugging Face cache, the handle publishes a small
+    base descriptor instead of the full file and the session builds the
+    weights from its own copy of the base. If the fleet rejects it, the next
+    publish is a full anchor.
     """
 
     def __init__(
@@ -537,6 +751,8 @@ class RlPolicyHandle:
         storage: PolicyStorage,
         anchor_every: int = DEFAULT_ANCHOR_EVERY,
         work_dir: Optional[Union[str, Path]] = None,
+        base_match: Optional[bool] = None,
+        base_exclude_prefixes: Sequence[str] = (),
     ):
         if anchor_every < 1:
             raise ValueError("anchor_every must be >= 1")
@@ -557,11 +773,21 @@ class RlPolicyHandle:
         self._effective_prefix: str = meta["effectivePrefix"]
         self._repo: str = meta["repo"]
         self._commit: str = meta["commit"]
+        # Step-0 base match (#2931): off unless asked for (``base_match`` or
+        # BASILICA_RL_BASE_MATCH=1), since a session image without descriptor
+        # support refuses the descriptor and the run then re-anchors.
+        if base_match is None:
+            base_match = os.environ.get("BASILICA_RL_BASE_MATCH", "").strip().lower() in ("1", "true", "yes")
+        self._base_match = bool(base_match)
+        self._base_exclude_prefixes: Tuple[str, ...] = tuple(sorted({p for p in base_exclude_prefixes if p}))
         # One publish at a time: the diff base + step counter + staged
         # commit/rollback pair are a single unit of state; interleaved
         # publishes could roll back each other's staged encode.
         self._lock = threading.Lock()
         self._s3 = None  # lazy, cached across uploads (connection pool)
+        # Keys whose sweep of leftover multipart uploads failed (the network
+        # was down); swept again before the next upload.
+        self._cleanup_debt: set = set()
         # Publishing state — all of it advances ONLY on registry-accepted
         # publishes (H1).
         self._snapshot = None  # last-published Snapshot (the diff base)
@@ -585,63 +811,103 @@ class RlPolicyHandle:
     def _artifact_key(self, revision: str, filename: str) -> str:
         return f"{self._effective_prefix}{revision}/{filename}"
 
-    def _s3_client(self):
-        """The upload client, built once and reused: publishes are frequent
-        (every training step in the tightest loop) and rebuilding the client
-        re-resolves credentials and discards the connection pool."""
-        if self._s3 is None:
-            from botocore.config import Config  # noqa: PLC0415
+    def _new_s3_client(self, read_timeout: float):
+        """An upload client with this handle's storage settings."""
+        from botocore.config import Config  # noqa: PLC0415
 
-            # Only set an addressing style when the backend (or the caller)
-            # names one: R2 without an override builds the same client as
-            # before this option existed.
-            addressing = self._storage.effective_addressing()
-            extra = {"s3": {"addressing_style": addressing}} if addressing else {}
-            self._s3 = _boto3().client(
-                "s3",
-                endpoint_url=self._storage.endpoint or None,
-                region_name=self._storage.effective_region(),
-                aws_access_key_id=self._storage.access_key_id,
-                aws_secret_access_key=self._storage.secret_access_key,
-                # boto3 >= 1.36 attaches integrity checksums by default
-                # (request_checksum_calculation="when_supported"), which R2
-                # and other S3-compatible stores reject on multipart
-                # completion with InvalidPart — the anchor upload is always
-                # multipart at model scale. Only add checksums when the
-                # operation requires them: correct against AWS S3, compatible
-                # with R2. These Config keys exist in the botocore versions
-                # (>= 1.36) that have the default, so no version guard is
-                # needed for the publisher extra's pinned boto3.
-                config=Config(
-                    request_checksum_calculation="when_required",
-                    response_checksum_validation="when_required",
-                    # Completing a multipart upload of a large anchor can
-                    # take the store over a minute; the 60 s default made
-                    # botocore retry a completion that had already landed.
-                    read_timeout=UPLOAD_READ_TIMEOUT_S,
-                    connect_timeout=UPLOAD_CONNECT_TIMEOUT_S,
-                    # Retry dropped connections, timeouts and 5xx per
-                    # request (per multipart part), with backoff; the
-                    # legacy default gave up after a few quick tries.
-                    retries={
-                        "mode": "standard",
-                        "total_max_attempts": _env_int(
-                            UPLOAD_MAX_ATTEMPTS_ENV, DEFAULT_UPLOAD_MAX_ATTEMPTS, 1
-                        ),
-                    },
-                    **extra,
-                ),
+        # Only set an addressing style when the backend (or the caller)
+        # names one: R2 without an override builds the same client as
+        # before this option existed. Managed Relay (and opt-in callers)
+        # enable SigV4 payload signing so HTTPS PutObject/UploadPart calls
+        # with Content-MD5 send a real SHA-256 x-amz-content-sha256 header
+        # instead of UNSIGNED-PAYLOAD (required by s3-forward SPEC S4.2).
+        addressing = self._storage.effective_addressing()
+        s3_cfg: dict[str, Any] = {}
+        if addressing:
+            s3_cfg["addressing_style"] = addressing
+        if self._storage.payload_signing:
+            s3_cfg["payload_signing_enabled"] = True
+        extra = {"s3": s3_cfg} if s3_cfg else {}
+        return _boto3().client(
+            "s3",
+            endpoint_url=self._storage.endpoint or None,
+            region_name=self._storage.effective_region(),
+            aws_access_key_id=self._storage.access_key_id,
+            aws_secret_access_key=self._storage.secret_access_key,
+            # boto3 >= 1.36 attaches integrity checksums by default
+            # (request_checksum_calculation="when_supported"), which R2
+            # and other S3-compatible stores reject on multipart
+            # completion with InvalidPart, and the anchor upload is always
+            # multipart at model scale. Only add checksums when the
+            # operation requires them: correct against AWS S3, compatible
+            # with R2. These Config keys exist in the botocore versions
+            # (>= 1.36) that have the default, so no version guard is
+            # needed for the publisher extra's pinned boto3.
+            config=Config(
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+                read_timeout=read_timeout,
+                connect_timeout=UPLOAD_CONNECT_TIMEOUT_S,
+                # Retry dropped connections, timeouts and 5xx per
+                # request (per multipart part), with backoff; the
+                # legacy default gave up after a few quick tries.
+                retries={
+                    "mode": "standard",
+                    "total_max_attempts": _env_int(
+                        UPLOAD_MAX_ATTEMPTS_ENV, DEFAULT_UPLOAD_MAX_ATTEMPTS, 1
+                    ),
+                },
+                **extra,
+            ),
+        )
+
+    def _s3_client(self):
+        """The upload client for every request except the multipart
+        completion, built once and reused: publishes are frequent (every
+        training step in the tightest loop) and rebuilding the client
+        re-resolves credentials and discards the connection pool. Its read
+        timeout is short (``BASILICA_UPLOAD_PART_TIMEOUT_S``), so a request on
+        a connection that died fails fast."""
+        if self._s3 is None:
+            self._s3 = self._new_s3_client(
+                _env_int(UPLOAD_PART_TIMEOUT_ENV, DEFAULT_UPLOAD_PART_TIMEOUT_S, 5)
             )
         return self._s3
+
+    def _s3_complete_client(self):
+        """The client for CompleteMultipartUpload: the long read timeout
+        (``UPLOAD_READ_TIMEOUT_S``), built for each completion so it never
+        goes out on a pooled connection that died while idle."""
+        return self._new_s3_client(UPLOAD_READ_TIMEOUT_S)
+
+    def _pay_cleanup_debt(self) -> None:
+        """Sweep the keys whose earlier sweep failed (best effort)."""
+        for key in sorted(self._cleanup_debt):
+            try:
+                _multipart.sweep(self._s3_client(), self._storage.bucket, key)
+            except Exception as e:  # noqa: BLE001 - retried before the next upload
+                _log.warning("cleanup of multipart uploads of %s failed again (%s)", key, e)
+            else:
+                self._cleanup_debt.discard(key)
 
     def _upload(self, key: str, path: Path) -> str:
         """PUT the file to the customer bucket; returns the s3:// URI.
 
-        boto3's managed transfer handles multipart automatically — anchors
-        for 7B-class models are ~15 GB and must not go through a single PUT.
-        Parts are ``UPLOAD_PART_SIZE``: boto3's 8 MiB default splits a 61 GB
-        anchor into ~7,300 parts, and completing that many takes R2 over a
-        minute.
+        Files of at least ``UPLOAD_PART_SIZE`` go up as one multipart upload
+        (``basilica._multipart``), anchors for 7B-class models are ~15 GB and
+        must not go through a single PUT. Parts are ``UPLOAD_PART_SIZE`` (or
+        larger past ``UPLOAD_MAX_PARTS`` parts): boto3's 8 MiB default splits
+        a 61 GB anchor into ~7,300 parts, and completing that many takes R2
+        over a minute. ``BASILICA_UPLOAD_CONCURRENCY`` parts go at once.
+
+        Every request is retried by botocore on a dropped connection, a
+        timeout or a 5xx (``BASILICA_UPLOAD_MAX_ATTEMPTS``, default 10). A
+        failure that outlasts those ends the round; the next round, after a
+        backoff of at most a minute, resumes the same multipart upload and
+        sends only the parts the store does not hold. A transient failure
+        gives up only after ``BASILICA_UPLOAD_RESTARTS`` rounds without
+        progress AND ``BASILICA_UPLOAD_STALL_S`` seconds without a new part;
+        anything else raises at once.
 
         If the completion is retried after it already succeeded (a read
         timeout on a slow completion), the store answers NoSuchUpload for an
@@ -649,47 +915,63 @@ class RlPolicyHandle:
         HEAD shows the object with this file's size, written after the
         upload started.
 
-        Every request (each part) is retried by botocore on a dropped
-        connection, a timeout or a 5xx (``BASILICA_UPLOAD_MAX_ATTEMPTS``,
-        default 10). A failure that outlasts those retries, or a store
-        hiccup such as R2's occasional InvalidPart on completion, restarts
-        the whole upload after a backoff, up to ``BASILICA_UPLOAD_RESTARTS``
-        times (default 3); anything else raises at once.
+        Nothing is visible before the completion. After a multipart upload,
+        success or not, the multipart uploads left under this exact key (a
+        create whose answer was lost, an abort that failed) are aborted; if
+        that cleanup fails it is retried before this handle's next upload.
         """
-        from boto3.s3.transfer import TransferConfig  # noqa: PLC0415
-
+        self._pay_cleanup_debt()
         size = path.stat().st_size
         started = time.time()
-        restarts = _env_int(UPLOAD_RESTARTS_ENV, DEFAULT_UPLOAD_RESTARTS, 0)
-        attempt = 0
-        while True:
-            attempt += 1
-            try:
-                self._s3_client().upload_file(
-                    str(path),
-                    self._storage.bucket,
-                    key,
-                    Config=TransferConfig(
-                        multipart_threshold=UPLOAD_PART_SIZE,
-                        multipart_chunksize=UPLOAD_PART_SIZE,
-                    ),
-                )
-                break
-            except Exception as e:
-                if "NoSuchUpload" in str(e) and self._landed(key, size, started):
-                    break
-                if attempt > restarts or not _upload_transient(e):
-                    raise
-                # Longer than the per-read backoff: the per-part retries
-                # already spent a minute or so on this outage.
-                wait = 10.0 * backoff_s(attempt)
-                _log.warning(
-                    "upload of %s (%.1f GB) failed (%s); restarting it in %.0fs "
-                    "(restart %d of %d)",
-                    key, size / 1e9, e, wait, attempt, restarts,
-                )
-                time.sleep(wait)
+        part_size = _multipart.part_size_for(size, UPLOAD_PART_SIZE, UPLOAD_MAX_PARTS)
+        md5_raw = os.environ.get(UPLOAD_CONTENT_MD5_ENV, "").strip().lower()
+        settings = _multipart.UploadSettings(
+            part_size=part_size,
+            concurrency=_env_int(UPLOAD_CONCURRENCY_ENV, DEFAULT_UPLOAD_CONCURRENCY, 1),
+            restarts=_env_int(UPLOAD_RESTARTS_ENV, DEFAULT_UPLOAD_RESTARTS, 0),
+            stall_s=float(_env_int(UPLOAD_STALL_ENV, DEFAULT_UPLOAD_STALL_S, 0)),
+            content_md5=md5_raw not in ("0", "false", "no", "off"),
+        )
+        upload = _multipart.MultipartUpload(
+            client=self._s3_client(),
+            complete_client=self._s3_complete_client,
+            bucket=self._storage.bucket,
+            key=key,
+            path=path,
+            size=size,
+            settings=settings,
+            landed=lambda: self._landed(key, size, started),
+            is_transient=_upload_transient,
+        )
+        multipart = size >= part_size
+        try:
+            upload.run()
+        except Exception:
+            if multipart:
+                self._sweep(key, upload)
+            raise
+        except BaseException:
+            # Interrupted (Ctrl-C): no network calls now, sweep before the next upload.
+            if multipart:
+                self._cleanup_debt.add(key)
+            raise
+        if multipart:
+            self._sweep(key, upload)
         return f"s3://{self._storage.bucket}/{key}"
+
+    def _sweep(self, key: str, upload: "_multipart.MultipartUpload") -> None:
+        """Abort the multipart uploads left under ``key`` (a create whose
+        answer was lost, an abort that failed); on failure keep the key as
+        cleanup debt for the next upload. Never raises."""
+        skip = [upload.upload_id] if upload.completed and upload.upload_id else []
+        try:
+            _multipart.sweep(self._s3_client(), self._storage.bucket, key, skip=skip)
+        except Exception as e:  # noqa: BLE001 - retried before the next upload
+            _log.warning(
+                "cleanup of multipart uploads of %s failed (%s); retrying it before the next upload",
+                key, e,
+            )
+            self._cleanup_debt.add(key)
 
     def _landed(self, key: str, size: int, started: float) -> bool:
         """The object at ``key`` has ``size`` bytes and was written no
@@ -705,13 +987,22 @@ class RlPolicyHandle:
 
     def _delete_orphan(self, key: str) -> None:
         """Best-effort cleanup of an uploaded artifact whose manifest POST
-        failed — nothing references it, and 15 GB orphans add up. Failure
-        here is swallowed: the publish error the caller sees must be the
-        REGISTER failure, not the cleanup's."""
+        was definitely refused — nothing references it, and 15 GB orphans add
+        up. Failure here is swallowed: the publish error the caller sees must
+        be the REGISTER failure, not the cleanup's."""
         try:
             self._s3_client().delete_object(Bucket=self._storage.bucket, Key=key)
         except Exception:  # noqa: BLE001 — deliberately best-effort
             pass
+
+    def _publish_failed(self, key: str, uploaded: bool, exc: BaseException) -> None:
+        """Delete an uploaded artifact only when the registry definitely
+        refused the manifest (finding F1: a lost 201, timeout, 5xx or 409 may
+        have committed the revision, so deleting would leave a dangling record)."""
+        if not uploaded:
+            return
+        if _register_refused(exc):
+            self._delete_orphan(key)
 
     def _register(
         self,
@@ -728,7 +1019,28 @@ class RlPolicyHandle:
         }
         if parent is not None:
             body["parentRevision"] = parent
-        return json.loads(self._core.rl_create_revision(self.name, json.dumps(body)))
+        payload = json.dumps(body)
+        max_retries = _env_int(
+            REGISTER_CONFLICT_RETRIES_ENV, DEFAULT_REGISTER_CONFLICT_RETRIES, 0
+        )
+        attempt = 0
+        while True:
+            try:
+                return json.loads(self._core.rl_create_revision(self.name, payload))
+            except Exception as e:  # noqa: BLE001 - filtered by _is_register_conflict
+                if not _is_register_conflict(e) or attempt >= max_retries:
+                    raise
+                attempt += 1
+                delay = min(4.0, REGISTER_CONFLICT_BACKOFF_S * (2 ** (attempt - 1)))
+                _log.warning(
+                    "register revision %r hit 409 conflict (retry %d/%d in %.2fs): %s",
+                    revision,
+                    attempt,
+                    max_retries,
+                    delay,
+                    e,
+                )
+                time.sleep(delay)
 
     # The `_locked` suffix is a contract, not a hope: both methods run only
     # under `self._lock` (acquired by the public surface below).
@@ -741,6 +1053,31 @@ class RlPolicyHandle:
         # exactly as it was, so a retry is always safe and step numbers
         # never drift (the patch path is deliberately symmetric).
         step = self._step + 1
+        if self._base_match and self._snapshot is None:
+            # A fresh handle's chain root: when the state is exactly the pinned
+            # base, publish the descriptor instead of the full file. A rejected
+            # descriptor leaves the snapshot set, so the re-anchor is a full one.
+            from basilica import _base_match  # noqa: PLC0415
+
+            shards = _base_match.local_base_shards(self._repo, self._commit)
+            matched = (
+                _base_match.match_base(
+                    snapshot,
+                    shards,
+                    exclude_prefixes=self._base_exclude_prefixes,
+                )
+                if shards
+                else None
+            )
+            if matched is not None:
+                return self._publish_base_locked(
+                    snapshot,
+                    revision,
+                    step,
+                    matched.state_digest,
+                    exclude_prefixes=matched.exclude_prefixes,
+                    skip_non_bf16=matched.skip_non_bf16,
+                )
         key = self._artifact_key(revision, "anchor.safetensors")
         uploaded = False
         with tempfile.TemporaryDirectory(
@@ -754,12 +1091,54 @@ class RlPolicyHandle:
                 uploaded = True
                 resp = self._register(revision, None, uri, sha256, state_digest)
             except Exception as e:
-                if uploaded:
-                    # Registered nowhere, referenced by nothing — don't
-                    # leave a 15 GB orphan in the customer's bucket.
-                    self._delete_orphan(key)
+                self._publish_failed(key, uploaded, e)
                 raise PublishError(f"anchor publish of {revision!r} failed: {e}") from e
         # Registry accepted: the anchor is the new diff base and chain root.
+        self._root_accepted(revision, step, snapshot, state_digest)
+        return resp
+
+    def _publish_base_locked(
+        self,
+        snapshot: Any,
+        revision: str,
+        step: int,
+        state_digest: str,
+        *,
+        exclude_prefixes: Sequence[str] = (),
+        skip_non_bf16: bool = False,
+    ) -> dict:
+        """The step-0 chain root as a base descriptor (#2931): the same
+        registration as an anchor, with a descriptor of under 1 KB as its
+        artifact."""
+        from basilica import _base_match  # noqa: PLC0415
+
+        key = self._artifact_key(revision, _base_match.DESCRIPTOR_NAME)
+        uploaded = False
+        with tempfile.TemporaryDirectory(prefix="basilica-base-", dir=self._work_dir) as td:
+            path = Path(td) / _base_match.DESCRIPTOR_NAME
+            path.write_bytes(
+                _base_match.descriptor_bytes(
+                    self._repo,
+                    self._commit,
+                    state_digest,
+                    exclude_prefixes=exclude_prefixes,
+                    skip_non_bf16=skip_non_bf16,
+                )
+            )
+            sha256 = _sha256_file(path)
+            try:
+                uri = self._upload(key, path)
+                uploaded = True
+                resp = self._register(revision, None, uri, sha256, state_digest)
+            except Exception as e:
+                self._publish_failed(key, uploaded, e)
+                raise PublishError(f"base descriptor publish of {revision!r} failed: {e}") from e
+        self._root_accepted(revision, step, snapshot, state_digest)
+        return resp
+
+    def _root_accepted(self, revision: str, step: int, snapshot: Any, state_digest: str) -> None:
+        """A registry-accepted chain root (anchor or base descriptor) is the
+        new diff base."""
         self._step = step
         self._snapshot = snapshot
         self._parent = revision
@@ -769,7 +1148,6 @@ class RlPolicyHandle:
             self._chain = {revision}
             self._seen_active = set()
             self._needs_anchor = False
-        return resp
 
     def _publish_patch_locked(self, named: Iterable[Tuple[str, Any]], revision: str) -> dict:
         _anchor_mod, codec_mod, _digest_mod = _pulse_modules()
@@ -793,6 +1171,7 @@ class RlPolicyHandle:
                 base_state_digest=self._snapshot.digest(),
                 workers=_encode_workers(),
                 format_version=_patch_format(),
+                check=_non_finite_check(revision),
             )
         key = self._artifact_key(revision, "patch.pulsept")
         uploaded = False
@@ -808,8 +1187,7 @@ class RlPolicyHandle:
                 resp = self._register(revision, self._parent, uri, sha256, state_digest)
         except Exception as e:
             self._snapshot.rollback_last_encode()
-            if uploaded:
-                self._delete_orphan(key)
+            self._publish_failed(key, uploaded, e)
             raise PublishError(f"patch publish of {revision!r} failed: {e}") from e
         self._snapshot.commit_step()
         self._step = step
@@ -876,15 +1254,16 @@ class RlPolicyHandle:
         """
         rev = _validate_revision(revision)
         with self._lock:
-            named = _refuse_non_finite(named_tensors, rev)
             if (
                 self._snapshot is None
                 or self._patches_since_anchor >= self._anchor_every
                 or self._needs_anchor
                 or self._parent_rejected()
             ):
-                return self._publish_anchor_locked(named, rev)
-            return self._publish_patch_locked(named, rev)
+                return self._publish_anchor_locked(_refuse_non_finite(named_tensors, rev), rev)
+            # A patch checks each tensor on the encode worker that diffs it
+            # (encode_step's check), not on this thread ahead of the encode.
+            return self._publish_patch_locked(named_tensors, rev)
 
     def wait_until_active(
         self,
@@ -893,6 +1272,7 @@ class RlPolicyHandle:
         timeout: float = 1800.0,
         poll_interval: Optional[float] = None,
         session: Optional[str] = None,
+        relay_timeout: float = RELAY_TIMEOUT_S,
     ) -> dict:
         """Block until the fleet confirms the revision (state ``Active``).
 
@@ -914,6 +1294,15 @@ class RlPolicyHandle:
         carry its reason: the public revision record omits it, so it is read
         from that session's ``Revision`` condition, best effort.
 
+        With ``session``, the wait also watches that session's ``Relay``
+        condition (the per-policy relay replicas fetch weights through).
+        When the platform has reported the relay as not running for
+        ``relay_timeout`` seconds in a row (default 300), it raises
+        :class:`RelayUnavailable` with the platform's reason instead of
+        waiting out ``timeout``: no revision can load meanwhile, and the
+        published weights are not at fault. ``relay_timeout=0`` turns the
+        watch off. Without ``session`` the wait cannot see the relay.
+
         Returns the revision record. It may carry a ``probes`` block (see
         :meth:`revision_probes`), but replicas report probes after they
         activate, so the record returned here often has none yet; poll
@@ -922,6 +1311,9 @@ class RlPolicyHandle:
         rev = _validate_revision(revision)
         start = time.monotonic()
         deadline = start + timeout
+        relay_since: Optional[float] = None
+        relay_last: Optional[tuple] = None
+        relay_read_at = float("-inf")
         while True:
             # A read that fails transiently is retried (bounded); one that
             # keeps failing raises, and the revision may still activate.
@@ -973,6 +1365,23 @@ class RlPolicyHandle:
                     f"revision {rev!r} reports unrecognized state {state!r} — "
                     "the server speaks a newer revision protocol than this "
                     "SDK; upgrade basilica-sdk"
+                )
+            now = time.monotonic()
+            if session is not None and relay_timeout > 0 and now - relay_read_at >= RELAY_CHECK_EVERY_S:
+                relay_read_at = now
+                relay_last = _relay_condition_from_session(self._core, session)
+                if relay_last is None:
+                    relay_since = None
+                elif relay_since is None:
+                    relay_since = now
+            if relay_since is not None and relay_last is not None and now - relay_since >= relay_timeout:
+                reason, detail = relay_last
+                raise RelayUnavailable(
+                    f"revision {rev!r} cannot load: the platform has reported the policy's relay "
+                    f"as not running for {now - relay_since:.0f}s ({reason}: {detail}). Your weights "
+                    "are published and are not at fault; retry later or contact the Basilica team",
+                    reason=reason,
+                    detail=detail,
                 )
             if time.monotonic() >= deadline:
                 raise BasilicaError(

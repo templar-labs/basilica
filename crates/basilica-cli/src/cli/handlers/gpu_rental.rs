@@ -7,7 +7,7 @@ use crate::cli::handlers::deploy::helpers::stream_logs_to_stdout;
 use crate::cli::handlers::gpu_rental_helpers::{
     active_rentals_query, get_ssh_private_key_path, print_cloud_section_header,
     resolve_offering_unified, resolve_rental_by_identifier, resolve_rental_with_ssh,
-    resolve_target_rental_unified, with_validator_timeout, CommunityCloudSelection, RentalWithSsh,
+    resolve_target_rental_unified, with_community_timeout, CommunityCloudSelection, RentalWithSsh,
     SelectedOffering,
 };
 use crate::cli::handlers::region_mapping::region_matches_country;
@@ -606,7 +606,7 @@ pub async fn handle_ls(
         }
         None => {
             // Display all tables when --compute flag is not specified
-            use crate::cli::handlers::gpu_rental_helpers::VALIDATOR_REQUEST_TIMEOUT;
+            use crate::cli::handlers::gpu_rental_helpers::COMMUNITY_REQUEST_TIMEOUT;
 
             // Only show CPU offerings if no GPU type filter is specified
             let show_cpu = gpu_category.is_none();
@@ -615,7 +615,7 @@ pub async fn handle_ls(
 
             // Fetch all in parallel with timeout for community cloud
             // Note: fetch_and_filter_community_cloud returns CliError, not ApiError,
-            // so we use inline timeout here instead of with_validator_timeout
+            // so we use inline timeout here instead of with_community_timeout
             let community_future =
                 fetch_and_filter_community_cloud(&api_client, gpu_category.clone(), &filters);
 
@@ -623,14 +623,14 @@ pub async fn handle_ls(
                 let (secure, community, cpu) = tokio::join!(
                     fetch_and_filter_secure_cloud(&api_client, gpu_category, &filters),
                     async {
-                        match tokio::time::timeout(VALIDATOR_REQUEST_TIMEOUT, community_future)
+                        match tokio::time::timeout(COMMUNITY_REQUEST_TIMEOUT, community_future)
                             .await
                         {
                             Ok(result) => result,
                             Err(_) => {
                                 warn!(
-                                    "Validator request timed out after {} seconds",
-                                    VALIDATOR_REQUEST_TIMEOUT.as_secs()
+                                    "Bourse request timed out after {} seconds",
+                                    COMMUNITY_REQUEST_TIMEOUT.as_secs()
                                 );
                                 Ok((vec![], std::collections::HashMap::new()))
                             }
@@ -643,14 +643,14 @@ pub async fn handle_ls(
                 let (secure, community) = tokio::join!(
                     fetch_and_filter_secure_cloud(&api_client, gpu_category, &filters),
                     async {
-                        match tokio::time::timeout(VALIDATOR_REQUEST_TIMEOUT, community_future)
+                        match tokio::time::timeout(COMMUNITY_REQUEST_TIMEOUT, community_future)
                             .await
                         {
                             Ok(result) => result,
                             Err(_) => {
                                 warn!(
-                                    "Validator request timed out after {} seconds",
-                                    VALIDATOR_REQUEST_TIMEOUT.as_secs()
+                                    "Bourse request timed out after {} seconds",
+                                    COMMUNITY_REQUEST_TIMEOUT.as_secs()
                                 );
                                 Ok((vec![], std::collections::HashMap::new()))
                             }
@@ -800,6 +800,7 @@ async fn handle_rental_with_offering(
         name: Some(name.clone()),
         offering_id: offering.id().to_string(),
         ssh_public_key_id: ssh_key_id,
+        min_cuda_major: None,
     };
 
     // Start the rental using the appropriate API method
@@ -1427,8 +1428,8 @@ pub async fn handle_ps(
                     min_gpu_count: filters.min_gpu_count,
                 });
 
-                // Fetch rentals with timeout to handle unresponsive validator
-                let rentals_result = with_validator_timeout(api_client.list_rentals(query)).await;
+                // Fetch rentals with timeout to handle an unresponsive verifier
+                let rentals_result = with_community_timeout(api_client.list_rentals(query)).await;
 
                 let rentals_list = rentals_result.inspect_err(|_| {
                     complete_spinner_error(spinner.clone(), "Failed to load rentals")
@@ -1798,7 +1799,7 @@ pub async fn handle_ps(
 
                 // Fetch community, secure cloud GPU, and CPU rentals in parallel
                 let (community_result, secure_result, cpu_result) = tokio::join!(
-                    with_validator_timeout(api_client.list_rentals(query)),
+                    with_community_timeout(api_client.list_rentals(query)),
                     api_client.list_secure_cloud_rentals(),
                     api_client.list_cpu_rentals()
                 );
@@ -2259,6 +2260,9 @@ pub async fn handle_down(
         // Stop all active rentals based on compute filter
         let spinner = create_spinner("Fetching active rentals...");
 
+        // Kinds whose list failed: their rentals may still be running
+        let mut unlisted = Vec::new();
+
         // Determine what to fetch based on filter
         let (community_rentals, secure_rentals, cpu_rentals) = match compute_filter {
             Some(ComputeCategory::CommunityCloud) => {
@@ -2282,17 +2286,25 @@ pub async fn handle_down(
                     complete_spinner_error(spinner.clone(), "Failed to fetch secure cloud rentals");
                     CliError::Internal(eyre!(e).wrap_err("Failed to fetch secure cloud rentals"))
                 })?;
-                (None, Some(rentals), cpu_rentals.ok())
+                (
+                    None,
+                    Some(rentals),
+                    listed("CPU", cpu_rentals, &mut unlisted),
+                )
             }
             None => {
                 // Fetch all types with timeout for community cloud
                 let community_future = api_client.list_rentals(active_rentals_query());
                 let (community_result, secure_result, cpu_result) = tokio::join!(
-                    with_validator_timeout(community_future),
+                    with_community_timeout(community_future),
                     api_client.list_secure_cloud_rentals(),
                     api_client.list_cpu_rentals()
                 );
-                (community_result.ok(), secure_result.ok(), cpu_result.ok())
+                (
+                    listed("Bourse", community_result, &mut unlisted),
+                    listed("Citadel GPU", secure_result, &mut unlisted),
+                    listed("CPU", cpu_result, &mut unlisted),
+                )
             }
         };
 
@@ -2301,6 +2313,7 @@ pub async fn handle_down(
         let mut total_count = 0;
         let mut success_count = 0;
         let mut failed_rentals = Vec::new();
+        let mut skipped_vip = false;
 
         // Stop community cloud rentals
         if let Some(community) = community_rentals {
@@ -2337,6 +2350,14 @@ pub async fn handle_down(
                 if rental.stopped_at.is_some() {
                     continue;
                 }
+                if rental.is_vip {
+                    println!(
+                        "Skipped VIP rental '{}': it cannot be stopped here",
+                        rental.name
+                    );
+                    skipped_vip = true;
+                    continue;
+                }
 
                 total_count += 1;
                 let rental_id = &rental.rental_id;
@@ -2370,6 +2391,14 @@ pub async fn handle_down(
                 if rental.stopped_at.is_some() {
                     continue;
                 }
+                if rental.is_vip {
+                    println!(
+                        "Skipped VIP rental '{}': it cannot be stopped here",
+                        rental.name
+                    );
+                    skipped_vip = true;
+                    continue;
+                }
 
                 total_count += 1;
                 let rental_id = &rental.rental_id;
@@ -2397,7 +2426,10 @@ pub async fn handle_down(
         }
 
         if total_count == 0 {
-            println!("No active rentals found.");
+            check_all_listed(&unlisted)?;
+            if !skipped_vip {
+                println!("No active rentals found.");
+            }
             return Ok(());
         }
 
@@ -2410,19 +2442,29 @@ pub async fn handle_down(
                 if success_count == 1 { "" } else { "s" }
             ));
         } else {
-            print_success(&format!(
-                "Successfully stopped {} out of {} rental{}",
+            println!(
+                "Stopped {} out of {} rental{}",
                 success_count,
                 total_count,
                 if total_count == 1 { "" } else { "s" }
-            ));
+            );
 
-            if !failed_rentals.is_empty() {
-                println!("\nFailed to stop the following rentals:");
-                for (rental_id, rental_type, error) in failed_rentals {
-                    println!("  - {} ({}): {}", rental_id, rental_type, error);
-                }
+            println!("\nFailed to stop the following rentals:");
+            for (rental_id, rental_type, error) in &failed_rentals {
+                println!("  - {} ({}): {}", rental_id, rental_type, error);
             }
+        }
+        check_all_listed(&unlisted)?;
+        if !failed_rentals.is_empty() {
+            return Err(CliError::Internal(
+                eyre!(
+                    "{} of {} rentals were not stopped",
+                    failed_rentals.len(),
+                    total_count
+                )
+                .note("They may still be running and billing")
+                .suggestion("Run 'basilica down --all' again"),
+            ));
         }
     } else {
         // Single rental termination using unified resolution
@@ -2443,15 +2485,9 @@ pub async fn handle_down(
                     .await
                     .map_err(|e| -> CliError {
                         complete_spinner_error(spinner.clone(), "Failed to stop rental");
-                        let report = match e {
-                            ApiError::NotFound { .. } => eyre!("Rental '{}' not found", name)
-                                .suggestion("Try 'basilica ps' to see your active rentals")
-                                .note("The rental may have already been stopped"),
-                            _ => {
-                                eyre!(e).suggestion("Check your internet connection and try again")
-                            }
-                        };
-                        CliError::Internal(report)
+                        CliError::Internal(
+                            eyre!(e).suggestion("Check your internet connection and try again"),
+                        )
                     })?;
 
                 complete_spinner_and_clear(spinner);
@@ -2462,8 +2498,13 @@ pub async fn handle_down(
                 let is_cpu_rental = api_client
                     .list_cpu_rentals()
                     .await
-                    .map(|list| list.rentals.iter().any(|r| r.rental_id == rental_id))
-                    .unwrap_or(false);
+                    .map_err(|e| {
+                        complete_spinner_error(spinner.clone(), "Failed to stop rental");
+                        CliError::Internal(eyre!(e).wrap_err("Failed to list CPU rentals"))
+                    })?
+                    .rentals
+                    .iter()
+                    .any(|r| r.rental_id == rental_id);
 
                 if is_cpu_rental {
                     // Stop CPU rental
@@ -3311,6 +3352,29 @@ fn display_ps_quick_start_commands() {
         style("basilica down").yellow().bold(),
         style("- Stop a GPU rental").dim()
     );
+}
+
+/// The list, or a record of which kind of rental could not be listed
+fn listed<T>(
+    kind: &str,
+    result: std::result::Result<T, ApiError>,
+    unlisted: &mut Vec<String>,
+) -> Option<T> {
+    result
+        .map_err(|e| unlisted.push(format!("{kind} rentals: {e}")))
+        .ok()
+}
+
+/// `down --all` must not report success over rentals it could not see
+fn check_all_listed(unlisted: &[String]) -> Result<(), CliError> {
+    if unlisted.is_empty() {
+        return Ok(());
+    }
+    Err(CliError::Internal(
+        eyre!("Could not list {}", unlisted.join("; "))
+            .note("Rentals of that kind were not stopped and may still be billing")
+            .suggestion("Run 'basilica down --all' again"),
+    ))
 }
 
 #[cfg(test)]

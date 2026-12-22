@@ -3,16 +3,17 @@
 //! This module implements the OAuth 2.0 authorization code flow with PKCE
 //! for secure authentication without requiring client secrets.
 
-use super::callback_server::CallbackServer;
-use super::types::{AuthConfig, AuthError, AuthResult};
+use super::callback_server::{CallbackData, CallbackServer};
+use super::types::{sign_in_error, AuthConfig, AuthError, AuthResult};
 use crate::output::print_info;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use basilica_sdk::auth::provider_error::TokenHttpClient;
 use basilica_sdk::auth::TokenSet;
 use console::{style, Term};
 use oauth2::{
     basic::BasicClient, AuthUrl, AuthorizationCode, ClientId, CsrfToken, PkceCodeChallenge,
-    PkceCodeVerifier, RedirectUrl, Scope, TokenResponse, TokenUrl,
+    PkceCodeVerifier, RedirectUrl, RequestTokenError, Scope, TokenResponse, TokenUrl,
 };
 use rand::RngExt;
 use reqwest;
@@ -74,6 +75,16 @@ pub fn generate_state() -> String {
 
     debug!("State parameter generated: {} bytes", state.len());
     state
+}
+
+/// Take the authorization code out of a callback, or the reason there is none
+fn authorization_code(callback: CallbackData) -> AuthResult<String> {
+    if let Some(error) = &callback.error {
+        return Err(sign_in_error(error, callback.error_description.as_deref()));
+    }
+    callback
+        .code
+        .ok_or_else(|| AuthError::CallbackServerError("No authorization code received".to_string()))
 }
 
 impl OAuthFlow {
@@ -218,15 +229,13 @@ impl OAuthFlow {
         // Wait for callback with authorization code
         let callback_data = callback_server.start_and_wait(expected_state).await?;
 
+        // A refusal comes first, so nothing below can hide the reason
+        let code = authorization_code(callback_data)?;
+
         // Clear the last lines (including "Opening browser" and "Browser didn't open")
         let term = Term::stdout();
         term.clear_last_lines(6)
             .map_err(|e| AuthError::ConfigError(format!("Terminal error: {}", e)))?;
-
-        // Extract the authorization code
-        let code = callback_data.code.ok_or_else(|| {
-            AuthError::CallbackServerError("No authorization code received".to_string())
-        })?;
 
         // Exchange authorization code for tokens
         let token_set = self.exchange_code_for_token(&code).await?;
@@ -268,9 +277,18 @@ impl OAuthFlow {
         let token_response = client
             .exchange_code(AuthorizationCode::new(code.to_string()))
             .set_pkce_verifier(PkceCodeVerifier::new(code_verifier.clone()))
-            .request_async(&http_client)
+            .request_async(&TokenHttpClient(http_client))
             .await
-            .map_err(|e| AuthError::NetworkError(format!("Token exchange failed: {}", e)))?;
+            .map_err(|e| match e {
+                RequestTokenError::ServerResponse(response) => sign_in_error(
+                    response.error().as_ref(),
+                    response.error_description().map(String::as_str),
+                ),
+                RequestTokenError::Request(e) => {
+                    AuthError::NetworkError(format!("Token exchange failed: {}", e))
+                }
+                e => AuthError::NetworkError(format!("Token exchange failed: {}", e)),
+            })?;
 
         // Extract token information
         let access_token = token_response.access_token().secret().to_string();
@@ -307,7 +325,7 @@ impl OAuthFlow {
             Some(&self.config.token_endpoint),
         )
         .await
-        .map_err(|e| AuthError::NetworkError(format!("Token refresh failed: {}", e)))
+        .map_err(AuthError::from)
     }
 
     /// Revoke a token with the OAuth provider
@@ -368,7 +386,8 @@ impl OAuthFlow {
 #[cfg(test)]
 mod tests {
     use super::{
-        generate_pkce_challenge, generate_pkce_verifier, generate_state, AuthConfig, OAuthFlow,
+        authorization_code, generate_pkce_challenge, generate_pkce_verifier, generate_state,
+        AuthConfig, AuthError, CallbackData, OAuthFlow,
     };
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use std::collections::HashMap;
@@ -423,6 +442,101 @@ mod tests {
             params["code_challenge"],
             generate_pkce_challenge(flow.code_verifier.as_ref().unwrap())
         );
+    }
+
+    fn refused(error: &str, description: Option<&str>) -> AuthError {
+        authorization_code(CallbackData {
+            code: None,
+            state: None,
+            error: Some(error.to_string()),
+            error_description: description.map(str::to_string),
+        })
+        .unwrap_err()
+    }
+
+    #[test]
+    fn callback_refusal_shows_the_provider_message() {
+        let denied =
+            "Please verify your email, then run 'basilica login' again. Help: contact@tplr.ai";
+        assert_eq!(
+            refused("access_denied", Some(denied)).to_string(),
+            format!("Authorization denied: {denied}")
+        );
+        assert!(matches!(
+            refused("access_denied", None),
+            AuthError::AuthorizationDenied(_)
+        ));
+        assert_eq!(
+            refused("server_error", Some("try\x1b[2J later")).to_string(),
+            "Invalid OAuth response: Sign-in failed (server_error): try [2J later"
+        );
+    }
+
+    fn flow_with_token_endpoint(token_endpoint: String) -> OAuthFlow {
+        OAuthFlow::new(AuthConfig {
+            client_id: "test-client".to_string(),
+            auth_endpoint: "https://auth.example.test/authorize".to_string(),
+            token_endpoint,
+            device_auth_endpoint: None,
+            revoke_endpoint: None,
+            redirect_uri: "http://127.0.0.1:51413/callback".to_string(),
+            scopes: vec!["openid".to_string()],
+            additional_params: HashMap::new(),
+        })
+    }
+
+    #[tokio::test]
+    async fn refused_exchange_and_refresh_are_denials_but_unreachable_server_is_not() {
+        let server = MockServer::start().await;
+        // Status 500 is what Auth0 sends when a post-login Action denies a refresh
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(serde_json::json!({
+                "error": "access_denied",
+                "error_description": "Run 'basilica login' after verifying"
+            })))
+            .mount(&server)
+            .await;
+        let mut flow = flow_with_token_endpoint(format!("{}/token", server.uri()));
+        flow.build_auth_url().unwrap();
+        for error in [
+            flow.exchange_code_for_token("test-code").await.unwrap_err(),
+            flow.refresh_access_token("test-refresh").await.unwrap_err(),
+        ] {
+            assert_eq!(
+                error.to_string(),
+                "Authorization denied: Run 'basilica login' after verifying"
+            );
+        }
+
+        // A busy server's body says nothing about the user.
+        for (status, code) in [
+            (503, "invalid_grant"),
+            (500, "invalid_grant"),
+            (429, "access_denied"),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(
+                    ResponseTemplate::new(status).set_body_json(serde_json::json!({"error": code})),
+                )
+                .mount(&server)
+                .await;
+            let mut flow = flow_with_token_endpoint(server.uri());
+            flow.build_auth_url().unwrap();
+            let error = flow.exchange_code_for_token("test-code").await.unwrap_err();
+            assert!(matches!(error, AuthError::NetworkError(_)), "{error}");
+        }
+
+        // Nothing listens on port 1 of the loopback interface.
+        let mut flow = flow_with_token_endpoint("http://127.0.0.1:1/token".to_string());
+        flow.build_auth_url().unwrap();
+        for error in [
+            flow.exchange_code_for_token("test-code").await.unwrap_err(),
+            flow.refresh_access_token("test-refresh").await.unwrap_err(),
+        ] {
+            assert!(matches!(error, AuthError::NetworkError(_)), "{error}");
+        }
     }
 
     #[tokio::test]

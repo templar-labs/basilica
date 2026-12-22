@@ -266,13 +266,13 @@ message ChallengeParameters {
   // Index of second matrix operand (0-based) - DEPRECATED for v2
   uint32 matrix_b_index = 11;
   
-  // Validator's nonce for replay protection
+  // Verifier nonce for replay protection (field name kept for wire compatibility)
   string validator_nonce = 12;
   
   // Number of matrix multiplication iterations for bandwidth testing (v2)
   uint32 num_iterations = 13;
   
-  // Sampling rate for validator verification (0.0-1.0, default 0.1 = 10%)
+  // Sampling rate for verifier checks (0.0-1.0, default 0.1 = 10%)
   float verification_sample_rate = 14;
 }
 
@@ -556,21 +556,3 @@ message GpuPerformanceBaseline {
   // Maximum acceptable time (prevents inferior hardware)
   uint64 max_time_ms = 6;
 }
-
-// Authentication data for miner-to-node requests
-message MinerAuthentication {
-  // Miner's hotkey address
-  string miner_hotkey = 1;
-  
-  // Timestamp of the request (Unix milliseconds)
-  uint64 timestamp_ms = 2;
-  
-  // Nonce to prevent replay attacks
-  bytes nonce = 3;
-  
-  // Signature of the request payload
-  bytes signature = 4;
-  
-  // Request ID for tracking
-  bytes request_id = 5;
-} 

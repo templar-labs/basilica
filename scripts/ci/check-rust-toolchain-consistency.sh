@@ -17,8 +17,7 @@ if [[ -z "$expected" ]]; then
 fi
 
 dockerfiles=(
-  scripts/miner/Dockerfile
-  scripts/validator/Dockerfile
+  scripts/verifier/Dockerfile
 )
 
 mismatches=0

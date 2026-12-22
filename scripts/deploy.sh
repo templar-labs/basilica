@@ -2,32 +2,23 @@
 set -euo pipefail
 
 SERVICES=""
-VALIDATOR_USER=""
-VALIDATOR_HOST=""
-VALIDATOR_PORT=""
-MINER_USER=""
-MINER_HOST=""
-MINER_PORT=""
-EXECUTOR_USER=""
-EXECUTOR_HOST=""
-EXECUTOR_PORT=""
-SYNC_WALLETS=false
+VERIFIER_USER=""
+VERIFIER_HOST=""
+VERIFIER_PORT=""
 FOLLOW_LOGS=false
 HEALTH_CHECK=false
 TIMEOUT=60
 VERITAS_BINARIES_DIR=""
 
 usage() {
-    cat <<EOF
+    cat <<EOF2
 Usage: $0 [OPTIONS]
 
-Deploy Basilica components to remote servers.
+Deploy the Basilica verifier to a remote server.
 
 OPTIONS:
-    -s, --services SERVICES      Comma-separated list: validator,miner or 'all'
-    -v, --validator USER@HOST:PORT    Validator server connection
-    -m, --miner USER@HOST:PORT        Miner server connection
-    -w, --sync-wallets               Sync local wallets to remote servers
+    -s, --services SERVICES      Services to deploy: verifier or 'all'
+    -v, --verifier USER@HOST:PORT     Verifier server connection
     -f, --follow-logs                Stream logs after deployment
     -c, --health-check               Perform health checks on service endpoints
     -t, --timeout SECONDS           SSH timeout (default: 60)
@@ -35,41 +26,23 @@ OPTIONS:
     -h, --help                       Show this help
 
 EXAMPLES:
-    # Deploy all services
-    $0 -s all -v root@64.247.196.98:9001 -m root@51.159.160.71:46088 -e shadeform@160.202.129.13:22
+    # Deploy the verifier
+    $0 -s all -v root@64.247.196.98:9001
 
-    # Deploy only miner with wallet sync
-    $0 -s miner -m root@51.159.160.71:46088 -w
+    # Deploy the verifier with health checks
+    $0 -s verifier -v root@64.247.196.98:9001 -c
 
-    # Deploy validator and miner with health checks
-    $0 -s validator,miner -v root@64.247.196.98:9001 -m root@51.159.160.71:46088 -c
+    # Deploy the verifier and follow logs
+    $0 -s all -v root@64.247.196.98:9001 -f
 
-    # Deploy all services and follow logs
-    $0 -s all -v root@64.247.196.98:9001 -m root@51.159.160.71:46088 -e shadeform@160.202.129.13:22 -f
-
-    # Deploy validator with veritas binaries
-    $0 -s validator -v root@64.247.196.98:9001 -b ../veritas/binaries
-EOF
+    # Deploy the verifier with veritas binaries
+    $0 -s verifier -v root@64.247.196.98:9001 -b ../veritas/binaries
+EOF2
     exit 1
 }
 
 log() {
     echo "[$(date '+%H:%M:%S')] $*"
-}
-
-
-ssh_cmd() {
-    local service="$1"
-    local cmd="$2"
-
-    case $service in
-        validator)
-            ssh -o ConnectTimeout=30 "$VALIDATOR_USER@$VALIDATOR_HOST" -p "$VALIDATOR_PORT" "$cmd"
-            ;;
-        miner)
-            ssh -o ConnectTimeout=30 "$MINER_USER@$MINER_HOST" -p "$MINER_PORT" "$cmd"
-            ;;
-    esac
 }
 
 deploy_service() {
@@ -86,20 +59,13 @@ deploy_service() {
     local deploy_args=()
 
     case $service in
-        validator)
-            server_arg="$VALIDATOR_USER@$VALIDATOR_HOST:$VALIDATOR_PORT"
-            ;;
-        miner)
-            server_arg="$MINER_USER@$MINER_HOST:$MINER_PORT"
+        verifier)
+            server_arg="$VERIFIER_USER@$VERIFIER_HOST:$VERIFIER_PORT"
             ;;
     esac
 
     deploy_args+=("-s" "$server_arg")
     deploy_args+=("-t" "$TIMEOUT")
-
-    if [[ "$SYNC_WALLETS" == "true" && ("$service" == "validator" || "$service" == "miner") ]]; then
-        deploy_args+=("-w")
-    fi
 
     if [[ "$FOLLOW_LOGS" == "true" ]]; then
         deploy_args+=("-f")
@@ -109,25 +75,12 @@ deploy_service() {
         deploy_args+=("--health-check")
     fi
 
-    if [[ -n "$VERITAS_BINARIES_DIR" && ("$service" == "validator") ]]; then
+    if [[ -n "$VERITAS_BINARIES_DIR" && ("$service" == "verifier") ]]; then
         deploy_args+=("-b" "$VERITAS_BINARIES_DIR")
     fi
 
     log "Executing: $deploy_script ${deploy_args[*]}"
     "$deploy_script" "${deploy_args[@]}"
-}
-
-setup_ssh_access() {
-    if [[ -z "$MINER_HOST" || -z "$EXECUTOR_HOST" ]]; then
-        return
-    fi
-
-    log "Setting up SSH access from miner to node"
-    MINER_PUBKEY=$(ssh_cmd miner "cat /root/.ssh/miner_node_key.pub")
-    ssh_cmd node "grep -qF '$MINER_PUBKEY' ~/.ssh/authorized_keys || echo '$MINER_PUBKEY' >> ~/.ssh/authorized_keys"
-
-    log "Testing SSH connectivity"
-    ssh_cmd miner "ssh -i /root/.ssh/miner_node_key -o StrictHostKeyChecking=no -o ConnectTimeout=10 $EXECUTOR_USER@$EXECUTOR_HOST 'echo SSH access verified'"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -136,19 +89,10 @@ while [[ $# -gt 0 ]]; do
             SERVICES="$2"
             shift 2
             ;;
-        -v|--validator)
-            IFS='@' read -r VALIDATOR_USER temp <<< "$2"
-            IFS=':' read -r VALIDATOR_HOST VALIDATOR_PORT <<< "$temp"
+        -v|--verifier)
+            IFS='@' read -r VERIFIER_USER temp <<< "$2"
+            IFS=':' read -r VERIFIER_HOST VERIFIER_PORT <<< "$temp"
             shift 2
-            ;;
-        -m|--miner)
-            IFS='@' read -r MINER_USER temp <<< "$2"
-            IFS=':' read -r MINER_HOST MINER_PORT <<< "$temp"
-            shift 2
-            ;;
-        -w|--sync-wallets)
-            SYNC_WALLETS=true
-            shift
             ;;
         -f|--follow-logs)
             FOLLOW_LOGS=true
@@ -182,22 +126,16 @@ if [[ -z "$SERVICES" ]]; then
 fi
 
 if [[ "$SERVICES" == "all" ]]; then
-    SERVICES="validator,miner"
+    SERVICES="verifier"
 fi
 
 IFS=',' read -ra SERVICE_LIST <<< "$SERVICES"
 
 for service in "${SERVICE_LIST[@]}"; do
     case $service in
-        validator)
-            if [[ -z "$VALIDATOR_USER" || -z "$VALIDATOR_HOST" || -z "$VALIDATOR_PORT" ]]; then
-                echo "ERROR: Validator connection required for validator deployment (-v)"
-                exit 1
-            fi
-            ;;
-        miner)
-            if [[ -z "$MINER_USER" || -z "$MINER_HOST" || -z "$MINER_PORT" ]]; then
-                echo "ERROR: Miner connection required for miner deployment (-m)"
+        verifier)
+            if [[ -z "$VERIFIER_USER" || -z "$VERIFIER_HOST" || -z "$VERIFIER_PORT" ]]; then
+                echo "ERROR: Verifier connection required for verifier deployment (-v)"
                 exit 1
             fi
             ;;
@@ -221,10 +159,5 @@ done
 for service in "${SERVICE_LIST[@]}"; do
     deploy_service "$service"
 done
-
-if [[ " ${SERVICE_LIST[*]} " =~ " miner " ]]; then
-    setup_ssh_access
-fi
-
 
 log "Deployment completed successfully"

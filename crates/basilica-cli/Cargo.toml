@@ -1,12 +1,12 @@
 [package]
 name = "basilica-cli"
-version = "0.34.0"
+version = "0.37.0"
 edition = "2021"
 rust-version = "1.98.1"
 authors = ["Basilica Team"]
 description = "Unified CLI for Basilica GPU rental and network management"
 license = "MIT"
-repository = "https://github.com/one-covenant/basilica"
+repository = "https://github.com/templar-labs/basilica"
 
 [[bin]]
 name = "basilica"
@@ -76,10 +76,11 @@ tar = "0.4"
 
 # Internal crate dependencies
 basilica-common = { path = "../basilica-common" }
-basilica-sdk = { path = "../basilica-sdk" }
-basilica-validator = { path = "../basilica-validator", features = ["client", "cli"] }
+basilica-sdk = { path = "../basilica-sdk", features = ["sandbox"] }
+basilica-verifier = { path = "../basilica-verifier", features = ["client", "cli"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 serial_test = "4"
 assert_cmd = "2"
 tempfile = { workspace = true }

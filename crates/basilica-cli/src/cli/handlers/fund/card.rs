@@ -114,7 +114,7 @@ fn map_create_error(err: ApiError) -> CliError {
             MAX_USD
         )),
         ApiError::ServiceUnavailable => CliError::Internal(eyre!(
-            "Card funding is not available right now. Try 'basilica fund --tao' to fund with TAO instead."
+            "Card funding is not available right now. Try again in a few minutes."
         )),
         _ => CliError::Api(err),
     }

@@ -39,11 +39,6 @@ impl fmt::Display for LockKey {
     }
 }
 
-impl LockKey {
-    pub const PAYMENTS_MONITOR: LockKey = LockKey::new(0x00B1_77A0_0001);
-    pub const RECONCILIATION_SERVICE: LockKey = LockKey::new(0x00B1_77A0_0002);
-}
-
 /// A guard that holds a PostgreSQL advisory lock
 ///
 /// The lock is automatically released when this guard is dropped
@@ -111,7 +106,7 @@ impl AdvisoryLock {
     /// use basilica_common::distributed::{AdvisoryLock, LockKey};
     ///
     /// async fn become_leader(lock_manager: &AdvisoryLock) -> Result<(), Box<dyn std::error::Error>> {
-    ///     let guard = lock_manager.try_acquire(LockKey::PAYMENTS_MONITOR).await?;
+    ///     let guard = lock_manager.try_acquire(LockKey::new(0x1)).await?;
     ///     println!("I am the leader!");
     ///
     ///     // Do leader work...
@@ -148,7 +143,7 @@ impl AdvisoryLock {
     ///
     /// async fn wait_for_leadership(lock_manager: &AdvisoryLock) -> Result<(), Box<dyn std::error::Error>> {
     ///     // Wait up to 30 seconds to become leader
-    ///     let guard = lock_manager.acquire_with_timeout(LockKey::PAYMENTS_MONITOR, 30).await?;
+    ///     let guard = lock_manager.acquire_with_timeout(LockKey::new(0x1), 30).await?;
     ///     println!("Became leader after waiting");
     ///
     ///     // Do leader work...
@@ -284,7 +279,7 @@ impl LeaderElection {
     /// }
     ///
     /// async fn run_with_leader_election(pool: PgPool) {
-    ///     let election = LeaderElection::new(pool, LockKey::PAYMENTS_MONITOR);
+    ///     let election = LeaderElection::new(pool, LockKey::new(0x1));
     ///
     ///     election.run_as_leader(|| async {
     ///         monitor_blockchain().await

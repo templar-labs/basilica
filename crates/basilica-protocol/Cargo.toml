@@ -16,6 +16,16 @@ prost-types = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+# Sandbox REST/wire/token types (`sandbox` module) are serde-only: no tonic,
+# no crypto. Timestamps are chrono `DateTime<Utc>`; token ids are UUIDs.
+chrono = { workspace = true }
+uuid = { workspace = true }
+# OpenAPI schemas for the sandbox REST types, for basilica-api. Off by default
+# so SDK and exec-agent builds do not compile utoipa.
+utoipa = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [build-dependencies]
 tonic-prost-build = { workspace = true }
@@ -24,5 +34,7 @@ tonic-prost-build = { workspace = true }
 default = []
 # Feature for client-side stubs
 client = []
-# Feature for server-side stubs  
-server = [] 
+# Feature for server-side stubs
+server = []
+# `utoipa::ToSchema` derives on the sandbox REST types.
+utoipa = ["dep:utoipa"]

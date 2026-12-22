@@ -63,7 +63,7 @@ storage = StorageSpec(
 
 response = client.create_deployment(
     instance_name="tau",
-    image="ghcr.io/one-covenant/basilica-tau:latest",
+    image="ghcr.io/templar-labs/basilica-tau:latest",
     port=8080,
     command=["/usr/local/bin/basilica-entrypoint.sh"],
     env=env,

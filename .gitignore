@@ -102,19 +102,17 @@ temp/
 .venv/
 
 # Binaries
-# Pinned Veritas blobs are staged locally for Docker builds, never committed.
-/bin/executor-binary/
-/bin/validator-binary/
+# Veritas release binaries are staged locally for Docker builds, never committed.
+/bin/basilica-veritas-verifier
+/bin/basilica-veritas-executor
+/bin/SHA256SUMS
 # executor
 # gpu-attestor
-# miner
-# validator
+# verifier
 
 *.s.md
 
 *.s.md
-scripts/localnet/configs/validator.toml
-scripts/localnet/configs/miner.toml
 terraform.tfstate
 *.tfstate
 

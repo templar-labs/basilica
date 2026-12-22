@@ -4,7 +4,6 @@
 FROM rust:1.98.1-slim-bookworm AS builder
 
 WORKDIR /build
-ENV BITTENSOR_OFFLINE=1
 
 # Install build dependencies
 RUN apt-get update && apt-get install -y \
@@ -25,6 +24,24 @@ RUN apt-get update && apt-get install -y \
     ca-certificates \
     libssl3 \
     libpcre2-8-0 \
+    zlib1g \
+    libzstd1 \
+    libpam0g \
+    libpam-modules \
+    libpam-modules-bin \
+    libpam-runtime \
+    libc6 \
+    libc-bin \
+    bsdutils \
+    libblkid1 \
+    libmount1 \
+    libsmartcols1 \
+    libuuid1 \
+    mount \
+    util-linux \
+    util-linux-extra \
+    login \
+    passwd \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -r -u 1000 -s /bin/false migration
 

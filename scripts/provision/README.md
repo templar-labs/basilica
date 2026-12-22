@@ -1,14 +1,20 @@
 # Basilica Provisioning System
 
-Comprehensive end-to-end provisioning solution for the Basilica decentralized GPU rental marketplace.
+End-to-end provisioning for the host that runs the Basilica verifier. Bourse providers run their own machines; Basilica provisions only the verifier.
+
+> This directory, `scripts/deploy.sh` and `scripts/basilica.sh` are kept byte-identical
+> with their copies under `public/scripts/` (a test enforces it). The copies are
+> meant to run from the `public/` workspace, where `scripts/verifier/build.sh`
+> lives; run them from there, not from the repository root.
 
 ## Overview
 
-The Basilica provisioning system automates the complete setup and management of a three-tier architecture:
+The verifier host:
 
-- **Validator**: Verifies hardware attestations and manages consensus
-- **Miner**: Manages executor fleets and serves validator requests  
-- **Executor**: Provides GPU compute resources with secure attestation
+- **Reads the node directory** from the Basilica API every minute and applies it to a local SQLite database
+- **Verifies provider nodes** (GPU model and count via Veritas proof of work, Docker, network, storage) and keeps them available
+- **Operates rentals** on verified nodes over SSH, using short-lived certificates signed by the node user CA
+- **Serves a REST API** that accepts only the API's bearer token (except `GET /health`)
 
 ## Quick Start
 
@@ -18,28 +24,49 @@ Copy and edit the appropriate environment configuration:
 
 ```bash
 # For production deployment
-cp scripts/provision/environments/production.conf.example scripts/provision/environments/production.conf
+cp scripts/provision/environments/template.conf scripts/provision/environments/production.conf
 vim scripts/provision/environments/production.conf
 
 # For development setup
-cp scripts/provision/environments/development.conf.example scripts/provision/environments/development.conf
 vim scripts/provision/environments/development.conf
 ```
 
-### 2. Complete End-to-End Provisioning
+Every environment file only needs to set what differs from `environments/template.conf`, which supplies the defaults.
+
+### 2. Provide the Service Tokens
+
+The verifier reads three tokens from environment variables and never from configuration files:
+
+| Variable | Purpose |
+| --- | --- |
+| `BOURSE_DIRECTORY_TOKEN` | Read the node directory, report node state and claims |
+| `BOURSE_LEDGER_TOKEN` | CU, RU, slash, incentive-config and baseline-price calls |
+| `BOURSE_VERIFIER_API_TOKEN` | Bearer token the API presents to the verifier's REST API |
+
+Put them in `/etc/basilica/verifier.env` (mode 0600, owned by the service user); the systemd unit loads that file.
+
+### 3. Complete End-to-End Provisioning
 
 ```bash
 # Complete provisioning for production
 ./scripts/basilica.sh provision all --env production
 
 # Or step by step
-./scripts/basilica.sh provision servers   # Setup server dependencies
-./scripts/basilica.sh provision configure # Generate configurations
-./scripts/basilica.sh deploy production   # Deploy services
-./scripts/basilica.sh provision validate  # Validate setup
+./scripts/basilica.sh provision servers    # Setup server dependencies
+./scripts/basilica.sh provision configure  # Generate configurations
+./scripts/basilica.sh deploy production    # Deploy services
+./scripts/basilica.sh provision validate   # Validate setup
 ```
 
-### 3. Manage Services
+### 4. Create the Node SSH CA
+
+```bash
+./scripts/provision/configure.sh keys --env production
+```
+
+This runs `basilica-verifier ssh-ca init` on the verifier host. The command is the only way a CA is created and refuses to overwrite one. The service refuses to start when the CA key is missing or accessible to other users.
+
+### 5. Manage Services
 
 ```bash
 # Check service status
@@ -47,76 +74,45 @@ vim scripts/provision/environments/development.conf
 
 # Start/stop services
 ./scripts/basilica.sh manage start
-./scripts/basilica.sh manage stop validator
+./scripts/basilica.sh manage stop verifier
 
 # View logs
-./scripts/basilica.sh manage logs executor --follow
-```
-
-## System Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────────────────────────────┐
-│                                    BASILICA NETWORK                                     │
-├─────────────────┬─────────────────┬───────────────────────────────────┬─────────────────┤
-│    VALIDATOR    │      MINER      │              EXECUTOR             │   GPU-ATTESTOR  │
-│   (Verifier)    │ (Fleet Manager) │           (GPU Machine)           │   (Attestation) │
-│                 │                 │                                   │                 │
-│ ┌─────────────┐ │ ┌─────────────┐ │ ┌─────────────┐  ┌─────────────┐  │ ┌─────────────┐ │
-│ │   HTTP API  │ │ │    gRPC     │ │ │    gRPC     │  │ Container   │  │ │  Hardware   │ │
-│ │   Server    │ │ │   Server    │ │ │   Server    │  │ Manager     │  │ │  Detection  │ │
-│ │   :8080     │ │ │   :8092     │ │ │   :50051    │  │ (Docker)    │  │ │  (NVIDIA)   │ │
-│ └─────────────┘ │ └─────────────┘ │ └─────────────┘  └─────────────┘  │ └─────────────┘ │
-│ ┌─────────────┐ │ ┌─────────────┐ │ ┌─────────────┐  ┌─────────────┐  │ ┌─────────────┐ │
-│ │ SSH Client  │◄┼►│ Executor    │◄┼►│ Validation  │  │ System      │  │ │  GPU PoW    │ │
-│ │ Validation  │ │ │ Fleet Mgr   │ │ │ Sessions    │  │ Monitor     │  │ │  Computer   │ │
-│ └─────────────┘ │ └─────────────┘ │ └─────────────┘  └─────────────┘  │ └─────────────┘ │
-│ ┌─────────────┐ │ ┌─────────────┐ │ ┌─────────────┐  ┌─────────────┐  │ ┌─────────────┐ │
-│ │  Database   │ │ │ Bittensor   │ │ │   Config    │  │   Journal   │  │ │   Crypto    │ │
-│ │  (SQLite)   │ │ │ Integration │ │ │   Manager   │  │   Logger    │  │ │   Signer    │ │
-│ └─────────────┘ │ └─────────────┘ │ └─────────────┘  └─────────────┘  │ └─────────────┘ │
-└─────────────────┴─────────────────┴───────────────────────────────────┴─────────────────┘
+./scripts/basilica.sh manage logs verifier --follow
 ```
 
 ## Provisioning Workflow
 
 ### 1. Server Setup Phase (`provision servers`)
 
-- Install system dependencies (Docker, Rust, NVIDIA drivers)
-- Configure SSH connectivity between all machines
+- Install system dependencies (Docker, Rust)
 - Set up system users and directories
 - Configure firewall rules
 - Install and configure monitoring tools
 
 ### 2. Configuration Phase (`provision configure`)
 
-- Generate environment-specific service configurations
-- Create systemd service definitions
-- Deploy configurations to target servers
-- Set up cryptographic keys and certificates
-- Configure service discovery endpoints
+- Generate the environment-specific `verifier.toml` from `templates/verifier.toml.template`
+- Create the systemd service definition
+- Deploy configurations to the verifier host
 
 ### 3. Deployment Phase (`deploy <environment>`)
 
-- Build Basilica binaries from source
-- Deploy binaries to respective servers
-- Install systemd services
-- Configure database connections
+- Build the verifier binary from source
+- Deploy the binary to the verifier host
+- Install the systemd service
+- Configure the database connection
 - Set up log rotation and monitoring
 
 ### 4. Startup Phase (`manage start`)
 
-- Start services in dependency order:
-  1. Executor (provides GPU resources)
-  2. Miner (registers with executor)
-  3. Validator (connects to miner fleet)
+- Start the verifier service
 
 ### 5. Validation Phase (`provision validate`)
 
-- Network connectivity validation
+- Network connectivity validation (including the Basilica API)
 - Service health checks
-- End-to-end workflow testing
-- Security configuration validation
+- Node directory sync check
+- Security configuration validation (CA key mode, no tokens in files)
 - Performance baseline testing
 
 ## Command Reference
@@ -130,7 +126,7 @@ vim scripts/provision/environments/development.conf
 ./scripts/basilica.sh provision configure        # Generate service configurations
 ./scripts/basilica.sh provision validate         # Validate infrastructure
 
-# Deployment commands  
+# Deployment commands
 ./scripts/basilica.sh deploy production          # Deploy to production
 ./scripts/basilica.sh deploy staging             # Deploy to staging
 ./scripts/basilica.sh deploy development         # Deploy to development
@@ -154,8 +150,8 @@ vim scripts/provision/environments/development.conf
 ./scripts/provision/validate.sh all --env production
 
 # Individual operations
-./scripts/provision/configure.sh generate --service validator
-./scripts/provision/services.sh start executor
+./scripts/provision/configure.sh generate --service verifier
+./scripts/provision/services.sh start verifier
 ./scripts/provision/network.sh test
 ./scripts/provision/validate.sh workflow --verbose
 ```
@@ -164,26 +160,22 @@ vim scripts/provision/environments/development.conf
 
 ### Production Environment
 
-- **Purpose**: Live network deployment with full security
-- **Bittensor Network**: Finney mainnet
-- **Security**: Full TLS, firewall restrictions, secure keys
-- **Performance**: Optimized for throughput and reliability
+- **Purpose**: Live deployment with full security
+- **API**: Production API gateway
+- **Security**: TLS on the REST API, firewall restrictions, node CA key mode 0400
 - **Monitoring**: Comprehensive metrics and alerting
 
 ### Staging Environment
 
 - **Purpose**: Pre-production testing with production-like setup
-- **Bittensor Network**: Testnet
+- **API**: Staging API gateway
 - **Security**: Production security with staging certificates
-- **Performance**: Production-like settings with debug logging
-- **Monitoring**: Detailed metrics for testing validation
+- **Monitoring**: Detailed metrics for testing verification
 
 ### Development Environment
 
 - **Purpose**: Local development and testing
-- **Bittensor Network**: Testnet or local mock
-- **Security**: Relaxed for development convenience
-- **Performance**: Optimized for fast iteration
+- **Security**: Relaxed for development convenience (`VERIFIER_ALLOW_INSECURE_API`)
 - **Monitoring**: Verbose logging and debug endpoints
 
 ## Configuration Schema
@@ -191,24 +183,21 @@ vim scripts/provision/environments/development.conf
 Each environment configuration includes:
 
 ### Server Configuration
-- Host addresses, ports, and user accounts
-- SSH connectivity settings
-- Service endpoint definitions
+- Verifier host address, SSH port and user
+- REST API and metrics ports
+- The verifier's egress address (`VERIFIER_EGRESS_IP`), written into every node certificate's `source-address` option
 
-### Bittensor Integration
-- Network selection (finney/test)
-- Subnet ID and chain endpoints  
-- Wallet and key configuration
+### Basilica API
+- `BASILICA_API_ENDPOINT`: the API gateway the verifier reads the node directory from
 
 ### Service Settings
-- Resource limits and timeouts
-- Concurrency and rate limiting
-- Performance tuning parameters
+- Verification concurrency, thresholds and intervals
+- Node SSH certificate lifetime (`SSH_CERT_TTL_SECS`)
+- Database and resource limits
 
 ### Security Configuration
-- TLS/mTLS settings
+- TLS certificate and key paths for the REST API
 - Firewall rules and access control
-- Key management and rotation
 
 ### Monitoring & Logging
 - Log levels and formats
@@ -219,96 +208,89 @@ Each environment configuration includes:
 
 ### Service Communication
 
-- **Validator → Miner**: gRPC calls for executor availability
-- **Validator → Executor**: SSH-based hardware validation
-- **Miner → Executor**: gRPC calls for fleet management
-- **All Services**: Prometheus metrics export on port 9090
+- **API → Verifier**: REST calls with the bearer token (`BOURSE_VERIFIER_API_TOKEN`)
+- **Verifier → API**: node directory, state reports, claims, CU/RU/slash submission (`BOURSE_DIRECTORY_TOKEN`, `BOURSE_LEDGER_TOKEN`)
+- **Verifier → Node**: SSH with short-lived certificates
+- **Verifier**: Prometheus metrics export on port 9090
 
 ### Port Configuration
 
-| Service   | API Port | gRPC Port | Metrics | SSH |
-|-----------|----------|-----------|---------|-----|
-| Validator | 8080     | -         | 9090    | 22  |
-| Miner     | -        | 8092      | 9090    | 22  |
-| Executor  | -        | 50051     | 9090    | 22  |
+| Service  | API Port | Metrics | SSH |
+|----------|----------|---------|-----|
+| Verifier | 8080     | 9090    | 22  |
 
 ### Firewall Rules
 
 Automatically configured by the provisioning system:
 
-- **Validator**: Inbound 8080 (API), 9090 (metrics), 22 (SSH)
-- **Miner**: Inbound 8091 (Bittensor), 8092 (gRPC), 9090 (metrics), 22 (SSH)  
-- **Executor**: Inbound 50051 (gRPC), 9090 (metrics), 22 (SSH)
+- **Verifier**: Inbound 8080 (REST API, restrict to the API's addresses), 9090 (metrics, restrict to the monitoring network), 22 (SSH)
 
 ## Monitoring & Observability
 
 ### Metrics Collection
 
-- **Prometheus**: Metrics aggregation on port 9090
-- **Grafana**: Visualization and dashboards
+- **Prometheus**: Metrics aggregation on port 9090 (`basilica_verifier_*`, labelled by `bourse_provider_id` and `node_id`)
+- **Grafana**: Visualization and dashboards (none for the verifier yet)
 - **AlertManager**: Alert routing and notification
 
 ### Logging
 
 - **Structured Logging**: JSON format for production
-- **Log Aggregation**: Centralized via rsyslog or ELK stack
+- **Log Aggregation**: Alloy ships logs to Loki (`public/scripts/verifier/telemetry/config.alloy`)
 - **Log Rotation**: Automatic cleanup and compression
 
 ### Health Monitoring
 
-- **Service Health**: Built-in health endpoints
-- **Resource Monitoring**: CPU, memory, disk, GPU utilization
-- **Network Monitoring**: Connectivity and latency tracking
+- **Service Health**: `GET /health` on the REST API
+- **Resource Monitoring**: CPU, memory and disk utilization
+- **Directory Monitoring**: `basilica_verifier_directory_nodes_total` (no alert yet)
 
 ## Security Features
 
 ### Authentication & Authorization
 
-- **SSH Key Management**: Automated distribution and rotation
-- **Service Authentication**: Bittensor signature verification
-- **API Security**: JWT tokens and rate limiting
+- **Node access**: Short-lived SSH certificates from the node user CA; no long-lived key is placed on a node
+- **API access**: Bearer token on every REST route except `/health`
+- **Tokens**: Read from the environment only; never in configuration files or logs
 
 ### Network Security
 
 - **Firewall Configuration**: UFW rules with service-specific ports
-- **TLS Encryption**: Optional TLS/mTLS for service communication
+- **TLS Encryption**: TLS on the REST API
 - **Network Isolation**: VPC/subnet configuration support
 
 ### Operational Security
 
 - **Principle of Least Privilege**: Service-specific system users
 - **Security Hardening**: systemd security features enabled
-- **Audit Logging**: Comprehensive operation tracking
+- **Audit Logging**: SSH session audit log
 
 ## Troubleshooting
 
 ### Common Issues
 
-1. **SSH Connectivity Issues**
-   ```bash
-   # Regenerate and redistribute SSH keys
-   ./scripts/provision/network.sh keys --env production
-   
-   # Test connectivity
-   ./scripts/provision/network.sh test --env production
-   ```
-
-2. **Service Startup Failures**
+1. **Service Startup Failures**
    ```bash
    # Check service logs
-   ./scripts/basilica.sh manage logs validator
-   
+   ./scripts/basilica.sh manage logs verifier
+
    # Validate configuration
    ./scripts/provision/validate.sh services --env production
    ```
 
-3. **Network Connectivity Problems**
+2. **Network Connectivity Problems**
    ```bash
    # Test network connectivity
    ./scripts/provision/network.sh test --env production
-   
+
    # Check firewall rules
    ./scripts/provision/network.sh firewall --env production
+   ```
+
+3. **No nodes appear**
+   ```bash
+   # Check the last directory sync
+   ./scripts/provision/validate.sh workflow --env production
    ```
 
 ### Validation and Diagnostics
@@ -320,7 +302,7 @@ Automatically configured by the provisioning system:
 # Network-specific validation
 ./scripts/provision/validate.sh network --env production
 
-# Service-specific validation  
+# Service-specific validation
 ./scripts/provision/validate.sh services --env production
 
 # Security validation
@@ -331,13 +313,13 @@ Automatically configured by the provisioning system:
 
 ```bash
 # View real-time logs
-./scripts/basilica.sh manage logs executor --follow
+./scripts/basilica.sh manage logs verifier --follow
 
 # Search logs for errors
-./scripts/basilica.sh manage logs validator | grep ERROR
+./scripts/basilica.sh manage logs verifier | grep ERROR
 
 # Check systemd service status
-ssh user@host 'sudo systemctl status basilica-validator'
+ssh user@host 'sudo systemctl status basilica-verifier'
 ```
 
 ## Advanced Usage
@@ -348,7 +330,7 @@ Create custom environment configurations:
 
 ```bash
 # Copy template
-cp scripts/provision/environments/production.conf scripts/provision/environments/custom.conf
+cp scripts/provision/environments/template.conf scripts/provision/environments/custom.conf
 
 # Edit configuration
 vim scripts/provision/environments/custom.conf
@@ -357,34 +339,17 @@ vim scripts/provision/environments/custom.conf
 ./scripts/basilica.sh provision all --env custom
 ```
 
-### Partial Deployments
-
-Deploy specific services:
-
-```bash
-# Deploy only validator
-./scripts/provision/services.sh deploy production validator
-
-# Configure only executor
-./scripts/provision/configure.sh generate --service executor --env production
-```
-
 ### Rolling Updates
 
-Perform rolling updates with zero downtime:
-
 ```bash
-# Stop services in reverse order
-./scripts/basilica.sh manage stop validator
-./scripts/basilica.sh manage stop miner
+# Stop the service
+./scripts/basilica.sh manage stop verifier
 
 # Deploy new version
 ./scripts/basilica.sh deploy production
 
-# Start services in dependency order
-./scripts/basilica.sh manage start executor
-./scripts/basilica.sh manage start miner
-./scripts/basilica.sh manage start validator
+# Start the service
+./scripts/basilica.sh manage start verifier
 ```
 
 ## Integration with Existing Scripts
@@ -392,8 +357,8 @@ Perform rolling updates with zero downtime:
 The provisioning system integrates with existing Basilica scripts:
 
 - **setup-ops/**: Used for initial server setup and dependency installation
-- **production/**: Extended with enhanced deployment and configuration features  
-- **localtest/**: Compatible with local testing and development workflows
+- **verifier/**: Build, deploy and investigation scripts for the verifier
+- **test/**: Test running and statistics helpers
 
 ## Support and Documentation
 

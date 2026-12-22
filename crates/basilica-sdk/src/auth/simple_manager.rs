@@ -15,6 +15,8 @@ use tracing::{debug, info};
 pub struct TokenManager {
     auth_method: Arc<Mutex<AuthMethod>>,
     api_key: Option<String>,
+    /// Overrides the Auth0 token endpoint; only tests set it
+    token_endpoint: Option<String>,
 }
 
 impl TokenManager {
@@ -26,7 +28,14 @@ impl TokenManager {
         Self {
             auth_method: Arc::new(Mutex::new(auth_method)),
             api_key: None,
+            token_endpoint: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_token_endpoint(mut self, token_endpoint: String) -> Self {
+        self.token_endpoint = Some(token_endpoint);
+        self
     }
 
     /// Create a new token manager with file-based authentication
@@ -41,6 +50,7 @@ impl TokenManager {
         Ok(Self {
             auth_method: Arc::new(Mutex::new(auth_method)),
             api_key,
+            token_endpoint: None,
         })
     }
 
@@ -51,6 +61,7 @@ impl TokenManager {
                 tokens: TokenSet::new(String::new(), String::new()),
             })),
             api_key: Some(api_key),
+            token_endpoint: None,
         }
     }
 
@@ -71,8 +82,12 @@ impl TokenManager {
                 // Check if token needs refresh
                 if self.should_refresh(tokens) {
                     debug!("Direct token needs refresh");
-                    let new_tokens =
-                        refresh_access_token(&tokens.refresh_token, None, None).await?;
+                    let new_tokens = refresh_access_token(
+                        &tokens.refresh_token,
+                        None,
+                        self.token_endpoint.as_deref(),
+                    )
+                    .await?;
                     info!("Token refreshed successfully");
                     *tokens = new_tokens.clone();
                     Ok(new_tokens.access_token)
@@ -88,8 +103,12 @@ impl TokenManager {
                 // Check if token needs refresh
                 if self.should_refresh(&stored_tokens) {
                     debug!("File-based token needs refresh");
-                    let new_tokens =
-                        refresh_access_token(&stored_tokens.refresh_token, None, None).await?;
+                    let new_tokens = refresh_access_token(
+                        &stored_tokens.refresh_token,
+                        None,
+                        self.token_endpoint.as_deref(),
+                    )
+                    .await?;
                     info!("Token refreshed successfully");
 
                     // Store the new tokens

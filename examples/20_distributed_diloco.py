@@ -37,7 +37,7 @@ from basilica import ProviderFilter, WorldSize
     # ``distributed.rs::build_worker_command``). A bare pytorch image
     # does not include ``python-etcd`` so torchrun would fail at
     # rendezvous.
-    image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+    image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=4, max=4),
     gpu_count=1,
     gpu_models=["H100", "A100"],

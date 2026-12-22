@@ -53,13 +53,3 @@ regexes = [
   '''Client initialized with token: basilica_1a2b3c4d5e''',
 ]
 
-[[allowlists]]
-description = "Exact deterministic localnet identity fixtures are intentionally public"
-paths = [
-  '''^scripts/localnet/ssh-keys/miner_node_key$''',
-  '''^scripts/localnet/wallets/alice/coldkey$''',
-  '''^scripts/localnet/wallets/miner_1/coldkey$''',
-  '''^scripts/localnet/wallets/miner_1/hotkeys/default$''',
-  '''^scripts/localnet/wallets/validator/coldkey$''',
-  '''^scripts/localnet/wallets/validator/hotkeys/default$''',
-]

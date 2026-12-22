@@ -1,8 +1,8 @@
 #!/bin/bash
 # Test script for K3s node onboarding feature
 #
-# This script verifies that the validator can successfully onboard validated
-# miner nodes to the K3s cluster.
+# This script verifies that the verifier can successfully onboard verified
+# provider nodes to the K3s cluster.
 
 set -e
 
@@ -19,7 +19,8 @@ NC='\033[0m' # No Color
 
 # Configuration
 KUBECONFIG=${KUBECONFIG:-"build/k3s.yaml"}
-VALIDATOR_NAMESPACE=${VALIDATOR_NAMESPACE:-"basilica-validators"}
+# The namespace keeps its live name, basilica-validators
+VERIFIER_NAMESPACE=${VERIFIER_NAMESPACE:-"basilica-validators"}
 OPERATOR_NAMESPACE=${OPERATOR_NAMESPACE:-"basilica-system"}
 
 # Functions
@@ -38,8 +39,8 @@ check_env_var() {
     local deployment=$2
 
     echo -n "  Checking $var... "
-    if kubectl -n "$deployment" exec deploy/basilica-validator -- env 2>/dev/null | grep -q "^$var="; then
-        local value=$(kubectl -n "$deployment" exec deploy/basilica-validator -- env 2>/dev/null | grep "^$var=" | cut -d'=' -f2)
+    if kubectl -n "$deployment" exec deploy/basilica-verifier -- env 2>/dev/null | grep -q "^$var="; then
+        local value=$(kubectl -n "$deployment" exec deploy/basilica-verifier -- env 2>/dev/null | grep "^$var=" | cut -d'=' -f2)
         if [ "$var" = "BASILICA_K3S_TOKEN" ]; then
             echo -e "${GREEN}✓${NC} Set (hidden)"
         else
@@ -71,31 +72,31 @@ K3S_SERVER=$(kubectl --kubeconfig="$KUBECONFIG" config view -o jsonpath='{.clust
 echo "  Server: $K3S_SERVER"
 echo ""
 
-# Step 3: Check validator deployment
-echo "3. Checking validator deployment..."
-if ! kubectl -n "$VALIDATOR_NAMESPACE" get deploy/basilica-validator &> /dev/null; then
-    echo -e "${YELLOW}⚠${NC}  Validator deployment not found in namespace $VALIDATOR_NAMESPACE"
-    echo "  This test assumes validator is running. You may need to deploy it first."
+# Step 3: Check verifier deployment
+echo "3. Checking verifier deployment..."
+if ! kubectl -n "$VERIFIER_NAMESPACE" get deploy/basilica-verifier &> /dev/null; then
+    echo -e "${YELLOW}⚠${NC}  Verifier deployment not found in namespace $VERIFIER_NAMESPACE"
+    echo "  This test assumes the verifier is running. You may need to deploy it first."
 else
-    echo -e "${GREEN}✓${NC} Validator deployment found"
+    echo -e "${GREEN}✓${NC} Verifier deployment found"
 
-    # Check if validator is running
-    READY=$(kubectl -n "$VALIDATOR_NAMESPACE" get deploy/basilica-validator -o jsonpath='{.status.readyReplicas}')
+    # Check if the verifier is running
+    READY=$(kubectl -n "$VERIFIER_NAMESPACE" get deploy/basilica-verifier -o jsonpath='{.status.readyReplicas}')
     if [ "$READY" = "1" ]; then
-        echo -e "${GREEN}✓${NC} Validator is ready"
+        echo -e "${GREEN}✓${NC} Verifier is ready"
     else
-        echo -e "${RED}✗${NC} Validator is not ready"
+        echo -e "${RED}✗${NC} Verifier is not ready"
     fi
 fi
 echo ""
 
 # Step 4: Check environment variables
 echo "4. Checking K3s join configuration..."
-if kubectl -n "$VALIDATOR_NAMESPACE" get deploy/basilica-validator &> /dev/null; then
+if kubectl -n "$VERIFIER_NAMESPACE" get deploy/basilica-verifier &> /dev/null; then
     all_set=true
-    check_env_var "BASILICA_ENABLE_K3S_JOIN" "$VALIDATOR_NAMESPACE" || all_set=false
-    check_env_var "BASILICA_K3S_URL" "$VALIDATOR_NAMESPACE" || all_set=false
-    check_env_var "BASILICA_K3S_TOKEN" "$VALIDATOR_NAMESPACE" || all_set=false
+    check_env_var "BASILICA_ENABLE_K3S_JOIN" "$VERIFIER_NAMESPACE" || all_set=false
+    check_env_var "BASILICA_K3S_URL" "$VERIFIER_NAMESPACE" || all_set=false
+    check_env_var "BASILICA_K3S_TOKEN" "$VERIFIER_NAMESPACE" || all_set=false
 
     if [ "$all_set" = true ]; then
         echo -e "${GREEN}✓${NC} All required environment variables are set"
@@ -173,11 +174,11 @@ echo ""
 echo "2. Watch NodeProfile CRs:"
 echo "   watch -n 1 \"kubectl get basilicannodeprofiles -o custom-columns=NAME:.metadata.name,NODE:.status.kubeNodeName,HEALTH:.status.health,GPU:.spec.gpuCount\""
 echo ""
-echo "3. Watch validator logs:"
-echo "   kubectl -n $VALIDATOR_NAMESPACE logs -f deploy/basilica-validator | grep -E 'K3s|join|node|validation'"
+echo "3. Watch verifier logs:"
+echo "   kubectl -n $VERIFIER_NAMESPACE logs -f deploy/basilica-verifier | grep -E 'K3s|join|node|validation'"
 echo ""
-echo "4. Trigger a validation (if you have a test miner):"
-echo "   # Via validator API or automatic verification cycle"
+echo "4. Trigger a verification (if you have a test provider node):"
+echo "   # Via the verifier API or the automatic verification cycle"
 echo ""
 echo "5. After a node is validated, check it joined:"
 echo "   kubectl get node <node-id> -o jsonpath='{.metadata.labels}' | jq ."

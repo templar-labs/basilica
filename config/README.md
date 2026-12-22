@@ -1,47 +1,52 @@
 # Basilica Configuration Files
 
-This directory contains all configuration files for Basilica components.
+This directory contains configuration templates for Basilica components that run
+outside the backend repository: the verifier and the CLI.
 
 ## Configuration Files
 
-Each component has configuration files following this pattern:
+Each component follows this pattern:
 
 - `{component}.toml.example` - Template configuration with placeholders for easy setup
-- `{component}.toml` - Actual configuration file (gitignored, must be created from example)
+- `{component}.toml` - Actual configuration file (gitignored, must be created from the example)
 
 ## Available Configuration Templates
 
 | Component | Template File | Description |
 |-----------|---------------|-------------|
-| Validator | `validator.toml.example` | Bittensor neuron for verification and scoring |
-| Miner | `miner.toml.example` | Bittensor neuron for GPU node orchestration |
+| Verifier | `verifier.toml.example` | Verifies Bourse provider nodes over SSH and operates rentals on them |
 | CLI | `cli.toml.example` | CLI tool configuration |
-| GPU Attestor | `gpu-attestor.toml.example` | GPU verification tool |
+
+Providers do not run any Basilica software, so there is no provider configuration:
+a provider registers machines with `basilica provider ...` (see the provider
+documentation in `apps/docs/content/providers/`).
 
 ## Components
 
-### Validator (`validator.toml`)
+### Verifier (`verifier.toml`)
 
-Bittensor neuron for verification and scoring. Key configuration sections:
+Reads the node directory from the Basilica API, logs into provider nodes with
+short-lived OpenSSH certificates from its own user CA, verifies them and operates
+rentals. Key configuration sections:
 
-- `[bittensor]` - Wallet and network settings (auto-detects chain endpoint)
-- `[verification]` - Verification suite configuration with binary validation
-- `[ssh_validation]` - SSH-based validation settings
+- `api_endpoint` and `[directory]` - the Basilica API and the node directory sync
+  (service tokens are named by environment variable, never written)
+- `[ssh]` - the node user CA key file, the verifier's egress addresses (certificates
+  are bound to them), certificate lifetime, denied address ranges, `known_hosts`
+- `[api_server]` - the bearer token and TLS of the verifier's own REST API
+- `[verification]` - concurrency, claim-probe budgets and the Veritas proof of work
+  (`[verification.binary_validation]`)
 - `[ssh_session]` - SSH session management and audit logging
-- `[emission]` - Burn settings and weight-set interval (per-category incentive config managed by basilica-incentive service)
+- `cu_generator_enabled` and `slash_mode` - availability rows for the incentive ledger
+  and whether a slash is sent (`soft` records only)
+- `[billing]` - billing telemetry. Optional `service_token` is sent to billing as
+  `x-basilica-service-token` metadata; set it through `BASILCA_BILLING__SERVICE_TOKEN`,
+  never in the file. `GET /config` redacts it
 
-**Requirements**: CUDA Toolkit 12.8 for GPU verification kernels
-
-### Miner (`miner.toml`)
-
-Bittensor neuron that orchestrates GPU node access. Key configuration sections:
-
-- `[bittensor]` - Wallet and network settings (auto-detects UID and chain endpoint)
-- `[node_management]` - GPU node SSH endpoint configuration (gpu_category, gpu_count)
-- `[bidding]` - GPU pricing per category (static prices in dollars per GPU-hour). **Note**: Every GPU category in `[node_management]` nodes must have a matching price in `[bidding]` or the miner will refuse to start.
-- `[ssh_session]` - SSH session orchestration for validator access
-- `[advertised_addresses]` - Service endpoint advertising
-- `[validator_assignment]` - Validator assignment strategy (automatic validator discovery)
+**Requirements**: the node user CA created with `basilica-verifier ssh-ca init`; the
+two Veritas binaries staged with `scripts/verifier/stage-veritas.sh` (CUDA 12.8 on
+the hosts that run the proof of work). Operating the verifier is described in
+`docs/runbooks/bourse-verifier.md` in the backend repository.
 
 ### CLI (`cli.toml`)
 
@@ -50,94 +55,63 @@ CLI tool configuration. Key configuration sections:
 - `[api]` - API endpoint settings
 - `[ssh]` - SSH connection settings
 - `[image]` - Default Docker image
-- `[wallet]` - Bittensor wallet settings
-
-### GPU Attestor (`gpu-attestor.toml`)
-
-GPU verification tool configuration.
 
 ## Setup Instructions
 
 ### 1. Copy the Template Configuration
 
 ```bash
-# For validator
-cp config/validator.toml.example config/validator.toml
+# For the verifier
+cp config/verifier.toml.example config/verifier.toml
 
-# For miner
-cp config/miner.toml.example config/miner.toml
-
-# For other components
+# For the CLI
 cp config/cli.toml.example config/cli.toml
 ```
 
 ### 2. Edit Configuration
 
 ```bash
-vim config/validator.toml
-# or
-vim config/miner.toml
+vim config/verifier.toml
 ```
 
-### 3. Replace Placeholder Values
+### 3. Replace the Values Marked CHANGE
 
-**Required placeholders to update:**
+- `advertised_host` - the address the API reaches the verifier at
+- `cert_source_addresses` - the verifier's public egress addresses
+- the paths of the CA key, the TLS files and the Veritas binaries
 
-- `YOUR_WALLET_NAME` - Bittensor wallet name
-- `YOUR_HOTKEY_NAME` - Bittensor hotkey name
-- `YOUR_PUBLIC_IP_HERE` - Server's public IP address
+### 4. Set the Secrets in the Environment
 
-**Network Configuration:**
+The verifier reads three service tokens from the environment variables its
+configuration names (`BOURSE_DIRECTORY_TOKEN`, `BOURSE_LEDGER_TOKEN`,
+`BOURSE_VERIFIER_API_TOKEN` by default). Keep them in a file readable only by the
+service user (for example `/etc/basilica/verifier.env`, mode 0600). Do not give them
+names that start with `BASILCA_`: the loader merges every variable with that
+prefix into the configuration (the spelling is `BASILCA_`, sic, in
+`basilica-common`'s loader). The verifier's token-name guard currently refuses the
+`BASILICA_VERIFIER_` and `BASILICA_API_` prefixes instead, which the loader does
+not merge, and does not refuse `BASILCA_`; the `BOURSE_*` defaults avoid both.
 
-- Use `network = "finney"` and `netuid = 39` for mainnet
-- Use `network = "test"` and `netuid = 387` for testnet
-- **Always specify `chain_endpoint`** to avoid metadata compatibility issues:
-  - Finney: `chain_endpoint = "wss://entrypoint-finney.opentensor.ai:443"`
-  - Test: `chain_endpoint = "wss://test.finney.opentensor.ai:443"`
-  - Local: `chain_endpoint = "ws://127.0.0.1:9944"`
+## Layered Configuration
 
-## Key Features
-
-### Dynamic Configuration
-
-- **UID Discovery**: Services automatically discover their UID from Bittensor metagraph
-- **Network Detection**: Chain endpoints auto-configured based on network type
-- **Wallet Support**: Compatible with both JSON wallet files and raw seed phrases
-
-### Production Features
-
-- **SQLite Storage**: Persistent data storage with migrations
-- **SSH Management**: Automated SSH session orchestration
-- **Rate Limiting**: Configurable rate limits for validator/miner communication
-- **Audit Logging**: SSH access audit trails
-- **Binary Validation**: Cryptographic GPU verification
-
-## Metadata Compatibility
-
-**Important**: To avoid metadata compatibility errors, always:
-
-1. **Regenerate metadata** before production deployments:
-
-   ```bash
-   ./scripts/generate-metadata.sh --network finney
-   ```
-
-2. **Specify chain endpoints** in configuration files to ensure runtime compatibility
-
-3. **Rebuild services** after metadata updates to embed fresh metadata
+Values are layered: compiled defaults, then the file, then environment overrides
+(the loader's `BASILCA_` prefix, with `__` between nested keys; the spelling is the
+loader's own). The shipped examples are loaded and validated by
+`crates/basilica-verifier/tests/config_load.rs`.
 
 ## Security Notes
 
-- Configuration files contain sensitive information (hotkeys, IPs, secrets)
-- Never commit actual `.toml` files to version control (they are gitignored)
-- Use secure JWT secrets for production deployments
-- Ensure proper file permissions (600) on production servers
+- Configuration files name secrets; they never contain them.
+- Never commit actual `.toml` files to version control (they are gitignored).
+- The node CA key (`ssh.ssh_user_ca_key_file`) must be mode 0400 and owned by the
+  verifier's user; the service refuses to start otherwise and never creates a CA by
+  itself.
+- Ensure proper file permissions (600) on production servers.
 
 ## Environment-Specific Configurations
 
-For different environments:
-
-1. **Development**: Use `.toml.example` templates with local IPs
-2. **Production**: Copy `.toml.example` and customize with your values
-3. **Multiple Environments**: Create separate config files (e.g., `validator.prod.toml`)
-4. **CLI Override**: Use `--config` flag to specify which config file to use
+1. **Tests**: there is no development example; the integration tests write their own
+   configuration (`crates/integration-tests/tests/common/verifier.rs` in the monorepo)
+2. **Production**: copy `verifier.toml.example` and customize it
+3. **Multiple environments**: create separate files (for example `verifier.prod.toml`)
+4. **CLI override**: use the `--config` flag to select a file

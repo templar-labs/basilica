@@ -2,7 +2,6 @@
 //!
 //! This module provides secure cryptographic operations used throughout the system:
 //! - Blake3 hashing for data integrity
-//! - Bittensor signature verification
 //! - Symmetric encryption utilities for transient data protection
 //! - Random number generation and key derivation
 //!
@@ -13,13 +12,10 @@
 //! - Prefer authenticated encryption (AEAD) for symmetric operations
 
 use crate::error::CryptoError;
-use crate::identity::Hotkey;
 use aes_gcm::aead::{Aead, Nonce};
 use aes_gcm::{Aes256Gcm, KeyInit};
-use bittensor::crypto::sr25519;
 use blake3::Hasher;
 use rand_core::{OsRng, RngCore};
-use std::str::FromStr;
 
 /// Blake3 hash digest size in bytes
 pub const BLAKE3_DIGEST_SIZE: usize = 32;
@@ -61,86 +57,6 @@ pub fn hash_blake3_string(data: &[u8]) -> String {
 
 /// Backward compatibility alias
 pub use hash_blake3_string as hash_blake3;
-
-/// Verify Bittensor signature
-///
-/// # Arguments
-/// * `hotkey` - The hotkey to verify against
-/// * `signature_hex` - The signature as a hex string
-/// * `data` - The data that was signed
-///
-/// # Returns
-/// * `Ok(())` - If the signature is valid
-/// * `Err(CryptoError)` - If the signature is invalid or verification fails
-pub fn verify_bittensor_signature(
-    hotkey: &Hotkey,
-    signature_hex: &str,
-    data: &[u8],
-) -> Result<(), CryptoError> {
-    // Validate inputs
-    if signature_hex.is_empty() {
-        return Err(CryptoError::InvalidSignature {
-            details: "Empty signature".to_string(),
-        });
-    }
-
-    if data.is_empty() {
-        return Err(CryptoError::InvalidSignature {
-            details: "Empty data".to_string(),
-        });
-    }
-
-    // Decode signature from hex
-    let signature_bytes =
-        hex::decode(signature_hex).map_err(|e| CryptoError::InvalidSignature {
-            details: format!("Invalid hex signature format: {e}"),
-        })?;
-
-    // Convert to AccountId32 type (same as AccountId in bittensor)
-    let account_id =
-        sr25519::Public::from_str(hotkey.as_str()).map_err(|_| CryptoError::InvalidSignature {
-            details: format!("Invalid hotkey format: {}", hotkey.as_str()),
-        })?;
-
-    // Convert signature bytes to the expected type
-    if signature_bytes.len() != 64 {
-        return Err(CryptoError::InvalidSignature {
-            details: format!(
-                "Invalid signature length: expected 64 bytes, got {}",
-                signature_bytes.len()
-            ),
-        });
-    }
-
-    // Convert Vec<u8> to fixed-size array for signature
-    let mut signature_array = [0u8; 64];
-    signature_array.copy_from_slice(&signature_bytes);
-
-    // Create signature from bytes
-    let signature = sr25519::Signature::from_raw(signature_array);
-
-    // Verify the signature
-    use bittensor::crypto::Pair as _;
-    let is_valid = sr25519::Pair::verify(&signature, data, &account_id);
-
-    if is_valid {
-        Ok(())
-    } else {
-        Err(CryptoError::InvalidSignature {
-            details: "Signature verification failed".to_string(),
-        })
-    }
-}
-
-/// Backward compatibility function with bytes signature  
-pub fn verify_signature_bittensor(
-    hotkey: &Hotkey,
-    signature: &[u8],
-    data: &[u8],
-) -> Result<(), CryptoError> {
-    let signature_hex = hex::encode(signature);
-    verify_bittensor_signature(hotkey, &signature_hex, data)
-}
 
 /// Generate ephemeral ED25519 keypair
 ///
@@ -445,31 +361,6 @@ pub fn secure_compare(a: &[u8], b: &[u8]) -> bool {
     result == 0
 }
 
-/// Verify signature with simplified interface for API endpoints
-///
-/// # Arguments
-/// * `signature` - Signature as hex string
-/// * `message` - Message that was signed
-/// * `hotkey_str` - Hotkey as string
-///
-/// # Returns
-/// * `Ok(true)` if signature is valid
-/// * `Ok(false)` if signature is invalid
-/// * `Err(anyhow::Error)` if verification process fails
-pub async fn verify_signature(
-    signature: &str,
-    message: &str,
-    hotkey_str: &str,
-) -> Result<bool, anyhow::Error> {
-    let hotkey = Hotkey::new(hotkey_str.to_string())
-        .map_err(|e| anyhow::anyhow!("Invalid hotkey format: {}", e))?;
-
-    match verify_bittensor_signature(&hotkey, signature, message.as_bytes()) {
-        Ok(()) => Ok(true),
-        Err(_) => Ok(false), // Any error means invalid signature
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -603,37 +494,6 @@ mod tests {
         assert!(secure_compare(data1, data2));
         assert!(!secure_compare(data1, data3));
         assert!(!secure_compare(data1, b"short"));
-    }
-
-    #[test]
-    fn test_signature_verification_inputs() {
-        let hotkey =
-            Hotkey::new("5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY".to_string()).unwrap();
-
-        // Test empty signature
-        let result = verify_bittensor_signature(&hotkey, "", b"data");
-        assert!(result.is_err());
-
-        // Test empty data
-        let result = verify_bittensor_signature(&hotkey, "deadbeef", b"");
-        assert!(result.is_err());
-
-        // Test invalid hex
-        let result = verify_bittensor_signature(&hotkey, "invalid_hex_!", b"data");
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_signature_verification_with_bittensor() {
-        let hotkey =
-            Hotkey::new("5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY".to_string()).unwrap();
-        let signature_hex = "deadbeefcafebabe1234567890abcdef"; // Valid hex but likely invalid signature
-        let data = b"signed_data";
-
-        // This should fail with real bittensor verification (invalid signature)
-        let result = verify_bittensor_signature(&hotkey, signature_hex, data);
-        // We expect this to fail since we're using a dummy signature
-        assert!(result.is_err());
     }
 
     #[test]

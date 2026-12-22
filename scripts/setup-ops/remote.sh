@@ -3,7 +3,7 @@ set -e
 
 # Simple, idempotent remote server setup for Basilica
 # Usage: ./scripts/setup-ops/remote.sh <role> <user@host> [-p port]
-# Example: ./scripts/setup-ops/remote.sh validator root@51.159.183.42 -p 43738
+# Example: ./scripts/setup-ops/remote.sh verifier root@51.159.183.42 -p 43738
 
 ROLE="$1"
 HOST="$2"
@@ -12,8 +12,8 @@ PORT="$4"
 
 if [[ $# -lt 2 ]]; then
     echo "Usage: $0 <role> <user@host> [-p port]"
-    echo "Roles: validator, miner, executor"
-    echo "Example: $0 validator root@51.159.183.42 -p 43738"
+    echo "Roles: verifier, node"
+    echo "Example: $0 verifier root@51.159.183.42 -p 43738"
     exit 1
 fi
 
@@ -58,9 +58,9 @@ service docker start 2>/dev/null || true
 docker --version
 "
 
-# Setup NVIDIA Docker for executor
-if [[ "$ROLE" == "executor" ]]; then
-    echo "Setting up NVIDIA Docker runtime for executor..."
+# Setup NVIDIA Docker for a GPU node
+if [[ "$ROLE" == "node" ]]; then
+    echo "Setting up NVIDIA Docker runtime for the node..."
     $SSH_CMD "
     if ! grep -q nvidia /etc/docker/daemon.json 2>/dev/null; then
         distribution=\$(. /etc/os-release;echo \$ID\$VERSION_ID)
@@ -77,7 +77,7 @@ if [[ "$ROLE" == "executor" ]]; then
     "
 fi
 
-# Setup SSH keys for cross-machine access
+# Setup the development SSH key for verifier to node access
 echo "Setting up SSH keys..."
 $SSH_CMD "
 mkdir -p ~/.ssh
@@ -110,7 +110,7 @@ source ~/.cargo/env
 echo 'Rust:' \$(rustc --version)
 echo 'OpenSSL:' \$(openssl version)
 echo 'Rsync:' \$(rsync --version | head -1)
-if [[ '$ROLE' == 'executor' ]]; then
+if [[ '$ROLE' == 'node' ]]; then
     echo 'NVIDIA:' \$(nvidia-smi --query-gpu=name --format=csv,noheader,nounits 2>/dev/null || echo 'Not available')
 fi
 echo 'SSH key available at ~/.ssh/basilica.pub'

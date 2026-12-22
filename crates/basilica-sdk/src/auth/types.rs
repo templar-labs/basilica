@@ -108,18 +108,26 @@ impl TokenSet {
         }
     }
 
-    /// Check if the access token is expired
-    pub fn is_expired(&self) -> bool {
+    /// Check if the access token is expired at the given Unix timestamp (seconds).
+    pub fn is_expired_at(&self, now_secs: u64) -> bool {
         match self.get_expiration() {
-            Some(expires_at) => {
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs();
-                now >= expires_at
-            }
+            Some(expires_at) => now_secs >= expires_at,
             None => false, // No expiration time means token doesn't expire
         }
+    }
+
+    /// Check if the access token is expired
+    pub fn is_expired(&self) -> bool {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        self.is_expired_at(now)
+    }
+
+    /// Check whether the token is close enough to expiry to renew at `now_secs`.
+    pub fn needs_refresh_at(&self, now_secs: u64) -> bool {
+        self.expires_within_at(self.refresh_lead(), now_secs)
     }
 
     /// Check whether the token is close enough to expiry to renew.
@@ -129,37 +137,47 @@ impl TokenSet {
         self.expires_within(self.refresh_lead())
     }
 
-    /// Check if the token expires within the specified duration
-    pub fn expires_within(&self, duration: Duration) -> bool {
+    /// Check if the token expires within `duration` from `now_secs`.
+    pub fn expires_within_at(&self, duration: Duration, now_secs: u64) -> bool {
         match self.get_expiration() {
             Some(expires_at) => {
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs();
-                let threshold = now + duration.as_secs();
+                let threshold = now_secs.saturating_add(duration.as_secs());
                 expires_at <= threshold
             }
             None => false, // No expiration time means token doesn't expire soon
         }
     }
 
-    /// Get time until token expiration
-    pub fn time_until_expiry(&self) -> Option<Duration> {
+    /// Check if the token expires within the specified duration
+    pub fn expires_within(&self, duration: Duration) -> bool {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        self.expires_within_at(duration, now)
+    }
+
+    /// Get time until token expiration at `now_secs`.
+    pub fn time_until_expiry_at(&self, now_secs: u64) -> Option<Duration> {
         match self.get_expiration() {
             Some(expires_at) => {
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs();
-                if expires_at > now {
-                    Some(Duration::from_secs(expires_at - now))
+                if expires_at > now_secs {
+                    Some(Duration::from_secs(expires_at - now_secs))
                 } else {
                     Some(Duration::from_secs(0)) // Already expired
                 }
             }
             None => None, // No expiration time
         }
+    }
+
+    /// Get time until token expiration
+    pub fn time_until_expiry(&self) -> Option<Duration> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        self.time_until_expiry_at(now)
     }
 }
 

@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Iterable, Iterator
+from typing import Callable, Iterable, Iterator
 
 import numpy as np
 import torch
@@ -329,15 +329,23 @@ def _validate_tensor_headers(tensors: list[dict], version: int = FORMAT_VERSION)
 
 
 def _encode_entry(
-    name: str, cur: torch.Tensor, prev: torch.Tensor, format_version: int = FORMAT_VERSION
+    name: str,
+    cur: torch.Tensor,
+    prev: torch.Tensor,
+    format_version: int = FORMAT_VERSION,
+    check: Callable[[str, torch.Tensor], None] | None = None,
 ) -> TensorEntry:
     """One tensor's patch entry: diff ``cur`` against ``prev``, encode, digest ``cur``.
+
+    ``check`` (encode_step's) runs first, on the worker that encodes the tensor.
 
     v2 encodes the new cells against the ``prev`` cells they replace, which
     the producer holds anyway: it is the diff base. v3 also codes the indices
     against the whole ``prev`` tensor.
     """
     _check_format_version(format_version)
+    if check is not None:
+        check(name, cur)
     idx, vals = diff_tensor(cur, prev)
     if format_version in DELTA_VALUE_VERSIONS:
         prev_cells = prev.reshape(-1).view(torch.int16).numpy()
@@ -371,6 +379,13 @@ class Snapshot:
         # Pre-encode state retained until commit_step()/rollback_last_encode():
         # a failed publish must be able to restore the last PUBLISHED state (H1).
         self._prev_tensors: dict[str, torch.Tensor] | None = None
+        # Per-tensor digests of the current state, filled by digest(), encode_step
+        # (each entry digests its new tensor anyway) and apply_patch (it verifies
+        # every tensor's digest). At 125B one serial pass over the state costs
+        # minutes, and every patch needs the base state's digest. The snapshot's
+        # tensors are read-only to callers: mutating one in place leaves this stale.
+        self._digests: dict[str, bytes] | None = None
+        self._prev_digests: dict[str, bytes] | None = None
         for name in sorted(tensors):
             t = tensors[name]
             if t.numel() >= MAX_NUMEL:
@@ -391,7 +406,9 @@ class Snapshot:
         yield from self._tensors.items()
 
     def digest(self) -> str:
-        return format_digest(state_digest([tensor_digest(t) for t in self._tensors.values()]))
+        if self._digests is None:
+            self._digests = {name: tensor_digest(t) for name, t in self._tensors.items()}
+        return format_digest(state_digest([self._digests[name] for name in self._tensors]))
 
     def param_count(self) -> int:
         return sum(t.numel() for t in self._tensors.values())
@@ -407,6 +424,7 @@ class Snapshot:
         stats_out: list | None = None,
         workers: int = 1,
         format_version: int = FORMAT_VERSION,
+        check: Callable[[str, torch.Tensor], None] | None = None,
     ) -> tuple[bytes, str]:
         """Diff `new_state` against this snapshot, advance the snapshot, return (patch, stateDigest).
 
@@ -432,6 +450,13 @@ class Snapshot:
         ``format_version`` selects the patch encoding: 1 (the default, C2.4)
         or 2 (#2156: rice-gap indices, zigzag-delta values). Both apply to
         the same bytes and digests.
+
+        ``check(name, tensor)`` validates each update tensor (the publisher's
+        NaN/Inf refusal) where the tensor is encoded, so on the pool for large
+        tensors: at 125B a check on the calling thread bounds the whole encode.
+        Whatever raises, in ``check``, the encode, the validation or the
+        iterable, the error of the EARLIEST tensor in update order is the one
+        raised, as if every step ran serially; the snapshot is left untouched.
         """
         if workers < 1:
             raise ValueError(f"workers must be >= 1, got {workers}")
@@ -444,26 +469,36 @@ class Snapshot:
             # Validation and the copy stay on the calling thread, in update
             # order: the iterable may be a lazy generator that reuses buffers,
             # and errors must surface for the first offending tensor.
-            for name, t in new_state:
-                prev = self._tensors.get(name)
-                if prev is None:
-                    raise PatchFormatError(f"unknown tensor in update: {name}")
-                if name in seen:
-                    raise PatchFormatError(f"duplicate tensor in update: {name}")
-                seen.add(name)
-                cur = t.detach().to(device="cpu", copy=True).contiguous()
-                if cur.dtype is not torch.bfloat16:
-                    raise PatchFormatError(f"{name}: update tensors must be bf16, got {cur.dtype}")
-                if cur.shape != prev.shape:
-                    raise PatchFormatError(f"shape mismatch: {tuple(cur.shape)} vs {tuple(prev.shape)}")
-                staged[name] = cur
-                if pool is None or cur.numel() < POOL_MIN_NUMEL:
-                    pending.append(_encode_entry(name, cur, prev, format_version))
-                else:
-                    # Diff, index encoding and digest are numpy/xxhash work
-                    # that releases the GIL, so tensors encode in parallel.
-                    pending.append(pool.submit(_encode_entry, name, cur, prev, format_version))
+            failed: BaseException | None = None
+            try:
+                for name, t in new_state:
+                    prev = self._tensors.get(name)
+                    if prev is None:
+                        raise PatchFormatError(f"unknown tensor in update: {name}")
+                    if name in seen:
+                        raise PatchFormatError(f"duplicate tensor in update: {name}")
+                    seen.add(name)
+                    if check is not None and (not isinstance(t, torch.Tensor) or t.dtype is not torch.bfloat16):
+                        check(name, t)  # a non-finite non-bf16 tensor is refused as such, as before
+                    cur = t.detach().to(device="cpu", copy=True).contiguous()
+                    if cur.dtype is not torch.bfloat16:
+                        raise PatchFormatError(f"{name}: update tensors must be bf16, got {cur.dtype}")
+                    if cur.shape != prev.shape:
+                        raise PatchFormatError(f"shape mismatch: {tuple(cur.shape)} vs {tuple(prev.shape)}")
+                    staged[name] = cur
+                    if pool is None or cur.numel() < POOL_MIN_NUMEL:
+                        pending.append(_encode_entry(name, cur, prev, format_version, check))
+                    else:
+                        # Check, diff, index encoding and digest are numpy/xxhash
+                        # work that releases the GIL, so tensors encode in parallel.
+                        pending.append(pool.submit(_encode_entry, name, cur, prev, format_version, check))
+            except Exception as e:  # noqa: BLE001 (re-raised below, after any earlier tensor's error)
+                failed = e
+            # Results in update order: an earlier pooled tensor's error wins
+            # over a later one, and over the error that stopped the loop.
             entries = [p.result() if isinstance(p, Future) else p for p in pending]
+            if failed is not None:
+                raise failed
         finally:
             if pool is not None:
                 pool.shutdown(wait=True, cancel_futures=True)
@@ -481,14 +516,17 @@ class Snapshot:
             format_version=format_version,
         )
         self._prev_tensors = self._tensors
+        self._prev_digests = self._digests
         # Reindex to the snapshot's canonical (sorted) key order: dict order is
         # the digest/names domain, and the update iterable's order is arbitrary.
         self._tensors = {name: staged[name] for name in self._prev_tensors}
+        self._digests = {e.name: e.digest for e in entries}
         return patch
 
     def commit_step(self) -> None:
         """Publish succeeded: drop the pre-encode state retained for rollback."""
         self._prev_tensors = None
+        self._prev_digests = None
 
     def rollback_last_encode(self) -> None:
         """Publish failed: restore the snapshot to its pre-encode_step state (H1).
@@ -500,13 +538,18 @@ class Snapshot:
         if self._prev_tensors is None:
             raise PatchFormatError("no un-committed encode_step to roll back")
         self._tensors = self._prev_tensors
+        self._digests = self._prev_digests
         self._prev_tensors = None
+        self._prev_digests = None
 
     def apply_patch(self, patch: ParsedPatch) -> str:
         """Apply + verify per-tensor and state digests (C2.4 MUST); returns the stateDigest."""
         names = [t["name"] for t in patch.tensors]
         if names != self.names():
             raise PatchApplyError("patch tensor set does not match snapshot")
+        # The apply mutates tensors in place; a failure midway leaves no
+        # trustworthy cached digest.
+        self._digests = None
         digests = []
         for i, th in enumerate(patch.tensors):
             t = self._tensors[th["name"]]
@@ -529,4 +572,5 @@ class Snapshot:
         sdig = format_digest(state_digest(digests))
         if sdig != patch.state_digest:
             raise PatchApplyError("state digest mismatch after apply (I3 violation)")
+        self._digests = dict(zip(names, digests))
         return sdig

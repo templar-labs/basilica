@@ -55,6 +55,74 @@ pub enum SshCommandStatus {
     TimedOut,
 }
 
+/// File name of a node's private key under `<data_dir>/ssh/nodes/<node_id>/`
+pub const NODE_KEY_FILE_NAME: &str = "id_ed25519";
+/// File name of a node's certificate, next to its key
+pub const NODE_CERT_FILE_NAME: &str = "id_ed25519-cert.pub";
+/// Prefix of the `HostKeyAlias` and certificate principal of a node
+pub const NODE_ALIAS_PREFIX: &str = "node-";
+
+/// The SSH client refused the node's host key: it differs from the pinned key,
+/// or no key is pinned for the node. Callers map it to the `host_key_mismatch`
+/// reason; the message may carry text from the node and is only ever logged.
+#[derive(Debug, thiserror::Error)]
+#[error("SSH host key verification failed: {0}")]
+pub struct HostKeyMismatch(pub String);
+
+/// Whether OpenSSH's stderr reports a host key that does not match the pins
+pub fn is_host_key_mismatch(stderr: &str) -> bool {
+    stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+        || stderr.contains("Host key verification failed")
+        || stderr.contains("Offending key")
+        || stderr.contains("host key for") && stderr.contains("has changed")
+}
+
+/// Whether an error from a pinned client is a host key mismatch
+pub fn error_is_host_key_mismatch(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<HostKeyMismatch>())
+}
+
+/// Per-node pinning of an SSH or SCP invocation, derived from the node's key path
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodePin {
+    /// `HostKeyAlias`: `node-<node_id>`
+    pub host_key_alias: String,
+    /// `CertificateFile`, next to the key
+    pub certificate_path: std::path::PathBuf,
+}
+
+impl NodePin {
+    /// Derive the pin from a per-node key path
+    /// (`<data_dir>/ssh/nodes/<node_id>/id_ed25519`). Anything else is refused,
+    /// so a pinned client can never be pointed at a shared or static key.
+    pub fn from_key_path(key_path: &Path) -> Result<Self> {
+        let not_a_node_key = || {
+            anyhow::anyhow!(
+                "{} is not a per-node key (<data_dir>/ssh/nodes/<node_id>/{})",
+                key_path.display(),
+                NODE_KEY_FILE_NAME
+            )
+        };
+        if key_path.file_name().and_then(|name| name.to_str()) != Some(NODE_KEY_FILE_NAME) {
+            return Err(not_a_node_key());
+        }
+        let node_dir = key_path.parent().ok_or_else(not_a_node_key)?;
+        let node_id = node_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.parse::<crate::identity::NodeId>().ok())
+            .ok_or_else(not_a_node_key)?;
+        let nodes_dir = node_dir.parent().ok_or_else(not_a_node_key)?;
+        if nodes_dir.file_name().and_then(|name| name.to_str()) != Some("nodes") {
+            return Err(not_a_node_key());
+        }
+        Ok(Self {
+            host_key_alias: format!("{NODE_ALIAS_PREFIX}{node_id}"),
+            certificate_path: node_dir.join(NODE_CERT_FILE_NAME),
+        })
+    }
+}
+
 /// Validate a portable SSH account name before passing it to OpenSSH.
 pub fn validate_ssh_username(username: &str) -> Result<()> {
     let mut characters = username.chars();
@@ -148,19 +216,59 @@ pub trait SshFileTransferManager: Send + Sync {
 /// Standard SSH client implementation
 pub struct StandardSshClient {
     config: SshConnectionConfig,
+    /// When set, every invocation pins the node's host key and certificate
+    pinned_known_hosts: Option<std::path::PathBuf>,
+    ssh_program: std::path::PathBuf,
+    scp_program: std::path::PathBuf,
 }
 
 impl StandardSshClient {
     /// Create a new SSH client with default configuration
     pub fn new() -> Self {
-        Self {
-            config: SshConnectionConfig::default(),
-        }
+        Self::with_config(SshConnectionConfig::default())
     }
 
     /// Create a new SSH client with custom configuration
     pub fn with_config(config: SshConnectionConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            pinned_known_hosts: None,
+            ssh_program: "ssh".into(),
+            scp_program: "scp".into(),
+        }
+    }
+
+    /// Create a client whose every SSH and SCP invocation passes
+    /// `-o StrictHostKeyChecking=yes -o UserKnownHostsFile=<known_hosts_file>
+    /// -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias=node-<node_id>
+    /// -o IdentitiesOnly=yes -o CertificateFile=<cert> -i <key>`, derived from
+    /// the per-node key path in the connection details. It connects to IPv4
+    /// literals only, never scans or appends host keys, and ignores the
+    /// config's `strict_host_key_checking` and `known_hosts_file`.
+    pub fn with_pinned_host_keys(
+        config: SshConnectionConfig,
+        known_hosts_file: std::path::PathBuf,
+    ) -> Self {
+        Self {
+            pinned_known_hosts: Some(known_hosts_file),
+            ..Self::with_config(config)
+        }
+    }
+
+    /// Use other `ssh` and `scp` programs (a fixed path instead of `$PATH`)
+    pub fn with_programs(
+        mut self,
+        ssh_program: std::path::PathBuf,
+        scp_program: std::path::PathBuf,
+    ) -> Self {
+        self.ssh_program = ssh_program;
+        self.scp_program = scp_program;
+        self
+    }
+
+    /// Whether this client pins host keys and certificates
+    pub fn is_pinned(&self) -> bool {
+        self.pinned_known_hosts.is_some()
     }
 
     /// Get client configuration
@@ -180,6 +288,51 @@ impl StandardSshClient {
             options.push("UserKnownHostsFile=/dev/null".to_string());
         }
 
+        Ok(options)
+    }
+
+    /// `-F /dev/null` for a pinned client, so the verifier user's
+    /// `~/.ssh/config` (identity files, `ProxyCommand`, `ControlMaster`, ...)
+    /// never applies; nothing for an unpinned client
+    fn config_file_args(&self) -> &'static [&'static str] {
+        if self.is_pinned() {
+            &["-F", "/dev/null"]
+        } else {
+            &[]
+        }
+    }
+
+    /// The `-o` options of one invocation: the pinned set for a pinned client,
+    /// otherwise the configured set
+    pub fn connection_args(
+        &self,
+        details: &SshConnectionDetails,
+        include_batch_mode: bool,
+    ) -> Result<Vec<String>> {
+        let Some(known_hosts) = &self.pinned_known_hosts else {
+            return self.connection_options(include_batch_mode);
+        };
+        let pin = NodePin::from_key_path(&details.private_key_path)?;
+        let mut options = vec![
+            "StrictHostKeyChecking=yes".to_string(),
+            format!("UserKnownHostsFile={}", known_hosts.display()),
+            "GlobalKnownHostsFile=/dev/null".to_string(),
+            format!("HostKeyAlias={}", pin.host_key_alias),
+            "IdentitiesOnly=yes".to_string(),
+            format!("CertificateFile={}", pin.certificate_path.display()),
+            // The alias is the only name the pinned lines are filed under
+            "CheckHostIP=no".to_string(),
+            "LogLevel=ERROR".to_string(),
+        ];
+        if include_batch_mode {
+            options.push("BatchMode=yes".to_string());
+        }
+        options.push(format!(
+            "ConnectTimeout={}",
+            self.config.connection_timeout.as_secs()
+        ));
+        options.push("ServerAliveInterval=15".to_string());
+        options.push("ServerAliveCountMax=3".to_string());
         Ok(options)
     }
 
@@ -214,6 +367,13 @@ impl StandardSshClient {
 
         validate_ssh_username(&details.username)?;
 
+        if self.is_pinned() {
+            details.host.parse::<std::net::Ipv4Addr>().map_err(|_| {
+                anyhow::anyhow!("A pinned SSH client connects to IPv4 literals only")
+            })?;
+            NodePin::from_key_path(&details.private_key_path)?;
+        }
+
         if !details.private_key_path.exists() {
             return Err(anyhow::anyhow!(
                 "Private key not found: {}",
@@ -240,8 +400,20 @@ impl StandardSshClient {
         }
     }
 
+    /// A pinned client never scans, appends or removes host keys: the pins come
+    /// from the node directory
+    fn refuse_host_key_changes(&self) -> Result<()> {
+        if self.is_pinned() {
+            return Err(anyhow::anyhow!(
+                "A pinned SSH client does not scan or change host keys"
+            ));
+        }
+        Ok(())
+    }
+
     /// Remove host key from known_hosts file
     pub async fn remove_host_key(&self, details: &SshConnectionDetails) -> Result<()> {
+        self.refuse_host_key_changes()?;
         let host_spec = Self::format_host_spec(&details.host, details.port);
         let known_hosts_path = self.get_known_hosts_path()?;
 
@@ -434,6 +606,7 @@ impl StandardSshClient {
 
     /// Refresh host key only if it's mismatched or missing
     pub async fn refresh_host_key(&self, details: &SshConnectionDetails) -> Result<()> {
+        self.refuse_host_key_changes()?;
         debug!("Checking host key for {}:{}", details.host, details.port);
 
         let exists = self.host_key_exists(details)?;
@@ -480,6 +653,7 @@ impl StandardSshClient {
 
     /// Ensure SSH host key is available
     pub async fn ensure_host_key_available(&self, details: &SshConnectionDetails) -> Result<()> {
+        self.refuse_host_key_changes()?;
         debug!(
             "Ensuring host key available for {}:{}",
             details.host, details.port
@@ -580,13 +754,14 @@ impl StandardSshClient {
     ) -> Result<tokio::process::Child> {
         self.validate_connection_details(details)?;
 
-        let mut cmd = tokio::process::Command::new("ssh");
-        cmd.arg("-i")
+        let mut cmd = tokio::process::Command::new(&self.ssh_program);
+        cmd.args(self.config_file_args())
+            .arg("-i")
             .arg(&details.private_key_path)
             .arg("-p")
             .arg(details.port.to_string());
 
-        for option in self.connection_options(true)? {
+        for option in self.connection_args(details, true)? {
             cmd.arg("-o").arg(option);
         }
 
@@ -678,7 +853,7 @@ impl StandardSshClient {
         details: &SshConnectionDetails,
         command: &str,
     ) -> Result<SshCommandStatus> {
-        self.execute_command_passthrough_with_program(details, command, Path::new("ssh"))
+        self.execute_command_passthrough_with_program(details, command, &self.ssh_program)
             .await
     }
 
@@ -709,12 +884,13 @@ impl StandardSshClient {
         self.validate_connection_details(details)?;
 
         let mut cmd = Command::new(program);
-        cmd.arg("-i")
+        cmd.args(self.config_file_args())
+            .arg("-i")
             .arg(&details.private_key_path)
             .arg("-p")
             .arg(details.port.to_string());
 
-        for option in self.connection_options(true)? {
+        for option in self.connection_args(details, true)? {
             cmd.arg("-o").arg(option);
         }
 
@@ -740,13 +916,14 @@ impl StandardSshClient {
         command: &str,
         capture_output: bool,
     ) -> Result<String> {
-        let mut cmd = Command::new("ssh");
-        cmd.arg("-i")
+        let mut cmd = Command::new(&self.ssh_program);
+        cmd.args(self.config_file_args())
+            .arg("-i")
             .arg(&details.private_key_path)
             .arg("-p")
             .arg(details.port.to_string());
 
-        for option in self.connection_options(true)? {
+        for option in self.connection_args(details, true)? {
             cmd.arg("-o").arg(option);
         }
 
@@ -755,8 +932,10 @@ impl StandardSshClient {
 
         debug!("Executing SSH command");
 
+        // A pinned client always reads stderr, to tell a host key mismatch
+        // from other failures
         let output = self
-            .execute_process(&mut cmd, capture_output)
+            .execute_process(&mut cmd, capture_output || self.is_pinned())
             .await
             .map_err(|e| anyhow::anyhow!("Failed to execute SSH command: {}", e))?;
 
@@ -769,6 +948,9 @@ impl StandardSshClient {
             SshCommandStatus::Exited(_) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 debug!("SSH command failed: {}", stderr);
+                if self.is_pinned() && is_host_key_mismatch(&stderr) {
+                    return Err(HostKeyMismatch(stderr.trim().to_string()).into());
+                }
                 Err(anyhow::anyhow!("SSH command failed: {}", stderr))
             }
             SshCommandStatus::TimedOut => {
@@ -820,7 +1002,16 @@ impl SshConnectionManager for StandardSshClient {
         command: &str,
         capture_output: bool,
     ) -> Result<String> {
-        info!("Executing command: {}", command);
+        // Only the program and its first argument: a command line can carry
+        // environment values and other secrets
+        info!(
+            "Executing command: {}",
+            command
+                .split_whitespace()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
 
         self.validate_connection_details(details)?;
 
@@ -844,6 +1035,7 @@ impl SshConnectionManager for StandardSshClient {
 
             match self.execute_command(details, command, capture_output).await {
                 Ok(output) => return Ok(output),
+                Err(e) if error_is_host_key_mismatch(&e) => return Err(e),
                 Err(e) => {
                     warn!("Command execution attempt {} failed: {}", attempt, e);
                     last_error = Some(e);
@@ -893,13 +1085,14 @@ impl SshFileTransferManager for StandardSshClient {
             ));
         }
 
-        let mut cmd = Command::new("scp");
-        cmd.arg("-i")
+        let mut cmd = Command::new(&self.scp_program);
+        cmd.args(self.config_file_args())
+            .arg("-i")
             .arg(&details.private_key_path)
             .arg("-P")
             .arg(details.port.to_string());
 
-        for option in self.connection_options(false)? {
+        for option in self.connection_args(details, false)? {
             cmd.arg("-o").arg(option);
         }
 
@@ -920,6 +1113,9 @@ impl SshFileTransferManager for StandardSshClient {
             SshCommandStatus::Exited(_) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 debug!("File upload failed: {}", stderr);
+                if self.is_pinned() && is_host_key_mismatch(&stderr) {
+                    return Err(HostKeyMismatch(stderr.trim().to_string()).into());
+                }
                 Err(anyhow::anyhow!("SCP upload failed: {}", stderr))
             }
             SshCommandStatus::TimedOut => {
@@ -945,13 +1141,14 @@ impl SshFileTransferManager for StandardSshClient {
 
         self.validate_connection_details(details)?;
 
-        let mut cmd = Command::new("scp");
-        cmd.arg("-i")
+        let mut cmd = Command::new(&self.scp_program);
+        cmd.args(self.config_file_args())
+            .arg("-i")
             .arg(&details.private_key_path)
             .arg("-P")
             .arg(details.port.to_string());
 
-        for option in self.connection_options(false)? {
+        for option in self.connection_args(details, false)? {
             cmd.arg("-o").arg(option);
         }
 
@@ -973,6 +1170,9 @@ impl SshFileTransferManager for StandardSshClient {
             SshCommandStatus::Exited(_) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 debug!("File download failed: {}", stderr);
+                if self.is_pinned() && is_host_key_mismatch(&stderr) {
+                    return Err(HostKeyMismatch(stderr.trim().to_string()).into());
+                }
                 Err(anyhow::anyhow!("SCP download failed: {}", stderr))
             }
             SshCommandStatus::TimedOut => {
@@ -1097,6 +1297,49 @@ mod tests {
         assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1);
     }
 
+    /// Waits until a script this test just wrote can be executed. Other tests in
+    /// this process spawn children concurrently; a child forked while
+    /// `std::fs::write` held the script open for writing keeps a copy of that
+    /// descriptor until it execs, and exec of the script fails with ETXTBSY
+    /// ("Text file busy") until then. The window is short and does not recur
+    /// once the write is done, so a bounded retry makes the test deterministic.
+    #[cfg(unix)]
+    pub(super) fn wait_until_executable(path: &std::path::Path) {
+        for _ in 0..200 {
+            match std::process::Command::new(path)
+                .arg("probe")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+            {
+                Ok(_) => return,
+                Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => panic!("cannot run {}: {e}", path.display()),
+            }
+        }
+        panic!("{} stayed busy (ETXTBSY) for 2 s", path.display());
+    }
+
+    #[cfg(unix)]
+    fn parse_pid_contents(raw: &str) -> Option<i32> {
+        let pid = raw.trim().parse::<i32>().ok()?;
+        (pid > 0).then_some(pid)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parse_pid_contents_ignores_empty_or_invalid_and_accepts_positive_pid() {
+        assert_eq!(parse_pid_contents(""), None);
+        assert_eq!(parse_pid_contents("   \n"), None);
+        assert_eq!(parse_pid_contents("0\n"), None);
+        assert_eq!(parse_pid_contents("-5"), None);
+        assert_eq!(parse_pid_contents("not-a-pid"), None);
+        assert_eq!(parse_pid_contents("4242\n"), Some(4242));
+        assert_eq!(parse_pid_contents(" 99 "), Some(99));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn passthrough_preserves_streams_status_timeout_and_cancellation() {
@@ -1116,13 +1359,19 @@ case "$last_arg" in
   success) printf 'stdout-bytes'; printf 'stderr-bytes' >&2; exit 0 ;;
   exit-3) exit 3 ;;
   hang) exec sleep 30 ;;
-  cancel:*) printf '%s' "$$" > "${last_arg#cancel:}"; exec sleep 30 ;;
+  cancel:*)
+    target="${last_arg#cancel:}"
+    tmp="${target}.tmp"
+    printf '%s\n' "$$" > "$tmp" && mv "$tmp" "$target"
+    exec sleep 30
+    ;;
 esac
 exit 255
 "#,
         )
         .unwrap();
         std::fs::set_permissions(&fake_ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_executable(&fake_ssh);
         std::fs::write(&private_key, "test-key").unwrap();
         let details = SshConnectionDetails {
             host: "example.test".to_string(),
@@ -1176,7 +1425,7 @@ exit 255
 
         assert!(matches!(timeout_status, SshCommandStatus::TimedOut));
 
-        {
+        let cancelled_pid: i32 = {
             let cancellation_command = format!("cancel:{}", cancellation_pid_file.display());
             let cancellation = client.execute_command_with_program_and_stdio(
                 &details,
@@ -1187,7 +1436,13 @@ exit 255
             );
             tokio::pin!(cancellation);
             let wait_until_started = async {
-                while !cancellation_pid_file.exists() {
+                loop {
+                    if let Some(pid) = std::fs::read_to_string(&cancellation_pid_file)
+                        .ok()
+                        .and_then(|raw| parse_pid_contents(&raw))
+                    {
+                        return pid;
+                    }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             };
@@ -1197,17 +1452,13 @@ exit 255
                     result = &mut cancellation => {
                         panic!("fake SSH exited before cancellation: {result:?}")
                     }
-                    () = wait_until_started => {}
+                    pid = wait_until_started => pid,
                 }
             })
             .await
-            .unwrap();
-        }
-
-        let cancelled_pid: i32 = std::fs::read_to_string(&cancellation_pid_file)
             .unwrap()
-            .parse()
-            .unwrap();
+        };
+
         tokio::time::timeout(Duration::from_secs(5), async {
             while unsafe { libc::kill(cancelled_pid, 0) } == 0 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1432,5 +1683,332 @@ exit 255
     fn test_host_spec_ipv6_already_bracketed() {
         let host_spec = StandardSshClient::format_host_spec("[2001:db8::1]", 2222);
         assert_eq!(host_spec, "[2001:db8::1]:2222");
+    }
+}
+
+#[cfg(test)]
+mod pinned_tests {
+    use super::*;
+    use crate::identity::NodeId;
+
+    struct PinnedFixture {
+        _dir: tempfile::TempDir,
+        node_id: NodeId,
+        key_path: std::path::PathBuf,
+        known_hosts: std::path::PathBuf,
+    }
+
+    fn fixture() -> PinnedFixture {
+        let dir = tempfile::tempdir().unwrap();
+        let node_id = NodeId::generate();
+        let node_dir = dir
+            .path()
+            .join("ssh")
+            .join("nodes")
+            .join(node_id.to_string());
+        std::fs::create_dir_all(&node_dir).unwrap();
+        let key_path = node_dir.join(NODE_KEY_FILE_NAME);
+        std::fs::write(&key_path, "key").unwrap();
+        let known_hosts = dir.path().join("ssh").join("known_hosts");
+        PinnedFixture {
+            _dir: dir,
+            node_id,
+            key_path,
+            known_hosts,
+        }
+    }
+
+    fn details(fixture: &PinnedFixture, host: &str) -> SshConnectionDetails {
+        SshConnectionDetails {
+            host: host.to_string(),
+            username: "ubuntu".to_string(),
+            port: 2222,
+            private_key_path: fixture.key_path.clone(),
+            timeout: Duration::from_secs(5),
+        }
+    }
+
+    fn pinned_client(fixture: &PinnedFixture) -> StandardSshClient {
+        // The config asks for the unpinned behaviour; a pinned client ignores it
+        StandardSshClient::with_pinned_host_keys(
+            SshConnectionConfig {
+                strict_host_key_checking: false,
+                known_hosts_file: None,
+                ..SshConnectionConfig::default()
+            },
+            fixture.known_hosts.clone(),
+        )
+    }
+
+    fn assert_pinned(args: &[String], fixture: &PinnedFixture) {
+        let option = |name: &str| -> Vec<&String> {
+            args.windows(2)
+                .filter(|pair| pair[0] == "-o" && pair[1].starts_with(&format!("{name}=")))
+                .map(|pair| &pair[1])
+                .collect()
+        };
+        let one = |name: &str, value: String| {
+            assert_eq!(
+                option(name),
+                vec![&format!("{name}={value}")],
+                "missing or duplicated {name} in {args:?}"
+            );
+        };
+        // No per-user ssh config: `-F /dev/null`, once
+        assert_eq!(
+            args.windows(2)
+                .filter(|pair| pair[0] == "-F" && pair[1] == "/dev/null")
+                .count(),
+            1,
+            "-F /dev/null missing or duplicated in {args:?}"
+        );
+        assert_eq!(args.iter().filter(|a| *a == "-F").count(), 1);
+        one("StrictHostKeyChecking", "yes".to_string());
+        one(
+            "UserKnownHostsFile",
+            fixture.known_hosts.display().to_string(),
+        );
+        one("GlobalKnownHostsFile", "/dev/null".to_string());
+        one("HostKeyAlias", format!("node-{}", fixture.node_id));
+        one("IdentitiesOnly", "yes".to_string());
+        one(
+            "CertificateFile",
+            fixture
+                .key_path
+                .with_file_name(NODE_CERT_FILE_NAME)
+                .display()
+                .to_string(),
+        );
+        let identity = args.iter().position(|a| a == "-i").unwrap();
+        assert_eq!(args[identity + 1], fixture.key_path.display().to_string());
+        assert!(!args.iter().any(|a| a == "StrictHostKeyChecking=no"));
+    }
+
+    #[test]
+    fn node_pin_comes_only_from_a_per_node_key_path() {
+        let f = fixture();
+        let pin = NodePin::from_key_path(&f.key_path).unwrap();
+        assert_eq!(pin.host_key_alias, format!("node-{}", f.node_id));
+        assert_eq!(
+            pin.certificate_path,
+            f.key_path.with_file_name("id_ed25519-cert.pub")
+        );
+
+        for bad in [
+            "/home/verifier/.ssh/id_ed25519",
+            "/data/ssh/nodes/not-a-uuid/id_ed25519",
+            "/data/ssh/other/9b2c1c3a-6d6e-4b38-9e0e-2f63f0f1a001/id_ed25519",
+            "/data/ssh/nodes/9b2c1c3a-6d6e-4b38-9e0e-2f63f0f1a001/verifier_persistent.pem",
+        ] {
+            assert!(
+                NodePin::from_key_path(Path::new(bad)).is_err(),
+                "{bad} accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn pinned_options_carry_every_pin() {
+        let f = fixture();
+        let client = pinned_client(&f);
+        assert!(client.is_pinned());
+        let options = client
+            .connection_args(&details(&f, "198.51.100.7"), true)
+            .unwrap();
+        let args: Vec<String> = options
+            .iter()
+            .flat_map(|o| ["-o".to_string(), o.clone()])
+            .chain(["-i".to_string(), f.key_path.display().to_string()])
+            .chain(client.config_file_args().iter().map(|a| a.to_string()))
+            .collect();
+        assert_pinned(&args, &f);
+        assert!(!StandardSshClient::new().is_pinned());
+        assert!(StandardSshClient::new().config_file_args().is_empty());
+        assert!(options.contains(&"BatchMode=yes".to_string()));
+        assert!(!client
+            .connection_args(&details(&f, "198.51.100.7"), false)
+            .unwrap()
+            .contains(&"BatchMode=yes".to_string()));
+    }
+
+    #[test]
+    fn pinned_client_refuses_names_ipv6_and_foreign_keys() {
+        let f = fixture();
+        let client = pinned_client(&f);
+        for host in ["gpu.example.com", "2001:db8::1", "localhost", "198.51.100"] {
+            assert!(
+                client
+                    .validate_connection_details(&details(&f, host))
+                    .is_err(),
+                "{host} accepted"
+            );
+        }
+        client
+            .validate_connection_details(&details(&f, "198.51.100.7"))
+            .unwrap();
+
+        let shared = tempfile::tempdir().unwrap();
+        let shared_key = shared.path().join("id_ed25519");
+        std::fs::write(&shared_key, "key").unwrap();
+        let mut foreign = details(&f, "198.51.100.7");
+        foreign.private_key_path = shared_key;
+        assert!(client.validate_connection_details(&foreign).is_err());
+    }
+
+    #[tokio::test]
+    async fn pinned_client_never_scans_or_changes_host_keys() {
+        let f = fixture();
+        let client = pinned_client(&f);
+        let d = details(&f, "198.51.100.7");
+        assert!(client.ensure_host_key_available(&d).await.is_err());
+        assert!(client.refresh_host_key(&d).await.is_err());
+        assert!(client.remove_host_key(&d).await.is_err());
+        assert!(!f.known_hosts.exists());
+    }
+
+    #[test]
+    fn host_key_mismatch_is_recognised_from_openssh_output() {
+        assert!(is_host_key_mismatch(
+            "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed."
+        ));
+        assert!(is_host_key_mismatch(
+            "No ED25519 host key is known for node-x and you have requested strict checking.\nHost key verification failed."
+        ));
+        assert!(!is_host_key_mismatch("Permission denied (publickey)."));
+        assert!(!is_host_key_mismatch(
+            "ssh: connect to host: Connection refused"
+        ));
+        let error: anyhow::Error = HostKeyMismatch("x".into()).into();
+        assert!(error_is_host_key_mismatch(&error));
+        assert!(error_is_host_key_mismatch(&error.context("wrapped")));
+        assert!(!error_is_host_key_mismatch(&anyhow::anyhow!("other")));
+    }
+
+    /// Fake `ssh` and `scp` that record their argv and either succeed or fail
+    /// with the given stderr
+    #[cfg(unix)]
+    fn fake_programs(
+        dir: &Path,
+        stderr: &str,
+        exit_code: i32,
+    ) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let log = dir.join("argv.log");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$0 $*\" >> '{}'\nprintf '%s' '{}' >&2\nprintf 'connection_test'\nexit {}\n",
+            log.display(),
+            stderr,
+            exit_code
+        );
+        let ssh = dir.join("fake-ssh");
+        let scp = dir.join("fake-scp");
+        for program in [&ssh, &scp] {
+            std::fs::write(program, &script).unwrap();
+            std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Another test may fork while the script is still open for writing;
+            // exec then fails with ETXTBSY (see `tests::wait_until_executable`).
+            super::tests::wait_until_executable(program);
+        }
+        // The probe runs above were logged too; start each test with an empty log.
+        let _ = std::fs::remove_file(&log);
+        (ssh, scp, log)
+    }
+
+    #[cfg(unix)]
+    fn argv_of(log: &Path, program: &str) -> Vec<String> {
+        std::fs::read_to_string(log)
+            .unwrap()
+            .lines()
+            .filter(|line| line.split(' ').next().unwrap().ends_with(program))
+            .map(|line| line.to_string())
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn every_invocation_carries_the_pinned_options() {
+        let f = fixture();
+        let tools = tempfile::tempdir().unwrap();
+        let (ssh, scp, log) = fake_programs(tools.path(), "", 0);
+        let client = pinned_client(&f).with_programs(ssh, scp);
+        let d = details(&f, "198.51.100.7");
+        let local = tools.path().join("payload");
+        std::fs::write(&local, "x").unwrap();
+
+        client.test_connection(&d).await.unwrap();
+        client.execute_command(&d, "true", false).await.unwrap();
+        client
+            .upload_file(&d, &local, "/tmp/payload")
+            .await
+            .unwrap();
+        client
+            .download_file(&d, "/tmp/payload", &tools.path().join("back"))
+            .await
+            .unwrap();
+        let mut streaming = client.execute_command_streaming(&d, "true").await.unwrap();
+        streaming.wait().await.unwrap();
+        client
+            .execute_command_passthrough(&d, "true")
+            .await
+            .unwrap();
+
+        let ssh_calls = argv_of(&log, "fake-ssh");
+        let scp_calls = argv_of(&log, "fake-scp");
+        assert_eq!(ssh_calls.len(), 4, "{ssh_calls:?}");
+        assert_eq!(scp_calls.len(), 2, "{scp_calls:?}");
+        for call in ssh_calls.iter().chain(&scp_calls) {
+            let args: Vec<String> = call.split(' ').skip(1).map(str::to_string).collect();
+            assert_pinned(&args, &f);
+            // The IP literal, never a name
+            assert!(call.contains("ubuntu@198.51.100.7"), "{call}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_host_key_mismatch_is_typed_and_not_retried() {
+        let f = fixture();
+        let tools = tempfile::tempdir().unwrap();
+        let (ssh, scp, log) = fake_programs(
+            tools.path(),
+            "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! Host key verification failed.",
+            255,
+        );
+        let client = pinned_client(&f).with_programs(ssh, scp);
+        let d = details(&f, "198.51.100.7");
+
+        let error = client.test_connection(&d).await.unwrap_err();
+        assert!(error_is_host_key_mismatch(&error), "{error:#}");
+
+        let error = client
+            .execute_command_with_retry(&d, "true", true)
+            .await
+            .unwrap_err();
+        assert!(error_is_host_key_mismatch(&error), "{error:#}");
+        // one call for test_connection, one (not three) for the retrying call
+        assert_eq!(argv_of(&log, "fake-ssh").len(), 2);
+
+        let local = tools.path().join("payload");
+        std::fs::write(&local, "x").unwrap();
+        let error = client
+            .upload_file(&d, &local, "/tmp/payload")
+            .await
+            .unwrap_err();
+        assert!(error_is_host_key_mismatch(&error), "{error:#}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn other_failures_are_not_host_key_mismatches() {
+        let f = fixture();
+        let tools = tempfile::tempdir().unwrap();
+        let (ssh, scp, _log) = fake_programs(tools.path(), "Permission denied (publickey).", 255);
+        let client = pinned_client(&f).with_programs(ssh, scp);
+        let error = client
+            .test_connection(&details(&f, "198.51.100.7"))
+            .await
+            .unwrap_err();
+        assert!(!error_is_host_key_mismatch(&error), "{error:#}");
+        assert!(error.to_string().contains("Permission denied"));
     }
 }

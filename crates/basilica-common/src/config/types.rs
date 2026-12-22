@@ -9,12 +9,6 @@ use std::time::Duration;
 
 use crate::error::{BasilicaError, ConfigurationError};
 
-/// Default port for the validator's bidding gRPC service.
-pub const DEFAULT_BID_GRPC_PORT: u16 = 50052;
-
-// Re-export BittensorConfig from the bittensor crate as the canonical source
-pub use bittensor::BittensorConfig;
-
 /// gRPC server configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GrpcServerConfig {
@@ -410,43 +404,5 @@ impl ConfigValidation for GrpcServerConfig {
         }
 
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_bittensor_config_defaults() {
-        // Verify BittensorConfig is properly re-exported
-        let config = BittensorConfig::default();
-        assert_eq!(config.wallet_name, "default");
-        assert_eq!(config.network, "finney");
-    }
-
-    #[test]
-    fn test_bittensor_config_endpoint_resolution() {
-        // Test finney network
-        let finney_config = BittensorConfig {
-            network: "finney".to_string(),
-            chain_endpoint: None,
-            ..Default::default()
-        };
-        assert_eq!(
-            finney_config.get_chain_endpoint(),
-            "wss://entrypoint-finney.opentensor.ai:443"
-        );
-
-        // Test custom endpoint override
-        let custom_config = BittensorConfig {
-            network: "finney".to_string(),
-            chain_endpoint: Some("wss://custom.endpoint.com:443".to_string()),
-            ..Default::default()
-        };
-        assert_eq!(
-            custom_config.get_chain_endpoint(),
-            "wss://custom.endpoint.com:443"
-        );
     }
 }

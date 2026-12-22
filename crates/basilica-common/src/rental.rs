@@ -230,7 +230,7 @@ pub struct RentalStorage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct MinerSelector {
+pub struct NodeSelector {
     pub id: Option<String>,
     pub region: Option<String>,
     pub tier: Option<String>,
@@ -254,7 +254,7 @@ pub struct RentalSpec {
     pub ssh: Option<RentalSsh>,
     pub jupyter: Option<RentalJupyter>,
     pub environment: Option<RentalEnvironment>,
-    pub miner_selector: Option<MinerSelector>,
+    pub node_selector: Option<NodeSelector>,
     pub billing: Option<RentalBilling>,
     #[serde(default)]
     pub ttl_seconds: u32,
@@ -323,7 +323,7 @@ mod tests {
                 pre_install_script: None,
                 environment_variables: vec![],
             }),
-            miner_selector: Some(MinerSelector {
+            node_selector: Some(NodeSelector {
                 id: None,
                 region: Some("us-east-1".into()),
                 tier: Some("premium".into()),

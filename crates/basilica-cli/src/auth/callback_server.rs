@@ -5,7 +5,7 @@
 
 use super::types::{AuthError, AuthResult};
 use axum::{
-    extract::Query,
+    extract::{Query, State},
     http::{header, StatusCode},
     response::{Html, IntoResponse},
     routing::get,
@@ -13,7 +13,7 @@ use axum::{
 };
 use serde::Deserialize;
 use std::net::{SocketAddr, TcpListener};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 use tokio::net::TcpListener as TokioTcpListener;
 // CORS not needed for localhost callback server
@@ -84,20 +84,6 @@ impl CallbackServer {
 
     /// Start the callback server and wait for OAuth response
     pub async fn start_and_wait(&self, expected_state: &str) -> AuthResult<CallbackData> {
-        let (tx, rx) = mpsc::channel();
-
-        // Create shared state
-        let callback_state = Arc::new(Mutex::new(CallbackState {
-            sender: tx,
-            expected_state: expected_state.to_string(),
-        }));
-
-        // Create the router - CORS not needed for localhost
-        let app = Router::new()
-            .route("/callback", get(handle_callback))
-            .route("/auth/callback", get(handle_callback))
-            .with_state(callback_state.clone());
-
         // Create the server address
         let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
 
@@ -107,6 +93,26 @@ impl CallbackServer {
         })?;
 
         tracing::info!("OAuth callback server listening on http://{}", addr);
+
+        self.wait_on(listener, expected_state).await
+    }
+
+    /// Serve callbacks on `listener` until one belongs to this login
+    async fn wait_on(
+        &self,
+        listener: TokioTcpListener,
+        expected_state: &str,
+    ) -> AuthResult<CallbackData> {
+        let (tx, rx) = mpsc::channel();
+
+        // Create the router - CORS not needed for localhost
+        let app = Router::new()
+            .route("/callback", get(handle_callback))
+            .route("/auth/callback", get(handle_callback))
+            .with_state(Arc::new(CallbackState {
+                sender: tx,
+                expected_state: expected_state.to_string(),
+            }));
 
         // Start the server in a background task
         let server_handle = tokio::spawn(async move {
@@ -314,102 +320,134 @@ impl CallbackServer {
 }
 
 /// Axum handler for OAuth callback
+///
+/// Any local process or web page can reach this server. Only a request that
+/// carries this login's `state` may finish the login; others are answered with
+/// a fixed page and the server keeps waiting.
 async fn handle_callback(
     Query(params): Query<CallbackQuery>,
-    axum::extract::State(state): axum::extract::State<Arc<Mutex<CallbackState>>>,
+    State(state): State<Arc<CallbackState>>,
 ) -> impl IntoResponse {
-    let callback_data = CallbackData {
-        code: params.code.clone(),
-        state: params.state.clone(),
-        error: params.error.clone(),
-        error_description: params.error_description.clone(),
-    };
-
-    // If we need to notify the waiting task (errors), fill this and send after building HTML.
-    let mut data_to_send: Option<CallbackData> = None;
-
-    let response_html = if let Some(error) = &params.error {
-        // Generate error page
-        let error_msg = params.error_description.as_deref().unwrap_or(error);
-        // Notify waiter with an error (no code)
-        data_to_send = Some(CallbackData {
-            code: None,
-            state: params.state.clone(),
-            error: Some(error.to_string()),
-            error_description: Some(error_msg.to_string()),
-        });
-        CallbackServer::generate_error_page(error_msg)
-    } else if params.code.is_some() {
-        // Validate state parameter
-        let expected_state = match state.lock() {
-            Ok(g) => g.expected_state.clone(),
-            Err(_) => {
-                let error_data = CallbackData {
-                    code: None,
-                    state: params.state.clone(),
-                    error: Some("internal_error".to_string()),
-                    error_description: Some("Internal state unavailable".to_string()),
-                };
-                // Try to send error even if mutex is poisoned - there might be other senders
-                if let Ok(state_guard) = state.lock() {
-                    let _ = state_guard.sender.send(error_data);
-                }
-                return (
-                    StatusCode::OK,
-                    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-                    Html(CallbackServer::generate_error_page("Internal error")),
-                );
-            }
-        };
-
-        if let Some(received_state) = &params.state {
-            if received_state != &expected_state {
-                let error_msg = format!(
-                    "State mismatch: expected {}, got {}",
-                    expected_state, received_state
-                );
-                data_to_send = Some(CallbackData {
-                    code: None,
-                    state: params.state.clone(),
-                    error: Some("state_mismatch".to_string()),
-                    error_description: Some(error_msg.clone()),
-                });
-                CallbackServer::generate_error_page(&error_msg)
-            } else {
-                // Send the callback data through the channel
-                if let Ok(state_guard) = state.lock() {
-                    let _ = state_guard.sender.send(callback_data);
-                }
-                CallbackServer::generate_success_page()
-            }
-        } else {
-            data_to_send = Some(CallbackData {
-                code: None,
-                state: None,
-                error: Some("missing_state".to_string()),
-                error_description: Some("Missing state parameter".to_string()),
-            });
-            CallbackServer::generate_error_page("Missing state parameter")
-        }
-    } else {
-        data_to_send = Some(CallbackData {
-            code: None,
-            state: params.state.clone(),
-            error: Some("missing_code".to_string()),
-            error_description: Some("Missing authorization code".to_string()),
-        });
-        CallbackServer::generate_error_page("Missing authorization code")
-    };
-
-    if let Some(to_send) = data_to_send {
-        if let Ok(state_guard) = state.lock() {
-            let _ = state_guard.sender.send(to_send);
-        }
+    if params.state.as_deref() != Some(state.expected_state.as_str()) {
+        tracing::warn!("Ignoring OAuth callback with a missing or unexpected state");
+        return (
+            StatusCode::BAD_REQUEST,
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            Html(CallbackServer::generate_error_page(
+                "This page does not belong to the sign-in that is waiting in your terminal.",
+            )),
+        );
     }
+
+    let mut callback = CallbackData {
+        code: params.code,
+        state: params.state,
+        error: params.error,
+        error_description: params.error_description,
+    };
+    if callback.error.is_some() {
+        callback.code = None;
+    } else if callback.code.is_none() {
+        callback.error = Some("missing_code".to_string());
+        callback.error_description = Some("Missing authorization code".to_string());
+    }
+
+    let page = match &callback.error {
+        Some(error) => CallbackServer::generate_error_page(
+            callback.error_description.as_deref().unwrap_or(error),
+        ),
+        None => CallbackServer::generate_success_page(),
+    };
+    let _ = state.sender.send(callback);
 
     (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        Html(response_html),
+        Html(page),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STATE: &str = "expected-state";
+
+    /// Send `queries` in order to a server waiting for `STATE`. Returns the
+    /// pages it answered with and what the waiting login received.
+    async fn callback(
+        queries: &[&[(&str, &str)]],
+    ) -> (Vec<(u16, String)>, AuthResult<CallbackData>) {
+        let listener = TokioTcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/callback", listener.local_addr().unwrap());
+        let server = CallbackServer::new(0, Duration::from_secs(30));
+        let requests = async {
+            let client = reqwest::Client::new();
+            let mut pages = Vec::new();
+            for query in queries {
+                let url = url::Url::parse_with_params(&url, *query).unwrap();
+                let response = client.get(url).send().await.unwrap();
+                let status = response.status().as_u16();
+                pages.push((status, response.text().await.unwrap()));
+            }
+            pages
+        };
+        tokio::join!(requests, server.wait_on(listener, STATE))
+    }
+
+    #[tokio::test]
+    async fn provider_error_with_matching_state_ends_the_login() {
+        let (pages, result) = callback(&[&[
+            ("state", STATE),
+            ("error", "access_denied"),
+            ("error_description", "Verify <b>your</b> email"),
+        ]])
+        .await;
+        let data = result.unwrap();
+        assert_eq!(data.error.as_deref(), Some("access_denied"));
+        assert_eq!(
+            data.error_description.as_deref(),
+            Some("Verify <b>your</b> email")
+        );
+        assert_eq!(data.code, None);
+        assert_eq!(pages[0].0, 200);
+        assert!(pages[0].1.contains("Verify &lt;b&gt;your&lt;/b&gt; email"));
+    }
+
+    #[tokio::test]
+    async fn forged_callbacks_are_ignored_and_the_real_one_still_works() {
+        let (pages, result) = callback(&[
+            &[
+                ("state", "forged"),
+                ("error", "access_denied"),
+                ("error_description", "attacker text"),
+            ],
+            &[
+                ("error", "access_denied"),
+                ("error_description", "attacker text"),
+            ],
+            &[("state", "forged"), ("code", "attacker-code")],
+            &[("code", "attacker-code")],
+            &[],
+            &[("state", STATE), ("code", "real-code")],
+        ])
+        .await;
+        let data = result.unwrap();
+        assert_eq!(data.code.as_deref(), Some("real-code"));
+        assert_eq!(data.error, None);
+
+        let (real, forged) = pages.split_last().unwrap();
+        assert_eq!(real.0, 200);
+        for (status, page) in forged {
+            assert_eq!(*status, 400);
+            assert!(!page.contains("attacker"));
+            assert!(!page.contains(STATE), "the page must not reveal the state");
+        }
+    }
+
+    #[tokio::test]
+    async fn matching_state_without_a_code_is_an_error() {
+        let (_, result) = callback(&[&[("state", STATE)]]).await;
+        assert_eq!(result.unwrap().error.as_deref(), Some("missing_code"));
+    }
 }

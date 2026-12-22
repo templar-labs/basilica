@@ -1,22 +1,12 @@
 //! # Protocol
 //!
-//! gRPC protocol definitions and message types for Basilca communication.
+//! gRPC protocol definitions and message types for Basilica communication.
 //! This crate provides typed interfaces for all inter-service communication.
 //!
 //! ## Services
 //!
-//! ### MinerDiscovery
-//! Service for Validator ↔ Miner coordination. Allows validators to:
-//! - Authenticate with miners using Bittensor signatures
-//! - Discover available nodes with resource information
-//! - Get node access credentials
-//!
-//! ### ValidatorExternalApi
-//! Service for external → Validator communication. Allows external services to:
-//! - List available capacity
-//! - Rent GPU capacity with container specifications
-//! - Manage rentals
-//! - Stream logs
+//! - `billing`: rental tracking, telemetry and revenue events
+//! - `sandbox`: the Sandboxes v1 wire types
 //!
 //! ## Usage
 //!
@@ -24,23 +14,6 @@
 //! Generated code is emitted to `OUT_DIR` at build time and included here via
 //! `tonic::include_proto!`.
 //!
-//! ### Client Example
-//!
-//! ```rust,ignore
-//! use basilica_protocol::miner_discovery::miner_discovery_client::MinerDiscoveryClient;
-//! use basilica_protocol::miner_discovery::DiscoverNodesRequest;
-//! use tonic::Request;
-//!
-//! let mut client = MinerDiscoveryClient::connect("http://[::1]:50051").await?;
-//! let request = Request::new(DiscoverNodesRequest {
-//!     validator_hotkey: "validator-key".to_string(),
-//!     signature: "signature".to_string(),
-//!     validator_public_key: "ssh-rsa ...".to_string(),
-//!     timestamp: Some(current_timestamp()),
-//!     target_miner_hotkey: "miner-key".to_string(),
-//! });
-//! let response = client.discover_nodes(request).await?;
-//! ```
 
 // Create proper module hierarchy for generated protobuf code.
 // `tonic::include_proto!("foo.bar.v1")` expands to
@@ -53,24 +26,6 @@ pub mod basilca {
     pub mod common {
         pub mod v1 {
             tonic::include_proto!("basilca.common.v1");
-        }
-    }
-
-    pub mod rental {
-        pub mod v1 {
-            tonic::include_proto!("basilica.rental.v1");
-        }
-    }
-
-    pub mod miner {
-        pub mod v1 {
-            tonic::include_proto!("basilca.miner.v1");
-        }
-    }
-
-    pub mod validator {
-        pub mod v1 {
-            tonic::include_proto!("basilca.validator.v1");
         }
     }
 
@@ -87,30 +42,6 @@ pub mod common {
     pub use crate::basilca::common::v1::*;
 }
 
-pub mod miner_discovery {
-    //! Miner discovery service for Validator ↔ Miner coordination
-    //!
-    //! This service supports steps 3-4 of the interaction flow:
-    //! - Bittensor signature-based validator authentication
-    //! - Node discovery and access
-    pub use crate::basilca::miner::v1::*;
-}
-
-pub mod rental {
-    //! Rental service for managing GPU rentals
-    pub use crate::basilca::rental::v1::*;
-}
-
-pub mod validator_api {
-    //! External API service for services to interact with validators
-    //!
-    //! Public interface for capacity rental:
-    //! - Discover available GPU capacity across the network
-    //! - Rent GPU capacity with container specifications
-    //! - Manage rental lifecycle (terminate, status, logs)
-    pub use crate::basilca::validator::v1::*;
-}
-
 pub mod billing {
     //! Billing service for credit management and rental tracking
     //!
@@ -121,6 +52,9 @@ pub mod billing {
     //! - Billing packages and rules engine
     pub use crate::basilca::billing::v1::*;
 }
+
+/// Sandboxes v1 REST, wire and token types (serde-only, no tonic).
+pub mod sandbox;
 
 // Re-export common types at crate root for convenience
 pub use basilica_common::*;
@@ -279,19 +213,14 @@ pub mod helpers {
         Ok(())
     }
 
-    /// Helper for creating authenticated requests
-    #[instrument(skip(request))]
-    pub fn add_auth_metadata<T>(
-        mut request: Request<T>,
-        hotkey: &str,
-        signature: &str,
-    ) -> Request<T> {
-        request
-            .metadata_mut()
-            .insert("x-hotkey", hotkey.parse().expect("Invalid hotkey format"));
+    /// Helper for creating authenticated requests with a service bearer token
+    #[instrument(skip(request, token))]
+    pub fn add_bearer_token<T>(mut request: Request<T>, token: &str) -> Request<T> {
         request.metadata_mut().insert(
-            "x-signature",
-            signature.parse().expect("Invalid signature format"),
+            "authorization",
+            format!("Bearer {token}")
+                .parse()
+                .expect("Invalid bearer token format"),
         );
         request
     }
@@ -402,23 +331,19 @@ mod tests {
     }
 
     #[test]
-    fn test_helpers_add_auth_metadata() {
+    fn test_helpers_add_bearer_token() {
         use tonic::Request;
         let request = Request::new(());
-        let authed = helpers::add_auth_metadata(request, "test-hotkey", "test-signature");
+        let authed = helpers::add_bearer_token(request, "test-token");
 
-        assert_eq!(
-            authed.metadata().get("x-hotkey").unwrap().to_str().unwrap(),
-            "test-hotkey"
-        );
         assert_eq!(
             authed
                 .metadata()
-                .get("x-signature")
+                .get("authorization")
                 .unwrap()
                 .to_str()
                 .unwrap(),
-            "test-signature"
+            "Bearer test-token"
         );
     }
 }

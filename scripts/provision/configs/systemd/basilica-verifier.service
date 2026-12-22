@@ -1,0 +1,44 @@
+[Unit]
+Description=Basilica Verifier Service
+Documentation=https://github.com/spacejar/basilica
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/var/lib/basilica
+
+[Service]
+Type=simple
+User=basilica
+Group=basilica
+WorkingDirectory=/var/lib/basilica/verifier
+# Service tokens (BOURSE_DIRECTORY_TOKEN, BOURSE_LEDGER_TOKEN, BOURSE_VERIFIER_API_TOKEN)
+# live in this file, mode 0600, owned by the service user. Never in verifier.toml.
+EnvironmentFile=/etc/basilica/verifier.env
+Environment=RUST_LOG=info
+Environment=RUST_BACKTRACE=1
+ExecStart=/usr/local/bin/basilica-verifier start --config /etc/basilica/verifier.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=10
+TimeoutStartSec=60
+TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=basilica-verifier
+
+# Security settings
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# The template places the database, node CA and known_hosts under /opt/basilica/data
+ReadWritePaths=/var/lib/basilica /var/log/basilica /opt/basilica/data
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LimitNOFILE=65536
+LimitNPROC=4096
+
+[Install]
+WantedBy=multi-user.target

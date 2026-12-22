@@ -1,0 +1,94 @@
+# Verifier Configuration Template
+# This file is used to generate environment-specific configurations.
+#
+# Token values are never written here. The verifier reads the directory,
+# ledger and API bearer tokens from the environment variables named in
+# [directory] and [api_server] (BOURSE_DIRECTORY_TOKEN, BOURSE_LEDGER_TOKEN and
+# BOURSE_VERIFIER_API_TOKEN by default).
+
+api_endpoint = "${BASILICA_API_ENDPOINT}"
+
+[database]
+url = "sqlite:/opt/basilica/data/verifier.db?mode=rwc"
+max_connections = ${DB_MAX_CONNECTIONS}
+min_connections = ${DB_MIN_CONNECTIONS}
+connect_timeout = { secs = ${DB_CONNECT_TIMEOUT}, nanos = 0 }
+max_lifetime = { secs = ${DB_MAX_LIFETIME}, nanos = 0 }
+run_migrations = true
+
+[server]
+host = "0.0.0.0"
+port = ${VERIFIER_API_PORT}
+max_connections = 1000
+request_timeout = { secs = 30, nanos = 0 }
+keep_alive_timeout = { secs = 60, nanos = 0 }
+
+[api]
+max_body_size = 1048576
+bind_address = "0.0.0.0:${VERIFIER_API_PORT}"
+
+[api_server]
+tls_cert_file = "${VERIFIER_TLS_CERT_FILE}"
+tls_key_file = "${VERIFIER_TLS_KEY_FILE}"
+allow_insecure_api = ${VERIFIER_ALLOW_INSECURE_API}
+
+# The node directory is read from the Basilica API every sync_interval.
+[directory]
+sync_interval = { secs = 60, nanos = 0 }
+page_size = 500
+
+# Short-lived certificates for provider nodes. Create the CA once with
+# `basilica-verifier ssh-ca init --key-file <ssh_user_ca_key_file>`.
+[ssh]
+ssh_user_ca_key_file = "/opt/basilica/data/ssh/node_ca"
+ssh_cert_ttl_secs = ${SSH_CERT_TTL_SECS}
+cert_source_addresses = ["${VERIFIER_EGRESS_IP}"]
+known_hosts_file = "/opt/basilica/data/ssh/known_hosts"
+
+[ssh_session]
+ssh_key_directory = "/opt/basilica/data/ssh_keys"
+key_algorithm = "${SSH_KEY_TYPE}"
+default_session_duration = 300
+max_session_duration = 3600
+rental_session_duration = 3600
+key_cleanup_interval = { secs = 60, nanos = 0 }
+enable_audit_logging = true
+audit_log_path = "/var/log/basilica/ssh_audit.log"
+ssh_connection_timeout = { secs = ${SSH_CONNECT_TIMEOUT}, nanos = 0 }
+ssh_command_timeout = { secs = 60, nanos = 0 }
+ssh_retry_attempts = 3
+ssh_retry_delay = { secs = 2, nanos = 0 }
+
+[verification]
+max_concurrent_verifications = ${VERIFIER_MAX_CONCURRENT}
+min_score_threshold = ${VERIFIER_MIN_SCORE}
+max_providers_per_round = ${VERIFIER_MAX_PROVIDERS}
+verification_interval = { secs = ${VERIFIER_VERIFY_INTERVAL}, nanos = 0 }
+challenge_timeout = { secs = ${VERIFIER_CHALLENGE_TIMEOUT}, nanos = 0 }
+min_verification_interval = { secs = ${VERIFIER_MIN_VERIFY_INTERVAL}, nanos = 0 }
+
+[verification.binary_validation]
+verifier_binary_path = "/opt/basilica/bin/basilica-veritas-verifier"
+executor_binary_path = "/opt/basilica/bin/basilica-veritas-executor"
+execution_timeout_secs = 1200
+output_format = "json"
+
+[verification.docker_validation]
+docker_image = "nvidia/cuda:12.8.0-runtime-ubuntu22.04"
+pull_timeout_secs = 2400
+
+[verification.storage_validation]
+min_required_storage_bytes = 109951162777
+
+[metrics]
+enabled = ${METRICS_ENABLED}
+collection_interval = { secs = 30, nanos = 0 }
+retention_period = { secs = 604800, nanos = 0 }
+
+[metrics.prometheus]
+host = "${PROMETHEUS_HOST}"
+port = ${VERIFIER_METRICS_PORT}
+path = "/metrics"
+
+[storage]
+data_dir = "/opt/basilica/data"

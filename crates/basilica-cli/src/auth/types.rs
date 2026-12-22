@@ -3,6 +3,11 @@
 //! This module defines all the types used throughout the auth module
 //! including configuration, token data, and error types.
 
+use basilica_sdk::auth::provider_error::{
+    is_refusal, printable_provider_text, provider_description,
+};
+use basilica_sdk::auth::AuthError as SdkAuthError;
+
 /// Result type for authentication operations
 pub type AuthResult<T> = Result<T, AuthError>;
 
@@ -89,4 +94,35 @@ pub enum AuthError {
     /// Serialization/deserialization error
     #[error("Serialization error: {0}")]
     SerdeError(#[from] serde_json::Error),
+}
+
+impl From<SdkAuthError> for AuthError {
+    fn from(error: SdkAuthError) -> Self {
+        match error {
+            SdkAuthError::AuthorizationDenied(text) => Self::AuthorizationDenied(text),
+            SdkAuthError::InvalidToken(text) => Self::InvalidToken(text),
+            SdkAuthError::InvalidResponse(text) => Self::InvalidResponse(text),
+            SdkAuthError::ConfigError(text) => Self::ConfigError(text),
+            SdkAuthError::NetworkError(text) => Self::NetworkError(text),
+            other => Self::NetworkError(other.to_string()),
+        }
+    }
+}
+
+/// Turn an OAuth error code and description received during sign-in into an
+/// error whose text is safe to print.
+pub(super) fn sign_in_error(code: &str, description: Option<&str>) -> AuthError {
+    let description = provider_description(description);
+    if is_refusal(code) {
+        return AuthError::AuthorizationDenied(description.unwrap_or_else(|| {
+            "The login server refused this sign-in. If the browser page gave a reason, \
+             fix that first, then run 'basilica login' again."
+                .to_string()
+        }));
+    }
+    let code = printable_provider_text(code);
+    AuthError::InvalidResponse(match description {
+        Some(text) => format!("Sign-in failed ({code}): {text}"),
+        None => format!("Sign-in failed ({code}). Run 'basilica login' to try again."),
+    })
 }

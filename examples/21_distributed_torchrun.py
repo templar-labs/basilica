@@ -69,7 +69,7 @@ def main() -> None:
     # explicit cleanup line does not leak the UD.
     training = basilica.distributed(
         name="dlc-example-torchrun",
-        image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+        image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
         command=[
             "torchrun",
             "--rdzv-backend=etcd",

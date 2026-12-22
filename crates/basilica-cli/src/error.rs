@@ -102,6 +102,11 @@ pub enum CliError {
     #[error("missing prerequisite: {field}")]
     MissingPrerequisite { field: String, hint: String },
 
+    /// A sandbox was created but did not start. It exists, and is billed,
+    /// until it expires or is deleted; `id` lets the caller delete it.
+    #[error("sandbox {id} was created but did not start: {message}")]
+    SandboxNotReady { id: String, message: String },
+
     /// A child command's exit status should become the CLI process exit status.
     #[error("command exited with status {code}")]
     CommandExit { code: i32, message: Option<String> },

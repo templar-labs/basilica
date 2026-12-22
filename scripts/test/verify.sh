@@ -65,7 +65,7 @@ verify_all_tests() {
     echo
     
     # Verify each crate
-    for crate in miner validator executor; do
+    for crate in basilica-verifier; do
         if crate_exists "$crate"; then
             verify_crate_tests "$crate" "$test_type"
             

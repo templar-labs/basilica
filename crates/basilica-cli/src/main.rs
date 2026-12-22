@@ -63,11 +63,19 @@ async fn run_async(args: Args) -> Result<()> {
     // Initialize logging here in the binary context where CARGO_BIN_NAME is available
     let binary_name = env!("CARGO_BIN_NAME").replace("-", "_");
     let default_filter = format!("{}=error", binary_name);
-    basilica_common::logging::init_logging(
+    // The WebSocket library logs the sandbox upgrade request, token included,
+    // at trace level: those targets stay off whatever RUST_LOG says.
+    let forced: Vec<String> = basilica_sdk::sandbox::SENSITIVE_LOG_TARGETS
+        .iter()
+        .map(|target| format!("{target}=off"))
+        .collect();
+    let forced: Vec<&str> = forced.iter().map(String::as_str).collect();
+    basilica_common::logging::init_logging_with_overrides(
         // disable verbosity by default for CLI, if needed it needs to be enabled with RUST_LOG
         &Verbosity::<OffLevel>::default(),
         &binary_name,
         &default_filter,
+        &forced,
     )
     .map_err(|e| eyre!("Failed to initialize logging: {}", e))?;
 

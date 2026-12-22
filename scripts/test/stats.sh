@@ -25,7 +25,7 @@ generate_detailed_report() {
     log_header "Detailed Test Report - $test_type tests"
     echo
     
-    for crate in miner validator executor; do
+    for crate in basilica-verifier; do
         if ! crate_exists "$crate"; then
             continue
         fi
@@ -70,7 +70,7 @@ generate_summary_report() {
     local total_tests=0
     local total_lines=0
     
-    for crate in miner validator executor; do
+    for crate in basilica-verifier; do
         if ! crate_exists "$crate"; then
             continue
         fi
@@ -98,7 +98,7 @@ generate_coverage_estimate() {
     log_header "Test Coverage Estimate"
     echo
     
-    for crate in miner validator executor; do
+    for crate in basilica-verifier; do
         if ! crate_exists "$crate"; then
             continue
         fi

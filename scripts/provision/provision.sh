@@ -49,12 +49,12 @@ EXAMPLES:
 
 WORKFLOW:
     1. Setup servers with dependencies (Docker, Rust, NVIDIA)
-    2. Configure SSH connectivity between all machines
+    2. Prepare the verifier host
     3. Build Basilica binaries and Docker images
-    4. Generate service configurations for each role
+    4. Generate the verifier configuration
     5. Deploy services to respective servers
-    6. Start services in correct dependency order
-    7. Validate end-to-end functionality (miner → executor → validator)
+    6. Start the verifier service
+    7. Validate the verifier and its node directory sync
 
 For detailed help: provision.sh <command> --help
 EOF
@@ -154,7 +154,7 @@ cmd_all() {
     log_header "Provisioning Summary"
     echo "Environment: $ENVIRONMENT"
     echo "Configuration: $CONFIG_FILE"
-    echo "Services provisioned: validator, miner, executor"
+    echo "Services provisioned: verifier"
     echo "Log file: $PROVISION_LOG"
     echo ""
     echo "Next steps:"
@@ -178,9 +178,7 @@ cmd_servers() {
     # Create temporary config file for setup-ops
     local temp_config=$(mktemp)
     cat > "$temp_config" << EOF
-VALIDATOR=${VALIDATOR_USER}@${VALIDATOR_HOST}:${VALIDATOR_PORT}
-MINER=${MINER_USER}@${MINER_HOST}:${MINER_PORT}
-EXECUTOR=${EXECUTOR_USER}@${EXECUTOR_HOST}:${EXECUTOR_PORT}
+VERIFIER=${VERIFIER_USER}@${VERIFIER_HOST}:${VERIFIER_PORT}
 EOF
     
     execute_cmd "$setup_script $temp_config" "Setup all servers with dependencies"
@@ -222,15 +220,8 @@ cmd_start() {
     log_header "Starting Services"
     provision_log "Starting services in correct order"
     
-    # Start services in dependency order: executor → miner → validator
-    execute_cmd "$SCRIPT_DIR/services.sh start executor" "Start executor service"
-    execute_cmd "sleep 10" "Wait for executor to initialize"
-    
-    execute_cmd "$SCRIPT_DIR/services.sh start miner" "Start miner service"
-    execute_cmd "sleep 15" "Wait for miner to register with executor"
-    
-    execute_cmd "$SCRIPT_DIR/services.sh start validator" "Start validator service"
-    execute_cmd "sleep 10" "Wait for validator to initialize"
+    execute_cmd "$SCRIPT_DIR/services.sh start verifier" "Start verifier service"
+    execute_cmd "sleep 10" "Wait for verifier to initialize"
     
     provision_log "All services started"
 }

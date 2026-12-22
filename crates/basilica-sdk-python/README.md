@@ -4,7 +4,7 @@ The official Python SDK for deploying containerized applications on the Basilica
 
 [![PyPI](https://img.shields.io/pypi/v/basilica-sdk)](https://pypi.org/project/basilica-sdk/)
 [![Python](https://img.shields.io/pypi/pyversions/basilica-sdk)](https://pypi.org/project/basilica-sdk/)
-[![License](https://img.shields.io/pypi/l/basilica-sdk)](https://github.com/one-covenant/basilica/blob/main/LICENSE)
+[![License](https://img.shields.io/pypi/l/basilica-sdk)](https://github.com/templar-labs/basilica/blob/main/LICENSE)
 
 ## Installation
 
@@ -408,7 +408,7 @@ from basilica import ProviderFilter, WorldSize
 
 @basilica.distributed(
     name="dlc-hello",
-    image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+    image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=2, max=2),
     gpu_count=1,
     gpu_models=["A100"],
@@ -467,7 +467,7 @@ from basilica import ProviderFilter, WorldSize
 
 training = basilica.distributed(
     name="dlc-torchrun",
-    image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+    image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     command=[
         "torchrun",
         "--rdzv-backend=etcd",
@@ -534,7 +534,7 @@ from basilica import ProviderFilter, WorldSize
 
 @basilica.distributed(
     name="dlc-with-bench",
-    image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+    image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=2, max=2),
     gpu_count=1,
     gpu_models=["A100"],
@@ -581,7 +581,7 @@ from basilica import ProviderFilter, WorldSize
 
 @basilica.distributed(
     name="dlc-script",
-    image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+    image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=2, max=2),
     gpu_count=1,
     gpu_models=["A100"],
@@ -885,6 +885,28 @@ print(f"SSH: {rental.ssh_command}")
 client.stop_secure_cloud_rental(rental.rental_id)
 ```
 
+### Buy Credits
+
+Requires basilica-sdk 0.37.0 or newer. With an older version, use
+`basilica fund --usd <amount>` in the CLI.
+
+```python
+purchase = client.create_card_purchase(25)  # US dollars, $10 to $5,000
+print(purchase["checkout_url"])             # open this and pay
+
+# Credits are added shortly after the purchase is completed
+client.get_card_purchase(purchase["id"])["status"]  # pending, completed or expired
+client.list_card_purchases()["purchases"]
+client.get_balance()
+```
+
+If a create call fails or times out, the purchase may still exist. Check
+`list_card_purchases()` for a `pending` one for the same amount and open its
+`checkout_url` before you create another.
+
+TAO deposits are no longer accepted: do not send TAO to a Basilica deposit
+address.
+
 ### GPU Rentals (Legacy API)
 
 For direct GPU node access via SSH:
@@ -918,7 +940,7 @@ client.stop_rental(rental.rental_id)
 
 ## Examples
 
-For complete working examples, see the [examples directory](https://github.com/one-covenant/basilica/tree/main/examples):
+For complete working examples, see the [examples directory](https://github.com/templar-labs/basilica/tree/main/examples):
 
 | Example | Description |
 |---------|-------------|
@@ -944,12 +966,41 @@ For complete working examples, see the [examples directory](https://github.com/o
 | `36_gpu_flavour_cli/` | CLI usage with flavour flags |
 | `deploy_sglang_health_check.py` | SGLang with custom health check probes |
 
+## Rollout telemetry on trainer steps
+
+Start a monitor as soon as the session is created. The monitor polls the
+session and usage APIs in memory. Only the trainer writes history.
+
+```python
+uid = created["sessionUid"]
+with client.rl.wandb_monitor(uid) as monitor:
+    client.rl.wait_session(uid, on_progress=monitor.on_progress)
+    session = client.rl.open_session(
+        created["url"], created["token"], session_uid=uid, telemetry=monitor
+    )
+    for step, metrics in enumerate(train(session)):
+        trainer.log({**metrics, **session.telemetry_snapshot()}, step=step)
+```
+
+Omit `step=step` for implicit steps. The snapshot is a copy and is empty
+until the first sample. `monitor.snapshot()` also works during startup.
+Use `client.rl.watch(policy, sessions=[uid], telemetry=monitor)` for a local
+wall-clock view that reuses recent usage samples without W&B.
+
+When upgrading, move any manual `log_usage` or `log_inference` calls before
+the merge. These methods now update the buffer and ignore legacy step arguments.
+Passing `run=trainer` writes only a final summary. For separate live history use
+`client.rl.wandb_monitor(uid, run=trainer, run_group=trainer.group)` with a
+nonempty group and a W&B SDK supporting `reinit="create_new"`. The monitor
+creates and finishes its own run with job type `basilica-rollout`. Keep using
+the trainer run handle for training metrics.
+
 ## Development
 
 ### Building from Source
 
 ```bash
-git clone https://github.com/one-covenant/basilica.git
+git clone https://github.com/templar-labs/basilica.git
 cd basilica/crates/basilica-sdk-python
 
 # Create virtual environment
@@ -978,7 +1029,7 @@ The SDK is built with:
 - **Async runtime**: Tokio-based async operations exposed as sync Python calls
 - **Type safety**: Full type hints with IDE support
 
-For detailed architecture documentation, see [PYTHON-SDK-ARCHITECTURE.md](https://github.com/one-covenant/basilica/blob/main/docs/architecture/PYTHON-SDK-ARCHITECTURE.md).
+For detailed architecture documentation, see [PYTHON-SDK-ARCHITECTURE.md](https://github.com/templar-labs/basilica/blob/main/docs/architecture/PYTHON-SDK-ARCHITECTURE.md).
 
 ## License
 
@@ -988,6 +1039,6 @@ MIT OR Apache-2.0
 
 - [Documentation](https://docs.basilica.ai)
 - [PyPI Package](https://pypi.org/project/basilica-sdk/)
-- [GitHub Repository](https://github.com/one-covenant/basilica)
-- [Issue Tracker](https://github.com/one-covenant/basilica/issues)
-- [Changelog](https://github.com/one-covenant/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md)
+- [GitHub Repository](https://github.com/templar-labs/basilica)
+- [Issue Tracker](https://github.com/templar-labs/basilica/issues)
+- [Changelog](https://github.com/templar-labs/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md)

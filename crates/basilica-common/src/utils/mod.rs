@@ -13,4 +13,5 @@ pub use env_vars::parse_env_vars;
 pub use port_mapping::{parse_port_mappings, PortMapping};
 pub use resources::{
     format_bytes, format_milli_cpu, parse_cpu_to_milli, parse_gpu_count, parse_memory_to_bytes,
+    try_parse_cpu_to_milli, try_parse_memory_to_bytes, QuantityError,
 };

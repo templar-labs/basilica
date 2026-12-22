@@ -578,9 +578,17 @@ class HealthCheckResponse:
     @property
     def timestamp(self) -> builtins.str: ...
     @property
-    def healthy_validators(self) -> builtins.int: ...
+    def healthy_validators(self) -> builtins.int:
+        r"""
+        Deprecated: validators no longer exist (#4539). Kept for compatibility;
+        do not rely on its value.
+        """
     @property
-    def total_validators(self) -> builtins.int: ...
+    def total_validators(self) -> builtins.int:
+        r"""
+        Deprecated: validators no longer exist (#4539). Kept for compatibility;
+        do not rely on its value.
+        """
 
 class ListAvailableNodesQuery:
     r"""

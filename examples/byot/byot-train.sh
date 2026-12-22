@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Basilica BYOT (bring your own trainer): REAL training, one command.
 #
-#   curl -fsSL https://raw.githubusercontent.com/one-covenant/basilica/main/examples/byot/byot-train.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot/byot-train.sh | bash
 #
 # Where byot-demo.sh shows the contract with a synthetic weight change, this
 # one trains: it rents a GPU for YOUR trainer on Basilica staging, starts a
@@ -41,7 +41,7 @@ set -euo pipefail
 
 DEMO_DIR="${BYOT_DEMO_DIR:-$HOME/.basilica-byot-demo}"
 export BYOT_DEMO_DIR="$DEMO_DIR"
-SRC_RAW="https://raw.githubusercontent.com/one-covenant/basilica/main/examples/byot"
+SRC_RAW="https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot"
 mkdir -p "$DEMO_DIR"
 umask 077
 
@@ -175,6 +175,38 @@ from basilica import BasilicaClient
 client = BasilicaClient(base_url=API, api_key=os.environ["BASILICA_STAGING_API_KEY"])
 rl = client.rl
 
+# -- 0. BYOT access, before anything is registered, created or rented --------
+def byot_access():
+    """GET /rl/access: this account's BYOT beta access. A plain HTTP call, so
+    an older SDK works too. None when the API predates the route."""
+    import json, urllib.error, urllib.request
+    req = urllib.request.Request(API.rstrip("/") + "/rl/access",
+                                 headers={"Authorization": "Bearer " + os.environ["BASILICA_STAGING_API_KEY"]})
+    for attempt in range(1, 4):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if e.code in (401, 403):
+                raise SystemExit(f"\nThe API key was rejected (HTTP {e.code}). Fix it in {HERE}/env and "
+                                 "re-run. Nothing was created.")
+            if e.code < 500 or attempt == 3:
+                raise SystemExit(f"\nCould not check this account's BYOT access (HTTP {e.code}). Nothing "
+                                 "was created; try again later.")
+        except (urllib.error.URLError, OSError) as e:
+            if attempt == 3:
+                raise SystemExit(f"\nCould not reach {API} to check BYOT access ({e}). Nothing was created.")
+        time.sleep(5 * attempt)
+
+access = byot_access()
+if access is not None and access.get("byot") != "granted":
+    raise SystemExit("\n" + (access.get("detail") or f"This account has no BYOT access ({access.get('byot')}).")
+                     + "\nNothing was registered, created or rented.")
+if access is not None:
+    say("BYOT access: granted")
+
 # Two launchers from one machine print into the same terminal or log and
 # are easy to mistake for one: say so when another one is still running.
 os.makedirs(f"{HERE}/run", exist_ok=True)
@@ -241,9 +273,14 @@ elif registered.public_key.split()[1] != mine:
     if match is None:
         raise SystemExit(
             f"\nYour Basilica account already has an SSH key registered ({registered.name!r}), and no "
-            "private key on this machine matches it. Basilica allows one key per account. Either run "
-            "this on the machine that has that key, or remove it (Python: "
-            "BasilicaClient(...).delete_ssh_key(), or `basilica ssh-keys delete`) and re-run.")
+            "private key on this machine matches it. Basilica allows one key per account, and the "
+            "machines it rents accept only that key. Nothing was rented.\n"
+            "Do this: copy that private key and its .pub file into ~/.ssh/ on this machine (or run this "
+            "where the key is) and re-run.\n"
+            "Only if nothing else uses this account's key: replace it (`basilica ssh-keys delete`, or "
+            "Python BasilicaClient(...).delete_ssh_key()) and re-run; this run then registers a new one. "
+            "After that, every other machine and tool that used the old key can no longer reach the boxes "
+            "this account rents.")
     KEY = match
     say(f"using your registered SSH key ({registered.name}, {KEY})")
 

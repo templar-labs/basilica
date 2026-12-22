@@ -2,22 +2,22 @@
 
 Thanks for your interest in contributing to Basilica. We welcome contributions from the community.
 
-The public `one-covenant/basilica` repository distributes the reviewed `public/`
-tree from the private `one-covenant/basilica-backend` development monorepo.
+The public `templar-labs/basilica` repository distributes the reviewed `public/`
+tree from the private `templar-labs/tplr` development monorepo.
 Maintainers develop changes in the monorepo and export additive, signed public
 commits. CLI/SDK release workflows, tags and package installation paths remain
 in this public repository.
 
 ## Getting Started
 
-Open an [issue in the public repository](https://github.com/one-covenant/basilica/issues)
+Open an [issue in the public repository](https://github.com/templar-labs/basilica/issues)
 with a clear reproduction, proposed change, or patch. Public PRs remain welcome
 and accessible. Maintainers review and carry accepted changes into a private
 monorepo PR with attribution, then regenerate this public tree. Existing PR
 history remains available; do not merge independently authored changes directly
 into the generated distribution.
 
-Dependency version PRs for the public Rust workspace, Python SDK and validator
+Dependency version PRs for the public Rust workspace, Python SDK and verifier
 images are scheduled in the development monorepo and exported after review.
 The public mirror does not schedule new version PRs; existing public PRs remain
 available for maintainers to carry forward. Maintainers review the SHA pins in
@@ -43,8 +43,7 @@ and public change. In the standalone public repository, run them from its root.
 cargo build
 
 # Build specific crate
-cargo build -p basilica-validator
-cargo build -p basilica-miner
+cargo build -p basilica-verifier
 
 # Build with release optimizations
 cargo build --release
@@ -95,10 +94,10 @@ just fix
 
 Example:
 ```
-Fix weight calculation in validator scoring
+Fix GPU count in rental listing
 
-- Correct GPU performance normalization
-- Add bounds checking for weight values
+- Count GPUs per node, not per offering
+- Add bounds checking for empty offerings
 - Update tests to cover edge cases
 ```
 

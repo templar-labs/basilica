@@ -1,0 +1,104 @@
+# Basilica Verifier Configuration - Example
+# Copy this file to verifier.toml and customize for your environment.
+# `basilica-verifier gen-config` writes the complete set of defaults.
+#
+# Service tokens are never written here. The verifier reads them from the
+# environment variables named in [directory] and [api_server]:
+#   BOURSE_DIRECTORY_TOKEN, BOURSE_LEDGER_TOKEN, BOURSE_VERIFIER_API_TOKEN
+
+# API gateway the verifier reads the node directory from and prices against
+api_endpoint = "https://api.basilica.ai"
+
+[database]
+url = "sqlite:/opt/basilica/data/verifier.db?mode=rwc"
+max_connections = 10
+min_connections = 1
+connect_timeout = { secs = 30, nanos = 0 }
+max_lifetime = { secs = 3600, nanos = 0 }
+run_migrations = true
+
+# REST API (every route except GET /health needs the bearer token)
+[server]
+host = "0.0.0.0"
+port = 8080
+max_connections = 1000
+request_timeout = { secs = 30, nanos = 0 }
+keep_alive_timeout = { secs = 60, nanos = 0 }
+
+[api]
+max_body_size = 1048576
+bind_address = "0.0.0.0:8080"
+
+[api_server]
+token_env = "BOURSE_VERIFIER_API_TOKEN"
+tls_cert_file = "/etc/basilica/certs/verifier.crt"
+tls_key_file = "/etc/basilica/private/verifier.key"
+allow_insecure_api = false  # tests only
+
+# Node directory read from the API
+[directory]
+sync_interval = { secs = 60, nanos = 0 }
+directory_token_env = "BOURSE_DIRECTORY_TOKEN"
+ledger_token_env = "BOURSE_LEDGER_TOKEN"
+page_size = 500
+
+# Short-lived certificates for provider nodes
+[ssh]
+# Create once with `basilica-verifier ssh-ca init --key-file <path>`
+ssh_user_ca_key_file = "/opt/basilica/data/ssh/node_ca"
+ssh_cert_ttl_secs = 3600
+# The verifier's egress addresses, written into every certificate's source-address option
+cert_source_addresses = ["YOUR_VERIFIER_EGRESS_IP"]
+# Extra ranges a node address may never fall in
+denied_cidrs = []
+known_hosts_file = "/opt/basilica/data/ssh/known_hosts"
+
+[ssh_session]
+ssh_key_directory = "/opt/basilica/data/ssh_keys"
+key_algorithm = "ed25519"
+default_session_duration = 300
+max_session_duration = 3600
+rental_session_duration = 3600
+key_cleanup_interval = { secs = 60, nanos = 0 }
+enable_audit_logging = true
+audit_log_path = "/var/log/basilica/ssh_audit.log"
+ssh_connection_timeout = { secs = 30, nanos = 0 }
+ssh_command_timeout = { secs = 60, nanos = 0 }
+ssh_retry_attempts = 3
+ssh_retry_delay = { secs = 2, nanos = 0 }
+
+# Verification
+[verification]
+max_concurrent_verifications = 50
+min_score_threshold = 0.1
+max_providers_per_round = 20
+verification_interval = { secs = 600, nanos = 0 }
+challenge_timeout = { secs = 120, nanos = 0 }
+min_verification_interval = { secs = 1800, nanos = 0 }
+
+[verification.binary_validation]
+verifier_binary_path = "/opt/basilica/bin/basilica-veritas-verifier"
+executor_binary_path = "/opt/basilica/bin/basilica-veritas-executor"
+execution_timeout_secs = 1200
+output_format = "json"
+
+[verification.docker_validation]
+docker_image = "nvidia/cuda:12.8.0-runtime-ubuntu22.04"
+pull_timeout_secs = 2400
+
+[verification.storage_validation]
+min_required_storage_bytes = 109951162777  # 0.1TB
+
+# Metrics
+[metrics]
+enabled = true
+collection_interval = { secs = 30, nanos = 0 }
+retention_period = { secs = 604800, nanos = 0 }
+
+[metrics.prometheus]
+host = "0.0.0.0"
+port = 9090
+path = "/metrics"
+
+[storage]
+data_dir = "/opt/basilica/data"

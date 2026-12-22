@@ -60,7 +60,7 @@ pub enum ComputeCategoryArg {
         alias = "secure_cloud"
     )]
     SecureCloud,
-    /// The Bourse - Miner-provided GPUs
+    /// The Bourse - Provider-owned GPUs
     #[value(
         name = "bourse",
         alias = "community-cloud",
@@ -232,18 +232,23 @@ pub enum Commands {
         action: SshKeyAction,
     },
 
-    /// Fund your account (Bittensor TAO or card)
+    /// Provide GPU nodes to the Bourse: register, manage nodes, earnings and payouts
+    ///
+    /// Hidden until the Bourse opens. Set BASILICA_EXPERIMENTAL_PROVIDER=1 to use it.
+    #[command(hide = true)]
+    Provider {
+        #[command(subcommand)]
+        action: ProviderAction,
+    },
+
+    /// Fund your account with a card
     Fund {
         #[command(subcommand)]
         action: Option<FundAction>,
 
-        /// Fund with a card for this USD amount. Skips the method prompt.
-        #[arg(long, value_name = "AMOUNT", conflicts_with = "tao")]
+        /// Amount in USD ($10-$5000). Prompted for when omitted.
+        #[arg(long, value_name = "AMOUNT")]
         usd: Option<u32>,
-
-        /// Fund with Bittensor TAO; skips the method prompt.
-        #[arg(long)]
-        tao: bool,
     },
 
     /// Check your account balance
@@ -286,6 +291,238 @@ pub enum Commands {
 
     /// Install Basilica agent skills for AI coding tools
     Skills(SkillsCommand),
+
+    /// Sandboxes (beta): short-lived isolated containers for agents.
+    ///
+    /// Hidden while in beta. Set BASILICA_EXPERIMENTAL_SANDBOX=1 to use it.
+    #[command(hide = true, alias = "sb")]
+    Sandbox(Box<SandboxCommand>),
+}
+
+/// `basilica sandbox ...`
+#[derive(Parser, Debug, Clone)]
+pub struct SandboxCommand {
+    #[command(subcommand)]
+    pub action: SandboxAction,
+}
+
+/// Sandbox profile (`agent` for interactive agents, `rl` for internal RL).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SandboxProfileArg {
+    Agent,
+    Rl,
+}
+
+/// Sandbox egress profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SandboxNetworkArg {
+    /// No egress at all (default)
+    None,
+    /// Package mirrors only
+    Mirror,
+    /// Public TCP 80/443 (payment-verified accounts)
+    Internet,
+}
+
+/// A data-plane token scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SandboxScopeArg {
+    /// exec, stdin, signal, cancel
+    Exec,
+    /// read_file, stat, list_dir
+    #[value(name = "fs:read")]
+    FsRead,
+    /// write_file, mkdir, remove, rename
+    #[value(name = "fs:write")]
+    FsWrite,
+    /// presigned object-store transfers
+    Transfer,
+}
+
+/// `basilica sandbox create` options.
+#[derive(clap::Args, Debug, Clone)]
+pub struct SandboxCreateArgs {
+    /// Profile (default: agent). `rl` is for internal RL callers only.
+    #[arg(long, value_enum)]
+    pub profile: Option<SandboxProfileArg>,
+
+    /// Image (default: the platform's default sandbox image; must be allowlisted)
+    #[arg(long)]
+    pub image: Option<String>,
+
+    /// CPU as a Kubernetes quantity, e.g. 2 or 500m
+    #[arg(long)]
+    pub cpu: Option<String>,
+
+    /// Memory as a Kubernetes quantity, e.g. 4Gi
+    #[arg(long)]
+    pub memory: Option<String>,
+
+    /// Ephemeral disk as a Kubernetes quantity, e.g. 10Gi
+    #[arg(long)]
+    pub disk: Option<String>,
+
+    /// Lifetime in seconds; the sandbox is deleted after it (server enforces bounds)
+    #[arg(long, value_name = "SECS")]
+    pub ttl: Option<u32>,
+
+    /// Delete the sandbox after this many idle seconds
+    #[arg(long, value_name = "SECS", conflicts_with = "no_idle_timeout")]
+    pub idle_timeout: Option<u32>,
+
+    /// Disable idle teardown (TTL still applies)
+    #[arg(long)]
+    pub no_idle_timeout: bool,
+
+    /// Egress profile
+    #[arg(long, value_enum)]
+    pub network: Option<SandboxNetworkArg>,
+
+    /// Environment variable KEY=VALUE (repeatable). Do not put secrets here;
+    /// use --env-file instead, which keeps them out of shell history
+    #[arg(short = 'e', long = "env", value_name = "KEY=VALUE")]
+    pub env: Vec<String>,
+
+    /// Read KEY=VALUE lines from a file (blank lines and # comments ignored)
+    #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
+    pub env_file: Option<PathBuf>,
+
+    /// Group sandboxes under a job id (for listing and bulk delete)
+    #[arg(long)]
+    pub job_id: Option<String>,
+
+    /// Make retries safe: the same key and body within 24 h return the same sandbox
+    #[arg(long, value_name = "KEY")]
+    pub idempotency_key: Option<String>,
+
+    /// Wait until the sandbox is running
+    #[arg(long)]
+    pub wait: bool,
+
+    /// How long --wait waits, in seconds
+    #[arg(long, value_name = "SECS", default_value_t = 300, requires = "wait")]
+    pub wait_timeout: u64,
+}
+
+/// `basilica sandbox exec` options.
+#[derive(clap::Args, Debug, Clone)]
+pub struct SandboxExecArgs {
+    /// Sandbox id (sb-...)
+    pub id: String,
+
+    /// Run this string with /bin/sh -c instead of an argv
+    #[arg(long, value_name = "SCRIPT", conflicts_with = "command")]
+    pub shell: Option<String>,
+
+    /// Working directory in the sandbox
+    #[arg(long)]
+    pub cwd: Option<String>,
+
+    /// Environment variable KEY=VALUE for this command (repeatable)
+    #[arg(short = 'e', long = "env", value_name = "KEY=VALUE")]
+    pub env: Vec<String>,
+
+    /// Kill the command after this many seconds (server default: 600; at
+    /// most 960, the life of one sandbox connection)
+    #[arg(long, value_name = "SECS")]
+    pub timeout: Option<u32>,
+
+    /// Forward local stdin to the command
+    #[arg(long = "stdin")]
+    pub forward_stdin: bool,
+
+    /// Command and arguments, passed verbatim (no shell): `-- python -c "print(1)"`
+    #[arg(
+        value_name = "COMMAND",
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        required_unless_present = "shell"
+    )]
+    pub command: Vec<String>,
+}
+
+/// `basilica sandbox ...` subcommands.
+#[derive(Subcommand, Debug, Clone)]
+pub enum SandboxAction {
+    /// Create a sandbox (billed per second until deleted or expired)
+    Create(Box<SandboxCreateArgs>),
+
+    /// List your sandboxes
+    #[command(alias = "ls")]
+    List {
+        /// Only sandboxes of this job
+        #[arg(long)]
+        job_id: Option<String>,
+    },
+
+    /// Show one sandbox
+    Status {
+        /// Sandbox id (sb-...)
+        id: String,
+    },
+
+    /// Delete sandboxes by id, or every sandbox of a job
+    #[command(alias = "rm")]
+    Delete {
+        /// Sandbox ids (sb-...)
+        #[arg(required_unless_present = "job_id")]
+        ids: Vec<String>,
+
+        /// Delete every sandbox of this job instead
+        #[arg(long, conflicts_with = "ids")]
+        job_id: Option<String>,
+
+        /// Skip the confirmation prompt
+        #[arg(short, long)]
+        yes: bool,
+    },
+
+    /// Run a command and stream its output; exits with the command's code
+    Exec(Box<SandboxExecArgs>),
+
+    /// Line-based interactive shell (no TTY: full-screen programs will not
+    /// work; ends after at most 960 s, the life of one sandbox connection)
+    Shell {
+        /// Sandbox id (sb-...)
+        id: String,
+
+        /// Shell to run
+        #[arg(long, default_value = "/bin/sh")]
+        shell: String,
+
+        /// Working directory in the sandbox
+        #[arg(long)]
+        cwd: Option<String>,
+    },
+
+    /// Copy a file to or from a sandbox: `cp ./a sb-ID:/workspace/a` or `cp sb-ID:/workspace/a ./a`
+    Cp {
+        /// Source: local path or sb-ID:/path
+        #[arg(value_hint = ValueHint::AnyPath)]
+        source: String,
+
+        /// Destination: local path or sb-ID:/path
+        #[arg(value_hint = ValueHint::AnyPath)]
+        destination: String,
+    },
+
+    /// Mint a data-plane token for direct WebSocket use (printed to stdout), or revoke all tokens
+    Token {
+        /// Sandbox id (sb-...)
+        id: String,
+
+        /// Limit the token to these scopes (default: all)
+        #[arg(long, value_enum, value_delimiter = ',')]
+        scope: Vec<SandboxScopeArg>,
+
+        /// Token lifetime in seconds (at most 900)
+        #[arg(long, value_name = "SECS")]
+        ttl: Option<u32>,
+
+        /// Revoke every token issued for the sandbox instead
+        #[arg(long, conflicts_with_all = ["scope", "ttl"])]
+        revoke: bool,
+    },
 }
 
 /// Agent skills command with shared target flags.
@@ -321,13 +558,13 @@ pub enum SkillsAction {
 /// Fund management actions
 #[derive(Subcommand, Debug, Clone)]
 pub enum FundAction {
-    /// List TAO deposit and card payment history
+    /// List card payments
     List {
-        /// Limit number of results per source (default: 50)
+        /// Limit number of results (default: 50)
         #[arg(long, default_value = "50")]
         limit: u32,
 
-        /// Offset for pagination, applied to both sources (default: 0)
+        /// Offset for pagination (default: 0)
         #[arg(long, default_value = "0")]
         offset: u32,
 
@@ -337,6 +574,158 @@ pub enum FundAction {
     },
 }
 
+/// Bourse provider actions
+#[derive(Subcommand, Debug, Clone)]
+pub enum ProviderAction {
+    /// Register your account as a provider
+    Register {
+        #[arg(long)]
+        display_name: String,
+        #[arg(long)]
+        contact_email: String,
+        /// Country of residence (ISO 3166-1 alpha-2)
+        #[arg(long)]
+        country_code: String,
+        /// Provider terms version you accept (required: acceptance is an explicit act)
+        #[arg(long)]
+        terms_version: String,
+    },
+
+    /// Show your provider profile
+    Show,
+
+    /// Manage your nodes
+    Node {
+        #[command(subcommand)]
+        action: ProviderNodeAction,
+    },
+
+    /// Show settled earnings
+    Earnings {
+        /// Start of the range (RFC 3339)
+        #[arg(long)]
+        from: Option<String>,
+        /// End of the range (RFC 3339)
+        #[arg(long)]
+        to: Option<String>,
+    },
+
+    /// Manage your payout address
+    Wallet {
+        #[command(subcommand)]
+        action: ProviderWalletAction,
+    },
+
+    /// Show your balance and past payouts
+    Payouts,
+}
+
+/// Bourse provider node actions
+#[derive(Subcommand, Debug, Clone)]
+pub enum ProviderNodeAction {
+    /// Register a node
+    Add {
+        /// Public IPv4 address of the node
+        #[arg(long)]
+        ip: String,
+        #[arg(long, default_value_t = 22)]
+        port: u16,
+        /// SSH user with Docker access (root-equivalent; dedicate the machine)
+        #[arg(long)]
+        user: String,
+        /// Price per GPU-hour in cents
+        #[arg(long)]
+        price_cents: u32,
+        /// File with the node's host public keys (/etc/ssh/ssh_host_*_key.pub)
+        #[arg(long = "host-keys")]
+        host_keys_file: std::path::PathBuf,
+    },
+    /// List your nodes
+    List,
+    /// Show one node
+    Show { node_id: uuid::Uuid },
+    /// Change a node's price
+    SetPrice {
+        node_id: uuid::Uuid,
+        #[arg(long)]
+        price_cents: u32,
+    },
+    /// Replace a node's host keys (the node is verified again)
+    SetHostKeys {
+        node_id: uuid::Uuid,
+        #[arg(long = "host-keys")]
+        host_keys_file: std::path::PathBuf,
+    },
+    /// Stop new rentals and retire the node after its last rental
+    Retire { node_id: uuid::Uuid },
+    /// Print the authorized_keys lines to install on the node
+    SetupLines { node_id: uuid::Uuid },
+    /// Ask for another address-claim probe (at most 3 a day)
+    Probe { node_id: uuid::Uuid },
+}
+
+/// Bourse provider payout-address actions
+#[derive(Subcommand, Debug, Clone)]
+pub enum ProviderWalletAction {
+    /// Get the message to sign to bind an address
+    Challenge {
+        /// 0x-prefixed Base address you control
+        address: String,
+        /// What the signature is for; each purpose has its own message
+        #[arg(long, value_parser = ["bind", "unfreeze", "cosign"], default_value = "bind")]
+        purpose: String,
+        /// For `--purpose cosign`: the new address the current address approves
+        #[arg(long, required_if_eq("purpose", "cosign"))]
+        change_to: Option<String>,
+    },
+    /// Bind the address with your signature
+    Set {
+        #[arg(long)]
+        address: String,
+        #[arg(long)]
+        nonce: String,
+        #[arg(long)]
+        signature: String,
+        /// For a change: nonce of the current address's co-signature
+        #[arg(long, requires = "cosign_signature")]
+        cosign_nonce: Option<String>,
+        /// For a change: the current address's signature over the change
+        #[arg(long, requires = "cosign_nonce")]
+        cosign_signature: Option<String>,
+    },
+    /// Show the effective and pending address
+    Show,
+    /// Stop all payouts until you unfreeze with a fresh challenge
+    Freeze,
+    /// Resume payouts with your signature over a fresh challenge
+    Unfreeze {
+        #[arg(long)]
+        nonce: String,
+        #[arg(long)]
+        signature: String,
+    },
+    /// Cancel a pending address change
+    CancelPending,
+}
+
+/// Trust mode accepted by `tokens create --inference`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TrustModeArg {
+    /// Prompt cache isolated to this key (default, most isolating)
+    Key,
+    /// One prompt-cache scope shared across all of your account's keys
+    Account,
+}
+
+impl From<TrustModeArg> for basilica_sdk::TrustMode {
+    fn from(arg: TrustModeArg) -> Self {
+        match arg {
+            TrustModeArg::Key => basilica_sdk::TrustMode::Key,
+            TrustModeArg::Account => basilica_sdk::TrustMode::Account,
+        }
+    }
+}
+
 /// Token management actions
 #[derive(Subcommand, Debug, Clone)]
 pub enum TokenAction {
@@ -344,6 +733,23 @@ pub enum TokenAction {
     Create {
         /// Name for the API key (will prompt if not provided)
         name: Option<String>,
+
+        /// Mint a signed key for managed inference instead of a Basilica API token
+        #[arg(long)]
+        inference: bool,
+
+        /// Trust mode for the inference key (default: key)
+        #[arg(long, value_enum, requires = "inference")]
+        trust_mode: Option<TrustModeArg>,
+
+        /// Expire the inference key after N hours or days, for example 24h or 30d
+        #[arg(
+            long,
+            value_name = "N(h|d)",
+            value_parser = crate::cli::handlers::tokens::parse_expires_in,
+            requires = "inference"
+        )]
+        expires_in: Option<chrono::TimeDelta>,
     },
 
     /// List all API keys
@@ -472,6 +878,7 @@ impl Commands {
             | Commands::Cp { .. }
             | Commands::Tokens { .. }
             | Commands::SshKeys { .. }
+            | Commands::Provider { .. }
             | Commands::Volumes { .. }
             | Commands::Fund { .. }
             | Commands::Balance => true,
@@ -481,6 +888,9 @@ impl Commands {
 
             // Train commands always require auth (no public surface).
             Commands::Train(_) => true,
+
+            // Sandbox commands call the API (the beta gate is checked first).
+            Commands::Sandbox(_) => true,
 
             // Authentication commands don't require auth
             Commands::Login { .. }
@@ -991,7 +1401,7 @@ pub struct NetworkingOptions {
     #[arg(long, num_args = 1..)]
     pub pip: Vec<String>,
 
-    /// Enroll deployment in public metadata for validator verification
+    /// Enroll deployment in public metadata so others can verify what it runs
     #[arg(long)]
     pub public_metadata: bool,
 }
@@ -1120,7 +1530,7 @@ pub enum DeployAction {
         action: ShareTokenAction,
     },
 
-    /// Manage public metadata enrollment for validator verification
+    /// Manage public metadata enrollment, which lets others verify what a deployment runs
     #[command(name = "enroll-metadata")]
     EnrollMetadata {
         /// Deployment name (interactive selection if omitted)
@@ -1607,7 +2017,6 @@ mod train_command_tests {
         for required in ["vllm", "sglang", "tau"] {
             assert!(names.contains(&required), "missing {required} template");
         }
-        assert!(!names.contains(&"openclaw"));
     }
 
     #[test]

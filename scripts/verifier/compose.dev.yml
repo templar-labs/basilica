@@ -1,0 +1,41 @@
+services:
+  verifier:
+    platform: linux/amd64  # Veritas executables are x86-64 ELF files.
+    build:
+      context: ../..
+      dockerfile: scripts/verifier/Dockerfile
+    container_name: basilica-verifier-dev
+    restart: unless-stopped
+    init: true
+
+    environment:
+      - RUST_LOG=debug
+      - RUST_BACKTRACE=1
+      # Service tokens come from the shell or an untracked .env file next to this
+      # compose file; compose refuses to start without them.
+      - BOURSE_DIRECTORY_TOKEN=${BOURSE_DIRECTORY_TOKEN:?set BOURSE_DIRECTORY_TOKEN}
+      - BOURSE_LEDGER_TOKEN=${BOURSE_LEDGER_TOKEN:?set BOURSE_LEDGER_TOKEN}
+      - BOURSE_VERIFIER_API_TOKEN=${BOURSE_VERIFIER_API_TOKEN:?set BOURSE_VERIFIER_API_TOKEN}
+
+    volumes:
+      # Copy config/verifier.toml.example to config/verifier.toml and set
+      # ssh_user_ca_key_file = "/app/data/ssh/node_ca" (the CA lives in ./data, not ~/.ssh).
+      - ../../config/verifier.toml:/app/verifier.toml:ro
+      - ./data:/app/data:rw
+      - ../../crates:/app/crates:ro
+      - ../../Cargo.toml:/app/Cargo.toml:ro
+      - ../../Cargo.lock:/app/Cargo.lock:ro
+
+    ports:
+      - "8080:8080"     # Server/API port
+      - "9090:9090"     # Metrics port
+
+    networks:
+      - basilica_network_dev
+
+    command: ["--config", "/app/verifier.toml", "start"]
+
+networks:
+  basilica_network_dev:
+    driver: bridge
+

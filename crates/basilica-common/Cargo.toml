@@ -29,12 +29,6 @@ serde_json = { workspace = true }
 reqwest = { workspace = true }
 libc = { workspace = true }
 
-# Additional dependencies specific to common_basilca
-# SS58 format validation (adjust version as needed)
-# ss58-registry = "1.0"  # TODO: Add when implementing Hotkey validation
-
-# Bittensor integration
-bittensor = { workspace = true }
 chrono = { workspace = true }
 
 # Decimal precision for prices
@@ -68,6 +62,8 @@ crypto-extra = []
 # Database features
 sqlite = ["sqlx/sqlite"]
 postgres = ["sqlx/postgres"]
+# Zero-dependency deterministic simulation testing (DST) harness
+dst = ["tokio/test-util"]
 
 [dependencies.sqlx]
 workspace = true

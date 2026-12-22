@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "basilica-sdk"
-version = "0.36.8"
+version = "0.37.0"
 description = "Python SDK for deploying containerized applications on the Basilica GPU cloud"
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }
@@ -68,12 +68,18 @@ publisher = [
 [project.urls]
 Homepage = "https://basilica.ai"
 Documentation = "https://docs.basilica.ai"
-Repository = "https://github.com/one-covenant/basilica"
-Issues = "https://github.com/one-covenant/basilica/issues"
-Changelog = "https://github.com/one-covenant/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md"
+Repository = "https://github.com/templar-labs/basilica"
+Issues = "https://github.com/templar-labs/basilica/issues"
+Changelog = "https://github.com/templar-labs/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md"
 
 [tool.uv]
 exclude-newer = "7 days"
+# GHSA-6q48-6c7w-9gw2: admit certifi 2026.10.19, uploaded to PyPI on
+# 2026-10-20 at 02:24:15Z (wheel) / 02:24:16Z (sdist), before the age gate.
+# This fixed cutoff caps certifi updates; review it on the next certifi upgrade.
+# GHSA-xmj3-9gf7-h52w: admit setuptools 84.1.0 (wheel/sdist uploaded
+# 2026-10-19 at 20:11:41Z/20:11:43Z) before the age gate; cap at that fix.
+exclude-newer-package = { certifi = "2026-10-20T02:24:17Z", setuptools = "2026-10-19T20:11:44Z" }
 
 # The publisher extra's torch resolves from the CPU index for THIS
 # project's own environments (dev + CI): every publisher op is CPU-side

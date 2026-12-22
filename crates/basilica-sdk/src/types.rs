@@ -2,24 +2,24 @@
 
 use serde::{Deserialize, Serialize};
 
-// Re-export types from basilica-validator that are used by the client
-pub use basilica_validator::api::types::{
+// Re-export types from basilica-verifier that are used by the client
+pub use basilica_verifier::api::types::{
     AvailabilityInfo, AvailableNode, CpuSpec, GpuRequirements, GpuSpec, ListAvailableNodesQuery,
     ListAvailableNodesResponse, LogQuery, NetworkSpeedInfo, NodeDetails, RentCapacityRequest,
-    RentCapacityResponse, RentalListItem, RentalStatus,
-    RentalStatusResponse as ValidatorRentalStatusResponse, SshAccess, TerminateRentalRequest,
+    RentCapacityResponse, RentalListItem, RentalStatus, RentalStatusResponse, SshAccess,
+    TerminateRentalRequest,
 };
 
 // Re-export LocationProfile for SDK consumers
 pub use basilica_common::LocationProfile;
 
-// Re-export rental-specific types from validator
-pub use basilica_validator::api::routes::rentals::{
+// Re-export rental-specific types from the verifier
+pub use basilica_verifier::api::routes::rentals::{
     PortMappingRequest, ResourceRequirementsRequest, StartRentalRequest, VolumeMountRequest,
 };
 
-// Re-export RentalState from validator for SDK consumers
-pub use basilica_validator::rental::types::RentalState;
+// Re-export RentalState from the verifier for SDK consumers
+pub use basilica_verifier::rental::types::RentalState;
 
 // SDK-specific types
 
@@ -36,7 +36,7 @@ pub struct RentalResponse {
     pub ssh_credentials: Option<String>,
 
     /// Container details
-    pub container_info: basilica_validator::rental::ContainerInfo,
+    pub container_info: basilica_verifier::rental::ContainerInfo,
 }
 
 // Health check response
@@ -52,10 +52,17 @@ pub struct HealthCheckResponse {
     // Timestamp
     pub timestamp: chrono::DateTime<chrono::Utc>,
 
-    // Healthy validators count
+    /// Deprecated and meaningless: validators no longer exist (#4539). The API
+    /// still sends a constant so SDK and CLI releases before 0.37.0, which
+    /// require the field, keep parsing the response. Missing is read as 0. Do not rely on it.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(deprecated))]
     pub healthy_validators: usize,
 
-    // Total validators count
+    /// Deprecated and meaningless: validators no longer exist (#4539). Kept on the
+    /// wire for the same reason as `healthy_validators`. Missing is read as 0.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(deprecated))]
     pub total_validators: usize,
 }
 
@@ -75,8 +82,40 @@ pub struct ListRentalsQuery {
     pub min_gpu_count: Option<u32>,
 }
 
-/// Rental status response (alias for compatibility)
-pub type RentalStatusResponse = ValidatorRentalStatusResponse;
+/// `bourse_provider_id` was `miner_id` up to 0.36. Clients that old fail to parse
+/// a list without `miner_id`, and `basilica down --all` then stops nothing, so
+/// both names are sent until those releases are unsupported. Either is read.
+mod provider_id_wire {
+    use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize)]
+    struct Sent<'a> {
+        bourse_provider_id: &'a str,
+        miner_id: &'a str,
+    }
+
+    #[derive(Deserialize)]
+    struct Received {
+        bourse_provider_id: Option<String>,
+        miner_id: Option<String>,
+    }
+
+    pub fn serialize<S: Serializer>(id: &str, serializer: S) -> Result<S::Ok, S::Error> {
+        Sent {
+            bourse_provider_id: id,
+            miner_id: id,
+        }
+        .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        let received = Received::deserialize(deserializer)?;
+        received
+            .bourse_provider_id
+            .or(received.miner_id)
+            .ok_or_else(|| D::Error::missing_field("bourse_provider_id"))
+    }
+}
 
 /// API rental list item with GPU information
 #[derive(Debug, Serialize, Deserialize)]
@@ -89,7 +128,10 @@ pub struct ApiRentalListItem {
     pub container_id: String,
     pub state: RentalState,
     pub created_at: String,
-    pub miner_id: String,
+    /// The Bourse provider that owns the node. On the wire also as `miner_id`,
+    /// its name before 0.37.0; see [`provider_id_wire`].
+    #[serde(flatten, with = "provider_id_wire")]
+    pub bourse_provider_id: String,
     pub container_image: String,
     /// GPU specifications for this rental
     pub gpu_specs: Vec<GpuSpec>,
@@ -106,7 +148,7 @@ pub struct ApiRentalListItem {
     pub network_speed: Option<NetworkSpeedInfo>,
     /// Port mappings for this rental
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_mappings: Option<Vec<basilica_validator::rental::PortMapping>>,
+    pub port_mappings: Option<Vec<basilica_verifier::rental::PortMapping>>,
     /// Hourly cost rate for this rental (includes markup)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hourly_cost: Option<f64>,
@@ -215,7 +257,8 @@ pub struct StartRentalApiRequest {
     #[serde(default)]
     pub command: Vec<String>,
 
-    /// Host paths mounted into the container.
+    /// Host paths mounted into the container. Not supported: the API refuses
+    /// a non-empty list; leave it empty.
     #[serde(default)]
     pub volumes: Vec<VolumeMountRequest>,
 }
@@ -235,13 +278,13 @@ pub struct RentalStatusWithSshResponse {
     /// Node details
     pub node: NodeDetails,
 
-    /// SSH credentials (from database, not validator)
+    /// SSH credentials (from database, not the verifier)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_credentials: Option<String>,
 
     /// Port mappings (from database)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub port_mappings: Option<Vec<basilica_validator::rental::PortMapping>>,
+    pub port_mappings: Option<Vec<basilica_verifier::rental::PortMapping>>,
 
     /// SSH public key used at rental creation (for local key matching)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -255,12 +298,12 @@ pub struct RentalStatusWithSshResponse {
 }
 
 impl RentalStatusWithSshResponse {
-    /// Create from validator response, database SSH credentials, port mappings, and public key
-    pub fn from_validator_response(
-        response: ValidatorRentalStatusResponse,
+    /// Create from the verifier response, database SSH credentials, port mappings, and public key
+    pub fn from_verifier_response(
+        response: RentalStatusResponse,
         name: String,
         ssh_credentials: Option<String>,
-        port_mappings: Option<Vec<basilica_validator::rental::PortMapping>>,
+        port_mappings: Option<Vec<basilica_verifier::rental::PortMapping>>,
         ssh_public_key: Option<String>,
     ) -> Self {
         Self {
@@ -288,6 +331,16 @@ pub struct CreateApiKeyRequest {
     /// Optional scopes for the API key
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scopes: Option<Vec<String>>,
+}
+
+/// Prompt-cache scope of a signed inference key (not an authorization mode)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrustMode {
+    /// Prompt cache isolated to this key (default, most isolating)
+    Key,
+    /// One prompt-cache scope shared across all of your account's keys
+    Account,
 }
 
 /// Response after creating a new API key
@@ -369,6 +422,12 @@ pub struct StartSecureCloudRentalRequest {
 
     /// ID of an SSH key registered by the authenticated user.
     pub ssh_public_key_id: String,
+
+    /// Optional minimum CUDA major version required by the workload (e.g. 13).
+    /// When set, providers advertising a matching native OS image select it at
+    /// boot instead of starting on an older driver line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_cuda_major: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -416,66 +475,25 @@ pub struct StopSecureCloudRentalResponse {
     /// Total rental duration in hours
     pub duration_hours: f64,
 
-    /// Total cost charged
+    /// Total cost charged (billing's stored total for the rental). `0.0`
+    /// is a real zero unless `cost_status` is `unknown`.
     pub total_cost: f64,
-}
 
-// Payment Management Types
+    /// How `total_cost` was obtained: `final` (this stop finalized billing),
+    /// `already_final` (billing had finalized the rental before, see
+    /// `billing_status`) or `unknown` (billing could not report it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_status: Option<String>,
 
-/// Deposit account response from API
-#[derive(Debug, Serialize, Deserialize)]
-pub struct DepositAccountResponse {
-    pub user_id: String,
-    pub address: String,
-    pub exists: bool,
-}
+    /// Billing's stored final state when `cost_status` is `already_final`,
+    /// for example `FailedInsufficientCredits`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing_status: Option<String>,
 
-/// Response after creating a deposit account
-#[derive(Debug, Serialize, Deserialize)]
-pub struct CreateDepositAccountResponse {
-    pub user_id: String,
-    pub address: String,
-}
-
-/// Deposit status
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DepositStatus {
-    Pending,
-    Finalized,
-    Credited,
-    Failed,
-}
-
-/// Individual deposit record
-#[derive(Debug, Serialize, Deserialize)]
-pub struct DepositRecord {
-    pub tx_hash: String,
-    pub block_number: u64,
-    pub event_index: u32,
-    pub from_address: String,
-    pub to_address: String,
-    pub amount_tao: String,
-    pub status: DepositStatus,
-    pub observed_at: chrono::DateTime<chrono::Utc>,
-    pub finalized_at: Option<chrono::DateTime<chrono::Utc>>,
-    pub credited_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
-/// List deposits response
-#[derive(Debug, Serialize, Deserialize)]
-pub struct ListDepositsResponse {
-    pub deposits: Vec<DepositRecord>,
-    pub total_count: usize,
-}
-
-/// Query parameters for listing deposits
-#[derive(Debug, Serialize, Deserialize, Default)]
-pub struct ListDepositsQuery {
-    #[serde(default)]
-    pub limit: u32,
-    #[serde(default)]
-    pub offset: u32,
+    /// The rental's hourly rate in USD, markup included (the rate billing
+    /// charges), so a client can compute the cost of any interval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hourly_cost: Option<f64>,
 }
 
 // Card payment types
@@ -569,6 +587,9 @@ pub struct RentalUsageRecord {
     pub current_cost: String,
     pub start_time: chrono::DateTime<chrono::Utc>,
     pub last_updated: chrono::DateTime<chrono::Utc>,
+    /// When billing finalized the rental; absent while it is not finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_time: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Usage history response
@@ -695,6 +716,11 @@ pub struct SecureCloudRentalListItem {
     /// Whether this rental is a spot/preemptible instance
     #[serde(default)]
     pub is_spot: bool,
+
+    /// Why the rental is in its current status, as the provider reported it
+    /// (for example why it went to `error`). Absent when there is no reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_reason: Option<String>,
 }
 
 /// List secure cloud rentals response
@@ -898,7 +924,7 @@ pub struct CreateDeploymentRequest {
     /// Optional WebSocket configuration for long-lived connections.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub websocket: Option<WebSocketConfig>,
-    /// Opt-in to exposing non-sensitive metadata publicly for validator verification.
+    /// Opt-in to exposing non-sensitive metadata publicly, so others can verify what the deployment runs.
     #[serde(default)]
     pub public_metadata: bool,
 }
@@ -3037,5 +3063,90 @@ mod tests {
         );
         assert_eq!(result.probe_node_a, "basilica-verda-fin-03");
         assert_eq!(bench.last_attempt_outcome.as_deref(), Some("success"));
+    }
+}
+
+#[cfg(test)]
+mod rental_list_wire_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// What a client up to 0.36 requires of each rental
+    #[derive(Deserialize)]
+    struct ReleasedRentalListItem {
+        rental_id: String,
+        miner_id: String,
+        hourly_cost: Option<f64>,
+    }
+
+    fn body(ids: Value) -> Value {
+        let mut body = json!({
+            "name": "box", "rental_id": "r-1", "node_id": "n-1", "container_id": "c-1",
+            "state": "Active", "created_at": "2026-01-01T00:00:00Z", "container_image": "img",
+            "gpu_specs": [{"name": "H100", "memory_gb": 80, "compute_capability": "9.0"}], "has_ssh": true, "hourly_cost": 2.5
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(ids.as_object().unwrap().clone());
+        body
+    }
+
+    #[test]
+    fn released_clients_read_a_new_api() {
+        let item: ApiRentalListItem =
+            serde_json::from_value(body(json!({"bourse_provider_id": "p-1"}))).unwrap();
+        let sent = serde_json::to_value(&item).unwrap();
+        assert_eq!(sent["bourse_provider_id"], "p-1");
+        let old: ReleasedRentalListItem = serde_json::from_value(sent).unwrap();
+        assert_eq!(
+            (old.rental_id.as_str(), old.miner_id.as_str()),
+            ("r-1", "p-1")
+        );
+        assert_eq!(old.hourly_cost, Some(2.5));
+    }
+
+    #[test]
+    fn this_client_reads_an_old_api_and_a_new_one() {
+        for ids in [
+            json!({"miner_id": "p-1"}),
+            json!({"bourse_provider_id": "p-1", "miner_id": "p-1"}),
+        ] {
+            let item: ApiRentalListItem = serde_json::from_str(&body(ids).to_string()).unwrap();
+            assert_eq!(item.bourse_provider_id, "p-1");
+            assert_eq!(item.gpu_specs.len(), 1);
+            assert_eq!(item.hourly_cost, Some(2.5));
+        }
+        assert!(serde_json::from_value::<ApiRentalListItem>(body(json!({}))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod health_wire_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// SDK releases before 0.37.0 require both retired validator counts, so the
+    /// API keeps sending them; this release reads a response without them as 0.
+    #[test]
+    fn retired_validator_counts_are_sent_and_may_be_missing() {
+        let health = HealthCheckResponse {
+            status: "healthy".into(),
+            version: "1".into(),
+            timestamp: chrono::Utc::now(),
+            healthy_validators: 1,
+            total_validators: 1,
+        };
+        let sent = serde_json::to_value(&health).unwrap();
+        assert_eq!(sent["healthy_validators"], 1);
+        assert_eq!(sent["total_validators"], 1);
+
+        let without: HealthCheckResponse = serde_json::from_value(json!({
+            "status": "healthy",
+            "version": "1",
+            "timestamp": "2026-12-21T00:00:00Z",
+        }))
+        .unwrap();
+        assert_eq!(without.healthy_validators, 0);
+        assert_eq!(without.total_validators, 0);
     }
 }

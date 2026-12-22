@@ -230,5 +230,5 @@ Recommended release cadence:
 ## Contact
 
 For questions about the release process:
-- GitHub Issues: https://github.com/one-covenant/basilica/issues
+- GitHub Issues: https://github.com/templar-labs/basilica/issues
 - Team: team@basilica.ai

@@ -62,8 +62,8 @@ def _extract_module_level_imports(func: Callable, func_source: str) -> str:
     (interactive sessions, exec/eval contexts, frozen modules) or if no
     module-level import binding is referenced by the function body.
 
-    Refs: one-covenant/basilica#477,
-    one-covenant/basilica-backend#419 (Stage 4 take-3 Cell B).
+    Refs: templar-labs/basilica#477,
+    templar-labs/tplr#419 (Stage 4 take-3 Cell B).
     """
     module = sys.modules.get(getattr(func, "__module__", "") or "")
     if module is None:
@@ -230,7 +230,7 @@ class DeployedFunction:
         # names appear in the function body, so references like `os`,
         # `time`, `Optional` resolve on the worker pod without dragging
         # in unrelated imports (e.g. `import basilica` used only by the
-        # decorator). Refs one-covenant/basilica#477.
+        # decorator). Refs templar-labs/basilica#477.
         imports = _extract_module_level_imports(self._func, func_source)
 
         # Generate entry point that calls the function
@@ -457,8 +457,8 @@ class DistributedFunction:
         Captures the defining module's top-level ``import`` statements
         (via :func:`_extract_module_level_imports`) so the body's
         references to module-level names resolve on the worker pod.
-        Refs one-covenant/basilica#477,
-        one-covenant/basilica-backend#419 (Stage 4 take-3 Cell B).
+        Refs templar-labs/basilica#477,
+        templar-labs/tplr#419 (Stage 4 take-3 Cell B).
         """
         from .source import _package_function_for_torchrun
 
@@ -542,7 +542,7 @@ def distributed(
         image: Container image for every rank pod. Defaults to a pytorch
             + CUDA runtime; for distributed NCCL workloads the
             canonical base is
-            ``ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest``
+            ``ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest``
             because stock NGC pytorch images don't include
             ``python-etcd`` (required by torchelastic's etcd-v2
             rendezvous backend). See ``BRINGING-YOUR-OWN-TRAINER-IMAGE.md``

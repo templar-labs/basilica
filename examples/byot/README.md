@@ -33,9 +33,12 @@ the machine awake while they run.
 | `byot-train.sh` | Launcher for real training: rents a trainer GPU (or an 8-GPU box), uploads a trainer file, runs it detached on the box and follows its log. The job stops its own rental when it ends and copies `run.log` to `s3://$BYOT_BUCKET/byot-runs/<rental>/run.log` | `bash byot-train.sh` |
 | `byot_grpo.py` | The default trainer `byot-train.sh` runs: single-GPU GRPO on GSM8K (Qwen2.5-1.5B-Instruct) with per-step staleness, logprob-gap and usage checks | via `byot-train.sh` |
 | `byot_grpo_minimal.py` | A complete GRPO trainer in about 140 lines, to copy as a starting point | `python3 byot_grpo_minimal.py` on any CUDA machine |
-| `fsdp/byot_grpo_fsdp.py` | Multi-GPU FSDP2 GRPO trainer: MoE or dense models, optional CPU offload, `countdown` or `gsm8k` tasks, fixed eval set, k3 trainer-vs-sampler mismatch logging, optional batch recording | via `fsdp/run-qwen3-30b.sh` or `BYOT_TRAINER_PY` |
+| `fsdp/README.md` | What the FSDP trainer is, its environment surface, the measured 30B results behind it, and what in it is experiment scaffolding | read |
+| `fsdp/byot_grpo_fsdp.py` | Multi-GPU FSDP2 GRPO trainer, the one our 30B runs used: MoE or dense models, optional CPU offload, `countdown`, `gsm8k` or `dapo` tasks, fixed greedy eval set, k3 trainer-vs-sampler mismatch logging split by staleness, off-policy correction arms, mixed sampler fleets, optional batch recording | via `fsdp/run-qwen3-30b.sh` or `BYOT_TRAINER_PY`, and see `fsdp/README.md` |
+| `fsdp/router_replay.py` | MoE router replay and the fp32 router for the FSDP trainer: the trainer's forward pass follows the experts vLLM routed each token to (`BYOT_ROUTER_REPLAY`, `BYOT_ROUTER_FP32`). Router replay needs a change to the trainer before it runs against today's SDK, for the reason given in `fsdp/README.md` | imported by `fsdp/byot_grpo_fsdp.py` |
 | `fsdp/run-qwen3-30b.sh` | Qwen3-30B-A3B preset for `byot-train.sh`: 8-GPU trainer box with torchrun | `bash fsdp/run-qwen3-30b.sh` |
-| `fsdp/selftest_fsdp.py` | CPU self-test of the FSDP trainer's sharded load, gradients and weight gather on a tiny random Qwen3-MoE (no GPU, no Basilica account) | see below |
+| `fsdp/selftest_fsdp.py` | CPU self-test of the FSDP trainer's sharded load, gradients, correction arms, tolerance gate and weight gather on a tiny random Qwen3-MoE (no GPU, no Basilica account) | see below |
+| `agentic/runner/` | Agentic coding episodes for RL: multi-turn bash episodes in sandboxes, graded in a fresh sandbox, handed to a trainer as token-level groups (work in progress for the agentic RL reproduction) | see `agentic/runner/README.md` |
 
 ## Choosing a trainer
 

@@ -7,7 +7,114 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-21
+
+Minor release with the breaking TAO removal and stop-error semantics below.
+
+### Breaking
+
+- **TAO deposits and validator-named items are removed.** See Removed below for
+  the list.
+- **`stop_rental` reports a failed stop.** It used to return `Ok` for every
+  answer, so a refused or failed stop looked done while the rental kept
+  billing. A refusal or a server error is now an error. After a 404 it lists the
+  active Bourse, GPU and CPU rentals: `Ok` if the rental is in none of them
+  (already stopped, or a retry after a lost response), an error if it is in one
+  or a list fails. This works with older API versions too. The lists need the
+  scopes `rentals:list` and `secure_cloud`; the error names a missing one.
+- **`ApiRentalListItem.miner_id` is `bourse_provider_id`.** On the wire the API
+  sends both names, so released clients keep working, and this version reads
+  either. `miner_id` goes away once clients up to 0.36 are unsupported.
+- **HTTP 402 is `ApiError::InsufficientBalance`.** Every endpoint now maps
+  402 to the new variant; it used to arrive as
+  `ApiError::ApiResponse { status: 402, .. }`. Match the new variant
+  instead of the status code.
+- **New `ApiError` variants** `InsufficientBalance` and `Sandbox` (the
+  sandbox API error envelope). An exhaustive `match` on `ApiError` no
+  longer compiles without them.
+- **`ApiError` is `#[non_exhaustive]`.** Matches on it outside this crate
+  need a wildcard arm; later variants will then be additive.
+- **The `sandbox` feature is no longer a default feature.** Builds that
+  use `SandboxSession` enable it explicitly:
+  `basilica-sdk = { version = "0.37", features = ["sandbox"] }`. Default
+  builds leave out the WebSocket and TLS stack.
+- **A refused token refresh is `ApiError::Authentication`.** When the login
+  server refuses the user or no longer accepts the saved login, the error
+  carries its reason; it used to arrive as `ApiError::Internal`. From
+  `refresh_access_token` the same cases are `AuthError::AuthorizationDenied`
+  and `AuthError::InvalidToken` instead of `AuthError::NetworkError`. Other
+  rejections, such as `invalid_client`, are `AuthError::InvalidResponse`
+  instead of `AuthError::NetworkError`; client calls still report them as
+  `ApiError::Internal`. Network faults, rate limits and server outages keep
+  their error variants.
+
+### Changed
+
+- HTTP 410 with the API's error envelope is `ApiError::ApiResponse` with
+  status 410; it used to arrive as `ApiError::Internal`.
+
+### Deprecated
+
+- `HealthCheckResponse::healthy_validators` and `total_validators` carry no
+  meaning: validators no longer exist. The API still sends them for clients up
+  to 0.36; a response without them now parses, with both 0.
+
+### Removed
+
+- **Breaking: the TAO deposit calls are gone.** TAO deposits are no longer
+  accepted, and the API answers 410 on every `/payments/*` route.
+  `BasilicaClient::create_deposit_account`, `get_deposit_account` and
+  `list_deposits` are removed, with the types `DepositAccountResponse`,
+  `CreateDepositAccountResponse`, `DepositStatus`, `DepositRecord` (and its
+  `amount_tao`), `ListDepositsResponse` and `ListDepositsQuery`. Use
+  `create_card_purchase` and `list_card_purchases`. TAO deposit history is no
+  longer available through the API, CLI or SDK. Balances are unchanged. To ask
+  for a copy of your history, email contact@tplr.ai from the email address on
+  your Basilica account.
+- **Breaking: the validator names are gone.** Validators no longer exist.
+  - `ApiError::ValidatorCommunication` is removed; it was never returned. A
+    failed call from the API to the Bourse verifier (HTTP 502) is
+    `ApiError::Internal`.
+  - `types::ValidatorRentalStatusResponse` is removed; use
+    `types::RentalStatusResponse`.
+  - `RentalStatusWithSshResponse::from_validator_response` is removed; use
+    `from_verifier_response`.
+
 ### Added
+
+- **Sandboxes (beta).** `basilica_sdk::sandbox`: REST methods on
+  `BasilicaClient` for every `/v1/sandboxes` endpoint (create with
+  `Idempotency-Key`, get, paginated list, delete, delete by job, token mint
+  and revoke, presign, `wait_for_sandbox_running`) and, behind the opt-in
+  feature `sandbox`, `SandboxSession` for the `basilica.sandbox.v1`
+  WebSocket data plane: concurrent ops keyed by id, streaming exec with
+  stdin/signal/cancel (`ExecController`), file ops, presigned transfers,
+  keepalive, token refresh before expiry and reconnect after close code
+  4001. The token is sent only in `Sec-WebSocket-Protocol`, only to
+  `<id>.<configured domain>`, over verified TLS; `SandboxToken` redacts
+  `Debug` and zeroizes on drop.
+- `ApiError::InsufficientBalance` for HTTP 402 and `ApiError::Sandbox`
+  carrying the sandbox error envelope (`code`, `request_id`).
+- **Sandbox exec limits.** An exec stays on the connection it started on,
+  and one token carries that connection for at most 900 s plus a 60 s grace.
+  A session from `connect` renews its token in band, so its `exec` accepts a
+  `timeout_s` up to the sandbox TTL; only `connect_with_grant`, which cannot
+  renew, refuses a `timeout_s` above `sandbox::MAX_EXEC_TIMEOUT_SECONDS`
+  (960) with `SandboxError::ExecTimeoutTooLong`. `exec` moves an exec
+  to a fresh connection when the current one has too little time left,
+  and otherwise shortens the timeout to the time left;
+  `ExecHandle::timeout_s` reports the timeout used. Work that must survive a
+  disconnect still belongs detached.
+- `sandbox::SENSITIVE_LOG_TARGETS` (`tungstenite`, `tokio_tungstenite`):
+  `tracing` targets that log the WebSocket upgrade request, token
+  included, at `trace` level. Switch them off in your subscriber.
+
+### Fixed
+
+- **Sandbox token refresh no longer spins.** A token that lived no longer
+  than the refresh margin (60 s by default) was refreshed in a hot loop.
+  The margin is now at most half the token's lifetime, and refreshes are
+  at least 1 s apart.
 
 - **Revision numerics probes.** `RlRevisionResponse` gains an optional
   `probes: Option<RlRevisionProbes>` (fleet `status`, `k3_max`,

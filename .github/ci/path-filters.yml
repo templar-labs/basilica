@@ -1,25 +1,13 @@
 # Pull-request CI routing policy. Component filters include their internal
 # dependency closure and any local Docker inputs consumed by that lane.
 
-validator:
-  - 'crates/basilica-validator/**'
+verifier:
+  - 'crates/basilica-verifier/**'
   - 'crates/basilica-common/**'
   - 'crates/basilica-protocol/**'
-  - 'scripts/validator/**'
+  - 'scripts/verifier/**'
   - 'scripts/gen-key.sh'
-  - 'bin/executor-binary/**'
-  - 'bin/validator-binary/**'
-  - '.dockerignore'
-  - '.trivyignore.yaml'
-  - 'Cargo.toml'
-  - 'Cargo.lock'
-
-miner:
-  - 'crates/basilica-miner/**'
-  - 'crates/basilica-common/**'
-  - 'crates/basilica-protocol/**'
-  - 'scripts/miner/**'
-  - 'scripts/gen-key.sh'
+  - 'bin/**'
   - '.dockerignore'
   - '.trivyignore.yaml'
   - 'Cargo.toml'
@@ -28,7 +16,7 @@ miner:
 basilica-cli:
   - 'crates/basilica-cli/**'
   - 'crates/basilica-sdk/**'
-  - 'crates/basilica-validator/**'
+  - 'crates/basilica-verifier/**'
   - 'crates/basilica-common/**'
   - 'crates/basilica-protocol/**'
   - 'Cargo.toml'
@@ -37,7 +25,7 @@ basilica-cli:
 basilica-sdk-python:
   - 'crates/basilica-sdk-python/**'
   - 'crates/basilica-sdk/**'
-  - 'crates/basilica-validator/**'
+  - 'crates/basilica-verifier/**'
   - 'crates/basilica-common/**'
   - 'crates/basilica-protocol/**'
   - 'Cargo.toml'

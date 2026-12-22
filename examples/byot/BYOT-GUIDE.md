@@ -6,7 +6,7 @@ timings, cost and usage, a troubleshooting table and hints for coding agents.
 ## Fastest path: the one-command demo
 
 ```
-curl -fsSL https://raw.githubusercontent.com/one-covenant/basilica/main/examples/byot/byot-demo.sh | bash
+curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot/byot-demo.sh | bash
 ```
 
 That's the whole thing (`byot-demo.sh` in this directory). It needs:
@@ -50,7 +50,7 @@ Plan on about an hour the first time, and about 25 minutes after that. The first
 ## Real training, one command
 
 ```
-curl -fsSL https://raw.githubusercontent.com/one-covenant/basilica/main/examples/byot/byot-train.sh | bash
+curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot/byot-train.sh | bash
 ```
 
 `byot-demo.sh` shows the contract with a synthetic weight change. `byot-train.sh` trains for real: it rents a GPU for *your* trainer on Basilica staging, starts a 2-replica rollout session, and runs real GRPO (Qwen2.5-1.5B-Instruct on GSM8K, `byot_grpo.py` in this directory). Each step samples 8 prompts x 8 through the session, takes an optimizer step against the sampler's own logprobs, and publishes the new weights as a sparse patch to your bucket. You watch the reward climb, see which revision served each batch, and get a verdict at the end.
@@ -71,6 +71,8 @@ A 50-step run (`BYOT_TRAIN_STEPS=50`) took reward from 0.15 to 0.76 and includes
 ### Large models
 
 The multi-GPU trainer is `fsdp/byot_grpo_fsdp.py` (FSDP2, MoE or dense, optional CPU offload); `fsdp/run-qwen3-30b.sh` runs it through `byot-train.sh` with the settings below, and `fsdp/selftest_fsdp.py` checks its sharding and gradient logic on CPU.
+`fsdp/README.md` covers that trainer on its own: its environment surface, the
+measured 30B results behind it, and which parts of it are experiment scaffolding.
 
 **Verified run (2026-10-01): Qwen3-30B-A3B, 10 GRPO steps on GSM8K.** The trainer ran FSDP2 on 8x A100 80GB with CPU offload. The rollout session served from 1x A100 80GB. Every step's patch (about 0.8 GB) went Active about 40 seconds after it was published: 20 s to fetch, 19 s to apply and reload. The first 61 GB anchor took 36 minutes from publish to Active, most of it the fetch. The trainer GPU cost $29.64 for 2.4 hours.
 
@@ -192,7 +194,7 @@ session.publish(weights(), revision=f"step-{step:04d}")
 
 - **Staging, beta.** The RL surface lives on staging during the beta, and the client defaults to production, so pass `base_url` as above (or set `BASILICA_API_URL`).
 - **Timing honesty.** Renting a GPU depends on marketplace stock at that moment: minutes on a good day, longer on a bad one. The demo waits it out and cleans up either way; it never leaves a GPU running. On staging, A100 is listed by several providers and H100 by few.
-- **Network blips.** SDKs after 0.36.7 retry platform reads and deletes through a dropped connection or a DNS error for up to 2 minutes (`BASILICA_RETRY_BUDGET_S`), retry each upload part and restart a failed upload (`BASILICA_UPLOAD_MAX_ATTEMPTS`, `BASILICA_UPLOAD_RESTARTS`); the scripts add their own retries on top, so older SDKs ride them out too.
+- **Network blips.** SDKs after 0.36.7 retry platform reads and deletes through a dropped connection or a DNS error for up to 2 minutes (`BASILICA_RETRY_BUDGET_S`), retry each upload part and restart a failed upload (`BASILICA_UPLOAD_MAX_ATTEMPTS`, `BASILICA_UPLOAD_RESTARTS`); the scripts add their own retries on top, so older SDKs ride them out too. Newer SDKs resume an interrupted anchor upload where it stopped and ride out an outage of up to 30 minutes (`BASILICA_UPLOAD_STALL_S`); see the SDK changelog for `BASILICA_UPLOAD_PART_TIMEOUT_S` and `BASILICA_UPLOAD_CONCURRENCY`. On AWS S3, add a bucket lifecycle rule that aborts incomplete multipart uploads after a few days (R2 does this after 7 days by default), so an upload from a trainer that died mid-way does not keep its parts.
 - **Upload speed.** The anchor is the full model (about 3 GB for the 1.5B demo), uploaded from wherever the script runs; it took about 4 minutes in the verified run. Patches are a small fraction of that.
 - **Settings.** `byot-demo.sh` reads `BYOT_DEMO_MODEL` (default `Qwen/Qwen2.5-1.5B-Instruct`), `BYOT_DEMO_GPU` (default `A100`), `BYOT_DEMO_SKIP_PARK=1` and `BYOT_SKIP_GPU_CHECK=1`. `byot-train.sh` reads `BYOT_TRAIN_STEPS` (default 20), `BYOT_TRAIN_GPU` (default `A100`) and `BYOT_SESSION_GPU` (default `A100`). Both keep their files in `~/.basilica-byot-demo/` (set `BYOT_DEMO_DIR` to use another directory): saved answers in `env` (delete it to be asked again) and the train script's SSH key in `ssh/`.
 - **If the key is rejected**, remove its line from `~/.basilica-byot-demo/env` and re-run.

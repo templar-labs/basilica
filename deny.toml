@@ -3,11 +3,9 @@
 # Enforced by the `security-audit` job in .github/workflows/ci.yml.
 # Local invocation: `cargo deny check`.
 #
-# The advisory ignore list below is entirely composed of findings inherited
-# through the `basilica-validator` / `basilica-miner` stack and their subnet-era
-# transitives. These crates are scheduled for removal; each ignore should be
-# re-evaluated when that cleanup lands. Do NOT add new entries here without a
-# dated rationale.
+# The advisory ignore list below is composed of findings inherited through
+# transitive dependencies. Re-evaluate each ignore when its parent crate
+# moves. Do NOT add new entries here without a dated rationale.
 
 [graph]
 all-features = false
@@ -20,12 +18,43 @@ no-default-features = false
 version = 2
 yanked = "deny"
 ignore = [
-    # Unmaintained transitives through the subnet stack. Treated as advisories
+    # Owner-approved 2026-10-24 (P0 https://github.com/one-covenant/basilica-backend/issues/2765): legacy crypto-bigint 0.5.5 remains through AWS
+    # SigV4a/SSH; no 0.5-branch fix, so patched use needs parent migration.
+    # Paired bans below constrain the stable-version exception to exactly 0.5.5.
+    # Removal criterion LEGACY-CRYPTO-BIGINT-REMOVAL: migrate those parents until
+    # root/public locked graphs contain no crypto-bigint <0.7.6; remove this ignore
+    # and consolidate the paired bans to crypto-bigint:<0.7.6.
+    { id = "RUSTSEC-2026-0387", reason = "temporarily retain legacy crypto-bigint 0.5.5 via AWS SigV4a/SSH; no patched 0.5-branch release; paired bans restrict the stable-version exception; remove under P0 https://github.com/one-covenant/basilica-backend/issues/2765 / LEGACY-CRYPTO-BIGINT-REMOVAL once both locked graphs contain no crypto-bigint <0.7.6" },
+
+    # Reviewed 2026-11-17: chrono is unmaintained (not a vulnerability) and has
+    # no patched release. It is used directly by basilica-cli, basilica-common,
+    # basilica-sdk and basilica-verifier and transitively via
+    # kube, sqlx, oauth2 and serde_with. Tracked in https://github.com/one-covenant/basilica-backend/issues/3518.
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (no fix available); used directly across the public workspace and transitively via kube, sqlx and oauth2; migrate to jiff or time under https://github.com/one-covenant/basilica-backend/issues/3518, then remove this ignore" },
+
+    # Reviewed 2026-11-25: kube-client 0.99.0 is flagged because its `openssl-tls`
+    # connector trusts OpenSSL's default CA store in addition to the cluster CA.
+    # The public workspace compiles only `rustls-tls` and no openssl crates
+    # (evidence: `cargo tree --locked --offline --target all --all-features -e features -i kube-client`
+    # shows no `openssl-tls`; Cargo.lock has no openssl/hyper-openssl). The fix needs a
+    # kube 0.99 -> 4.2.1+/5.2.0 major upgrade, tracked in https://github.com/one-covenant/basilica-backend/issues/3679.
+    # Enforced: [[bans.features]] below bans `openssl-tls` in the default-feature graph
+    # (this config's graph); a lockfile tripwire in CI (monorepo: scripts/ci/check_no_openssl_lock.py;
+    # mirror: security-audit job) fails if the lockfile gains
+    # openssl/openssl-sys/hyper-openssl/tokio-openssl, covering all feature combinations.
+    { id = "RUSTSEC-2026-0600", reason = "kube-client 0.99 openssl-tls CA-store flaw; not compiled (workspace uses rustls-tls only, openssl-tls banned via bans.features); fix needs kube 0.99 -> 4.2.1+/5.2.0 upgrade tracked in https://github.com/one-covenant/basilica-backend/issues/3679, then remove this ignore" },
+
+    # Unmaintained transitives. Treated as advisories
     # because cargo-deny surfaces them; functional risk is low.
     "RUSTSEC-2024-0436",  # paste unmaintained
-    "RUSTSEC-2025-0161",  # libsecp256k1 unmaintained
     "RUSTSEC-2026-0173",  # proc-macro-error2 unmaintained
     "RUSTSEC-2024-0449",  # unsafe-libyaml unmaintained (archived, no fix); kube-client 0.99 still uses serde_yaml
+    # Reviewed 2026-11-30: RUSTSEC-2026-0620 affects only curve25519-dalek's AVX-512 backend, which needs
+    # `--cfg curve25519_dalek_backend="avx512"` / `"unstable_avx512"` (nightly) or AVX-512 IFMA target features.
+    # No crate, .cargo config, Dockerfile or CI job here sets either, so the default serial/AVX2 backends are used.
+    # 5.x is on the fixed 5.1.0. The ignore remains for the 4.1.3 copy only (no fixed 4.x release): it comes in via
+    # ed25519-dalek 2 (ssh-key 0.6). Remove when it moves to curve25519-dalek >= 5.1.0.
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend bug; that backend is never enabled in this workspace (no avx512 cfg or target features); 5.x already on fixed 5.1.0; ignore covers the 4.1.3 copy (ed25519-dalek 2 via ssh-key), remove when it is gone" },
 ]
 
 # ---------------------------------------------------------------------------
@@ -60,15 +89,11 @@ name = "basilica-common"
 expression = "MIT"
 license-files = []
 [[licenses.clarify]]
-name = "basilica-miner"
-expression = "MIT"
-license-files = []
-[[licenses.clarify]]
 name = "basilica-protocol"
 expression = "MIT"
 license-files = []
 [[licenses.clarify]]
-name = "basilica-validator"
+name = "basilica-verifier"
 expression = "MIT"
 license-files = []
 [[licenses.clarify]]
@@ -85,6 +110,9 @@ wildcards = "allow"
 # Add specific bans here as they come up, e.g.:
 # { name = "openssl", reason = "prefer rustls for consistency" }
 deny = [
+    # Guard the RUSTSEC-2026-0387 legacy exception above: 0.5.5 only.
+    { crate = "crypto-bigint:<0.5.5", reason = "RUSTSEC-2026-0387 exception is limited to legacy 0.5.5; reject earlier stable versions" },
+    { crate = "crypto-bigint:>0.5.5,<0.7.6", reason = "RUSTSEC-2026-0387 exception is limited to legacy 0.5.5; require >=0.7.6 for other stable versions" },
     { crate = "rustls:<0.23.46", reason = "reject the removed legacy TLS stack and require current security fixes" },
     { crate = "rustls-webpki:<0.103.13", reason = "reject certificate-validation versions affected by 2026 advisories" },
     { crate = "lru:<0.18.2", reason = "lru 0.18.2 fixes GHSA-rhfx-m35p-ff5j and RUSTSEC-2026-0253" },
@@ -93,6 +121,18 @@ deny = [
 skip = []
 skip-tree = []
 
+# Guard the RUSTSEC-2026-0600 ignore above (default-feature graph only; the lockfile
+# tripwire in CI covers opt-in features).
+[[bans.features]]
+crate = "kube-client"
+deny = ["openssl-tls"]
+reason = "guards the RUSTSEC-2026-0600 ignore; see #3679"
+
+[[bans.features]]
+crate = "kube"
+deny = ["openssl-tls"]
+reason = "guards the RUSTSEC-2026-0600 ignore; see #3679"
+
 # ---------------------------------------------------------------------------
 # Allowed dependency sources
 # ---------------------------------------------------------------------------
@@ -100,9 +140,4 @@ skip-tree = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = [
-    # bittensor SDK, pulled by basilica-common / basilica-validator / basilica-miner
-    "https://github.com/one-covenant/bittensor-rs",
-    # Patched fork of crabtensor used for metadata compatibility
-    "https://github.com/one-covenant/crabtensor",
-]
+allow-git = []

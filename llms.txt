@@ -8,13 +8,17 @@ Install the local skills bundle:
 basilica skills install
 ```
 
+Funding: buy credits with a card, `basilica fund --usd 25`. TAO deposits are
+no longer accepted; never send TAO to a Basilica deposit address.
+
 Primary resources:
 
 - Full bundle: `https://basilica.ai/llms-full.txt`
 - Cloud ops playbook: `https://basilica.ai/agents/cloud-ops.md`
 - Repo agent guide: `https://basilica.ai/agents/AGENTS.md`
-- Skills repo: `https://github.com/one-covenant/basilica-skills`
+- Sandboxes (beta): `docs/sandboxes.md` in the public repository (`basilica sandbox`, `client.sandboxes`, protocol `basilica.sandbox.v1`)
+- Skills repo: `https://github.com/templar-labs/basilica-skills`
 
 Skill files:
 
-- `https://github.com/one-covenant/basilica-skills/tree/main/skills/use-basilica`
+- `https://github.com/templar-labs/basilica-skills/tree/main/skills/use-basilica`

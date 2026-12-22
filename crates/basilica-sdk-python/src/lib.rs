@@ -2,11 +2,12 @@
 #![allow(clippy::useless_conversion)]
 
 mod pulse_expctx;
+mod sandbox;
 mod types;
 
 use basilica_sdk::{
     client::{DEFAULT_API_URL, DEFAULT_TIMEOUT_SECS},
-    BasilicaClient as RustClient, ClientBuilder,
+    BasilicaClient as RustClient, ClientBuilder, CreateCardPurchaseRequest,
     CreateDistributedDeploymentRequest as SdkCreateDistributedDeploymentRequest,
 };
 use pyo3::exceptions::{
@@ -20,7 +21,6 @@ use pyo3_stub_gen::derive::gen_stub_pyclass;
 use pythonize::{depythonize, pythonize};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::runtime::Runtime;
 
 use crate::types::{
     AvailableNode, CpuOffering, CpuRentalResponse, CreateDeploymentRequest,
@@ -36,7 +36,7 @@ use crate::types::{
 #[pyclass]
 struct BasilicaClient {
     inner: Arc<RustClient>,
-    runtime: Runtime,
+    runtime: Arc<sandbox::SharedRuntime>,
 }
 
 // Small helper to convert serializable Rust values into PyObject without
@@ -61,7 +61,7 @@ impl BasilicaClient {
     #[new]
     #[pyo3(signature = (base_url, api_key=None))]
     fn new(base_url: String, api_key: Option<String>) -> PyResult<Self> {
-        let runtime = Runtime::new()
+        let runtime = sandbox::SharedRuntime::new()
             .map_err(|e| PyRuntimeError::new_err(format!("Failed to create runtime: {}", e)))?;
 
         let api_key = api_key.or_else(|| std::env::var("BASILICA_API_TOKEN").ok());
@@ -82,8 +82,13 @@ impl BasilicaClient {
 
         Ok(Self {
             inner: Arc::new(client),
-            runtime,
+            runtime: Arc::new(runtime),
         })
+    }
+
+    /// Sandbox (beta) control plane and sessions; see `basilica.sandbox`.
+    fn _sandboxes(&self) -> sandbox::NativeSandboxes {
+        sandbox::NativeSandboxes::new(Arc::clone(&self.inner), Arc::clone(&self.runtime))
     }
 
     /// Check the health of the API
@@ -278,6 +283,18 @@ impl BasilicaClient {
         serde_json::to_string(&response).map_err(|e| PyRuntimeError::new_err(e.to_string()))
     }
 
+    /// List every policy in the caller's namespace (`GET /rl/policies`).
+    fn rl_list_policies(&self, py: Python) -> PyResult<String> {
+        let client = Arc::clone(&self.inner);
+        let response = py
+            .detach(|| {
+                self.runtime
+                    .block_on(async move { client.list_rl_policies().await })
+            })
+            .map_err(|e| self.map_error_to_python(e))?;
+        serde_json::to_string(&response).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    }
+
     /// Delete a policy's registry record (artifact bytes stay the
     /// customer's, untouched).
     fn rl_delete_policy(&self, py: Python, name: String) -> PyResult<String> {
@@ -339,6 +356,20 @@ impl BasilicaClient {
         serde_json::to_string(&response).map_err(|e| PyRuntimeError::new_err(e.to_string()))
     }
 
+    /// List live rollout sessions in the caller's namespace
+    /// (`GET /rl/rollout-sessions`), optionally filtered by `policy`.
+    #[pyo3(signature = (policy=None))]
+    fn rl_list_sessions(&self, py: Python, policy: Option<String>) -> PyResult<String> {
+        let client = Arc::clone(&self.inner);
+        let response = py
+            .detach(|| {
+                self.runtime
+                    .block_on(async move { client.list_rl_sessions(policy.as_deref()).await })
+            })
+            .map_err(|e| self.map_error_to_python(e))?;
+        serde_json::to_string(&response).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    }
+
     /// Delete a session (the policy + revisions stay in the customer's
     /// bucket).
     fn rl_delete_session(&self, py: Python, id: String) -> PyResult<String> {
@@ -359,6 +390,18 @@ impl BasilicaClient {
             .detach(|| {
                 self.runtime
                     .block_on(async move { client.get_rl_session_usage(&id).await })
+            })
+            .map_err(|e| self.map_error_to_python(e))?;
+        serde_json::to_string(&response).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    }
+
+    /// The calling account's BYOT beta access (`GET /rl/access`).
+    fn rl_get_access(&self, py: Python) -> PyResult<String> {
+        let client = Arc::clone(&self.inner);
+        let response = py
+            .detach(|| {
+                self.runtime
+                    .block_on(async move { client.get_rl_access().await })
             })
             .map_err(|e| self.map_error_to_python(e))?;
         serde_json::to_string(&response).map_err(|e| PyRuntimeError::new_err(e.to_string()))
@@ -905,6 +948,74 @@ impl BasilicaClient {
         to_pyobject(py, &response)
     }
 
+    // ===== Card Funding =====
+
+    /// Create a card purchase and return its hosted checkout URL
+    ///
+    /// Args:
+    ///     amount_cents: Amount to buy, in US cents
+    ///     idempotency_key: Non-empty key, unique to each purchase
+    fn create_card_purchase(
+        &self,
+        py: Python,
+        amount_cents: u64,
+        idempotency_key: String,
+    ) -> PyResult<Py<pyo3::PyAny>> {
+        let client = Arc::clone(&self.inner);
+        let request = CreateCardPurchaseRequest { amount_cents };
+
+        let response = py
+            .detach(|| {
+                self.runtime.block_on(async move {
+                    client
+                        .create_card_purchase(&request, &idempotency_key)
+                        .await
+                })
+            })
+            .map_err(|e| self.map_error_to_python(e))?;
+
+        to_pyobject(py, &response)
+    }
+
+    /// Get one card purchase
+    fn get_card_purchase(&self, py: Python, purchase_id: String) -> PyResult<Py<pyo3::PyAny>> {
+        let client = Arc::clone(&self.inner);
+
+        let response = py
+            .detach(|| {
+                self.runtime
+                    .block_on(async move { client.get_card_purchase(&purchase_id).await })
+            })
+            .map_err(|e| self.map_error_to_python(e))?;
+
+        to_pyobject(py, &response)
+    }
+
+    /// List card purchases
+    ///
+    /// Args:
+    ///     limit: Maximum number of records (default: 50)
+    ///     offset: Number of records to skip (default: 0)
+    #[pyo3(signature = (limit=50, offset=0))]
+    fn list_card_purchases(
+        &self,
+        py: Python,
+        limit: i32,
+        offset: i32,
+    ) -> PyResult<Py<pyo3::PyAny>> {
+        let client = Arc::clone(&self.inner);
+
+        let response = py
+            .detach(|| {
+                self.runtime.block_on(async move {
+                    client.list_card_purchases(Some(limit), Some(offset)).await
+                })
+            })
+            .map_err(|e| self.map_error_to_python(e))?;
+
+        to_pyobject(py, &response)
+    }
+
     // ===== SSH Key Management =====
 
     /// Register an SSH key for the authenticated user
@@ -1110,6 +1221,18 @@ impl BasilicaClient {
     }
 }
 
+/// Text for an authentication failure. A message that already sends the user to
+/// `basilica login` (a refused or expired CLI login) gets no API key advice.
+fn authentication_message(message: &str) -> String {
+    if message.contains("basilica login") {
+        return format!("Authentication error: {message}");
+    }
+    format!(
+        "Authentication error: {}. Please provide a valid API key or set BASILICA_API_TOKEN environment variable.",
+        message.trim_end_matches('.')
+    )
+}
+
 impl BasilicaClient {
     /// Map Rust errors to appropriate Python exception types
     fn map_error_to_python(&self, error: basilica_sdk::ApiError) -> PyErr {
@@ -1121,7 +1244,7 @@ impl BasilicaClient {
                 PyKeyError::new_err(format!("Not found: {}", resource))
             }
             ApiError::Authentication { message } | ApiError::MissingAuthentication { message } => {
-                PyPermissionError::new_err(format!("Authentication error: {}. Please provide a valid API key or set BASILICA_API_TOKEN environment variable.", message))
+                PyPermissionError::new_err(authentication_message(&message))
             }
             ApiError::Authorization { message } => PyPermissionError::new_err(message),
             ApiError::HttpClient(e) => PyConnectionError::new_err(e.to_string()),
@@ -1222,6 +1345,9 @@ fn _basilica(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Core client
     m.add_class::<BasilicaClient>()?;
 
+    // Sandboxes (beta): native async bridge used by basilica.sandbox
+    sandbox::register(m)?;
+
     // Response types
     m.add_class::<types::HealthCheckResponse>()?;
     m.add_class::<types::RentalResponse>()?;
@@ -1299,3 +1425,22 @@ fn _basilica(m: &Bound<'_, PyModule>) -> PyResult<()> {
 // Define stub info gatherer for generating Python stub files
 #[cfg(feature = "stub-gen")]
 define_stub_info_gatherer!(stub_info);
+
+#[cfg(test)]
+mod tests {
+    use super::authentication_message;
+
+    #[test]
+    fn api_key_advice_is_only_for_api_key_failures() {
+        assert_eq!(
+            authentication_message("Verify, then run 'basilica login' again. Help: a@b.c"),
+            "Authentication error: Verify, then run 'basilica login' again. Help: a@b.c"
+        );
+        for message in ["Invalid API key", "Invalid API key."] {
+            assert_eq!(
+                authentication_message(message),
+                "Authentication error: Invalid API key. Please provide a valid API key or set BASILICA_API_TOKEN environment variable."
+            );
+        }
+    }
+}

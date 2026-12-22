@@ -12,14 +12,15 @@ basilica skills install
 
 Choose the control plane first:
 
-- account setup, balance, funding, deposits -> account ops
+- account setup, balance, card funding -> account ops
 - shell access or direct machine use -> rentals ops
 - public URL, HTTP API, inference endpoint -> serverless ops
 - Python scripts, notebooks, automation -> SDK ops
+- isolated execution of untrusted or agent-generated code -> sandbox ops (beta)
 
 Primary skill files:
 
-- `https://github.com/one-covenant/basilica-skills/tree/main/skills/use-basilica`
+- `https://github.com/templar-labs/basilica-skills/tree/main/skills/use-basilica`
 
 Reference docs:
 
@@ -56,13 +57,16 @@ Check credits:
 basilica balance
 ```
 
-Get or create the deposit address:
+Buy credits with a card:
 
 ```bash
-basilica fund
+basilica fund --usd 25
 ```
 
-Track deposits:
+For scripts, `basilica --json fund --usd 25` prints the purchase with its
+`checkout_url` and returns without waiting. Someone must open that URL and pay.
+
+List card payments:
 
 ```bash
 basilica fund list --limit 100 --offset 0
@@ -70,8 +74,10 @@ basilica fund list --limit 100 --offset 0
 
 Operational facts:
 
-- minimum deposit is `0.1 TAO`
-- credits settle after `12` confirmations
+- card purchases are whole US dollars from $10 to $5,000
+- credits are added shortly after the purchase is `completed`
+- TAO deposits are no longer accepted: never send TAO to a deposit address, including one
+  issued earlier; it will not be credited automatically
 - there is no separate top-up command; `basilica fund` is the entrypoint
 
 ## Rentals
@@ -254,12 +260,60 @@ balance = client.get_balance()
 usage = client.list_usage_history(limit=20, offset=0)
 ```
 
+Buy credits with a card (the user pays at `checkout_url`):
+
+```python
+purchase = client.create_card_purchase(25)  # US dollars
+print(purchase["checkout_url"])
+status = client.get_card_purchase(purchase["id"])["status"]  # pending, completed, expired
+```
+
 SDK caveats:
 
 - `deploy()` blocks until readiness
 - public deployments are the default
-- deposit-account flows are better through the CLI
+- card purchase methods need basilica-sdk 0.37.0 or newer; before that, use `basilica fund --usd`
 - failure text is more reliable via low-level `client.get_deployment(name).message`
+
+## Sandboxes (beta)
+
+Short-lived isolated containers for agent tool calls, RL rollouts and test
+runs. Preconditions:
+
+```bash
+export BASILICA_EXPERIMENTAL_SANDBOX=1          # hidden CLI command gate
+basilica logout && basilica login              # adds sandboxes:read/write scopes
+export BASILICA_SANDBOX_DOMAIN=<sandbox domain of the deployment>   # no default; never guess it
+```
+
+CLI:
+
+```bash
+basilica sandbox create --ttl 900 --wait
+basilica sandbox exec <id> -- python3 -c 'print(1)'     # exit status passes through
+basilica sandbox exec <id> --shell 'make test'
+basilica sandbox cp ./f.py <id>:/workspace/
+basilica sandbox list
+basilica sandbox delete <id> --yes                      # or --job-id <job> --yes
+```
+
+Python (async-first; `client.sandboxes.sync` blocks):
+
+```python
+sb = await client.sandboxes.create(ttl_seconds=900, job_id=run_id, wait=True)
+async with await client.sandboxes.connect(sb.id) as s:
+    r = await s.run(["python3", "-c", code], timeout=60)
+await client.sandboxes.delete_by_job(run_id)
+```
+
+Facts:
+
+- protocol `basilica.sandbox.v1`; within v1 changes are additive only, breaking changes ship as v2 alongside v1
+- tokens are sent only in `Sec-WebSocket-Protocol` to `<id>.<domain>`, never in a URL or argv
+- default network `none` (no egress); exec has no TTY; up to 16 long-running ops per session
+- one exec (and one CLI `shell`) lasts at most 960 s (token lifetime 900 s + 60 s grace); longer timeouts are refused: run long work detached (`nohup ... &`) and poll
+- a failed `create --wait` / `create(wait=True)` still leaves the sandbox: the error carries `sandbox_id`; delete it
+- `402` means insufficient balance; `403` means the login lacks sandbox scopes
 
 ## Cost Rules
 
@@ -268,6 +322,7 @@ Treat these as chargeable:
 - `basilica up ...`
 - `basilica deploy ...`
 - `basilica summon ...`
+- `basilica sandbox create` / `client.sandboxes.create(...)` (billed until deleted or TTL)
 - SDK create/start calls
 
 Defaults:

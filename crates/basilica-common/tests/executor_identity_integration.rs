@@ -76,7 +76,7 @@ async fn test_e2e_uuid_uniqueness() {
 
     // Create many node IDs directly to test UUID uniqueness
     for i in 0..100 {
-        let node = NodeId::new(&format!("test-seed-{}", i)).expect("Should create node");
+        let node = NodeId::generate();
 
         // Verify UUID uniqueness
         assert!(
@@ -166,18 +166,6 @@ async fn test_e2e_get_or_create_idempotency() {
     // All should be the same node
     assert_eq!(node1.uuid(), node2.uuid());
     assert_eq!(node2.uuid(), node3.uuid());
-    assert_eq!(node1.created_at(), node2.created_at());
-}
-
-#[tokio::test]
-async fn test_e2e_deterministic_generation() {
-    // Same seed should generate same UUID
-    let seed = "test-seed-123";
-
-    let node1 = NodeId::new(seed).expect("Should create node");
-    let node2 = NodeId::new(seed).expect("Should create node");
-
-    assert_eq!(node1.uuid(), node2.uuid());
     assert_eq!(node1.created_at(), node2.created_at());
 }
 

@@ -171,42 +171,23 @@ EOF
     fi
 }
 
-# Deploy miner
-deploy_miner() {
+# Deploy verifier
+deploy_verifier() {
     local env="${1:-production}"
     load_environment "$env" || return 1
     
-    log_header "Deploying Miner to $MINER_HOST"
+    log_header "Deploying Verifier to $VERIFIER_HOST"
     
     # Create directories
-    create_directories "$MINER_HOST" "$MINER_PORT" "$MINER_USER" || return 1
+    create_directories "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" || return 1
     
     # Deploy binary
-    deploy_binary "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER" || return 1
+    deploy_binary "basilica-verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" || return 1
     
     # Deploy configuration
-    deploy_config "miner.toml" "$MINER_HOST" "$MINER_PORT" "$MINER_USER" || return 1
+    deploy_config "verifier.toml" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" || return 1
     
-    log_success "Miner deployment complete"
-}
-
-# Deploy validator
-deploy_validator() {
-    local env="${1:-production}"
-    load_environment "$env" || return 1
-    
-    log_header "Deploying Validator to $VALIDATOR_HOST"
-    
-    # Create directories
-    create_directories "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" || return 1
-    
-    # Deploy binary
-    deploy_binary "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" || return 1
-    
-    # Deploy configuration
-    deploy_config "validator.toml" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" || return 1
-    
-    log_success "Validator deployment complete"
+    log_success "Verifier deployment complete"
 }
 
 # Deploy all services
@@ -215,8 +196,7 @@ deploy_all() {
 
     log_header "Deploying all services to $env environment"
 
-    deploy_miner "$env" || return 1
-    deploy_validator "$env" || return 1
+    deploy_verifier "$env" || return 1
 
     log_success "All services deployed successfully"
 }
@@ -232,15 +212,9 @@ build_binaries() {
     fi
     
     # Build with Docker for compatibility
-    log_info "Building validator..."
-    "$SCRIPT_DIR/../validator/build.sh" --release || {
-        log_error "Failed to build validator"
-        return 1
-    }
-    
-    log_info "Building miner..."
-    "$SCRIPT_DIR/../miner/build.sh" --release || {
-        log_error "Failed to build miner"
+    log_info "Building verifier..."
+    "$SCRIPT_DIR/../verifier/build.sh" || {
+        log_error "Failed to build verifier"
         return 1
     }
 
@@ -257,11 +231,8 @@ main() {
             local env="${1:-production}"
             deploy_all "$env"
             ;;
-        miner)
-            deploy_miner "$@"
-            ;;
-        validator)
-            deploy_validator "$@"
+        verifier)
+            deploy_verifier "$@"
             ;;
         build)
             build_binaries
@@ -279,8 +250,7 @@ Usage: deploy.sh <command> [environment]
 
 Commands:
     binaries    Deploy all binaries to servers
-    miner       Deploy miner only
-    validator   Deploy validator only
+    verifier    Deploy verifier only
     build       Build all binaries locally
     all         Build and deploy everything
 

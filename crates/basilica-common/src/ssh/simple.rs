@@ -469,7 +469,7 @@ impl SimpleSshUsers {
             .arg("-G")
             .arg("docker") // Add to docker group
             .arg("-c")
-            .arg("Validator User") // Comment
+            .arg("Verifier User") // Comment
             .arg(username)
             .output()?;
 
@@ -569,18 +569,18 @@ impl SimpleSshUsers {
         Ok(false)
     }
 
-    /// Generate username for validator
-    /// Creates a Linux-compliant username by hashing the hotkey to ensure:
+    /// Generate username for the verifier
+    /// Creates a Linux-compliant username by hashing the verifier identity to ensure:
     /// - Maximum 32 characters (Linux limit)
     /// - Only alphanumeric characters and underscores
     /// - Starts with a letter
-    pub fn validator_username(hotkey: &str) -> String {
+    pub fn verifier_username(identity: &str) -> String {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
 
-        // Create a hash of the hotkey
+        // Create a hash of the identity
         let mut hasher = DefaultHasher::new();
-        hotkey.hash(&mut hasher);
+        identity.hash(&mut hasher);
         let hash = hasher.finish();
 
         // Convert to hex and take first 24 characters to ensure total length < 32
@@ -588,7 +588,7 @@ impl SimpleSshUsers {
         let truncated_hash = &hash_hex[..hash_hex.len().min(24)];
 
         // Ensure username starts with letter, contains only valid chars, and is under 32 chars
-        format!("val_{truncated_hash}")
+        format!("ver_{truncated_hash}")
     }
 }
 
@@ -597,9 +597,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_validator_username_generation() {
-        let hotkey = "5FZbLC8tt9BsYXVyK3aq2aFHeQhfQexNRyQy83oatY7vkvn8";
-        let username = SimpleSshUsers::validator_username(hotkey);
+    fn test_verifier_username_generation() {
+        let identity = "5FZbLC8tt9BsYXVyK3aq2aFHeQhfQexNRyQy83oatY7vkvn8";
+        let username = SimpleSshUsers::verifier_username(identity);
 
         // Check username constraints
         assert!(
@@ -608,8 +608,8 @@ mod tests {
             username.len()
         );
         assert!(
-            username.starts_with("val_"),
-            "Username should start with 'val_'"
+            username.starts_with("ver_"),
+            "Username should start with 'ver_'"
         );
         assert!(
             username
@@ -622,10 +622,10 @@ mod tests {
     }
 
     #[test]
-    fn test_validator_username_consistency() {
-        let hotkey = "5FZbLC8tt9BsYXVyK3aq2aFHeQhfQexNRyQy83oatY7vkvn8";
-        let username1 = SimpleSshUsers::validator_username(hotkey);
-        let username2 = SimpleSshUsers::validator_username(hotkey);
+    fn test_verifier_username_consistency() {
+        let identity = "5FZbLC8tt9BsYXVyK3aq2aFHeQhfQexNRyQy83oatY7vkvn8";
+        let username1 = SimpleSshUsers::verifier_username(identity);
+        let username2 = SimpleSshUsers::verifier_username(identity);
 
         assert_eq!(
             username1, username2,
@@ -634,16 +634,16 @@ mod tests {
     }
 
     #[test]
-    fn test_validator_username_different_hotkeys() {
-        let hotkey1 = "5FZbLC8tt9BsYXVyK3aq2aFHeQhfQexNRyQy83oatY7vkvn8";
-        let hotkey2 = "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty";
+    fn test_verifier_username_different_identities() {
+        let identity1 = "5FZbLC8tt9BsYXVyK3aq2aFHeQhfQexNRyQy83oatY7vkvn8";
+        let identity2 = "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty";
 
-        let username1 = SimpleSshUsers::validator_username(hotkey1);
-        let username2 = SimpleSshUsers::validator_username(hotkey2);
+        let username1 = SimpleSshUsers::verifier_username(identity1);
+        let username2 = SimpleSshUsers::verifier_username(identity2);
 
         assert_ne!(
             username1, username2,
-            "Different hotkeys should generate different usernames"
+            "Different identities should generate different usernames"
         );
     }
 }

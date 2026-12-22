@@ -123,6 +123,54 @@ def test_create_policy_with_referenced_secret_omits_inline_keys(server):
     assert body["storage"]["credentialsSecret"] == "my-secret"
     assert "accessKeyId" not in body["storage"], "absent keys must be OMITTED"
     assert "secretAccessKey" not in body["storage"]
+    assert "directFetch" not in body["storage"], "no direct_fetch = OMITTED"
+
+
+def test_create_policy_direct_fetch_reaches_the_wire(server):
+    """#3088: the block must survive the compiled core's request type. It
+    used to be parsed away there, so no SDK caller could turn it on."""
+    base, rec = server
+    rec.responses = [(200, _POLICY_RESP)]
+    direct = {"mode": "on", "signer": "static-dedicated", "dedicatedReadOnlyKey": True}
+    rl(base).create_policy(
+        "math-policy",
+        repo="r",
+        commit="a" * 40,
+        tokenizer_digest="sha256:" + "b" * 64,
+        bucket="b",
+        endpoint="https://e.example",
+        credentials_secret="my-secret",
+        direct_fetch=direct,
+    )
+    body = rec.requests[0]["body"]
+    assert body["storage"]["directFetch"] == {
+        "mode": "on",
+        "signer": "static-dedicated",
+        "dedicatedReadOnlyKey": True,
+        "egressCostAcknowledged": False,
+    }
+    assert direct == {
+        "mode": "on",
+        "signer": "static-dedicated",
+        "dedicatedReadOnlyKey": True,
+    }, "caller's dict untouched"
+
+
+@pytest.mark.parametrize("bad", ["on", ["on"], True])
+def test_create_policy_direct_fetch_must_be_a_mapping(server, bad):
+    base, rec = server
+    with pytest.raises(ValueError, match="direct_fetch must be a dict"):
+        rl(base).create_policy(
+            "math-policy",
+            repo="r",
+            commit="a" * 40,
+            tokenizer_digest="sha256:" + "b" * 64,
+            bucket="b",
+            endpoint="https://e.example",
+            credentials_secret="my-secret",
+            direct_fetch=bad,
+        )
+    assert rec.requests == [], "an invalid block never reaches the wire"
 
 
 def test_create_revision_wire_shape_anchor_omits_parent(server):
@@ -575,3 +623,250 @@ def test_park_and_resume_paths(server):
         ("POST", f"/rl/rollout-sessions/{uid}/park"),
         ("POST", f"/rl/rollout-sessions/{uid}/resume"),
     ]
+
+
+@pytest.mark.parametrize("minutes", [0, 15, 60, 1440])
+def test_create_session_idle_park_wire_shape(server, minutes):
+    base, rec = server
+    rec.responses = [(200, _SESSION_RESP)]
+    rl(base).create_session(
+        "math-policy", gpu_model="H200", gpu_count=1, idle_park_after_minutes=minutes
+    )
+    (r,) = rec.requests
+    assert r["body"]["idleParkAfterMinutes"] == minutes
+
+
+def test_create_session_idle_park_omitted_by_default(server):
+    base, rec = server
+    rec.responses = [(200, _SESSION_RESP)]
+    rl(base).create_session("math-policy", gpu_model="H200", gpu_count=1)
+    (r,) = rec.requests
+    assert "idleParkAfterMinutes" not in r["body"], "the platform default applies"
+
+
+@pytest.mark.parametrize("bad", [-1, 1, 14, 1441, 60.0, "60", True])
+def test_create_session_idle_park_refused_client_side(server, bad):
+    base, rec = server
+    with pytest.raises(ValueError, match="idle_park_after_minutes must be 0"):
+        rl(base).create_session(
+            "math-policy", gpu_model="H200", gpu_count=1, idle_park_after_minutes=bad
+        )
+    assert rec.requests == []
+
+
+def test_session_parked_reason(server):
+    base, rec = server
+    uid = _SESSION_RESP["sessionUid"]
+    running = {"sessionUid": uid, "state": "active", "policy": "math-policy", "url": "https://x"}
+    rec.responses = [
+        (200, running),  # open_session reads the session's serving settings
+        (200, {**running, "state": "parked", "parkedReason": "idle"}),
+        (200, running),
+    ]
+    s = rl(base).open_session("https://x", "tok", session_uid=uid)
+    assert s.parked_reason() == "idle"
+    assert s.parked_reason() is None
+    assert [(r["method"], r["path"]) for r in rec.requests] == [
+        ("GET", f"/rl/rollout-sessions/{uid}"),
+    ] * 3
+
+
+def test_access_reads_the_callers_access(server):
+    base, rec = server
+    rec.responses = [
+        (200, {"byot": "granted"}),
+        (200, {"byot": "none", "detail": "BYOT is in beta and this account has no access yet (ByotAccessRequired). Ask us."}),
+    ]
+    client = rl(base)
+    assert client.access() == {"byot": "granted"}
+    out = client.access()
+    assert out["byot"] == "none" and "ByotAccessRequired" in out["detail"]
+    assert [(r["method"], r["path"]) for r in rec.requests] == [("GET", "/rl/access")] * 2
+    assert all(r["auth"] == "Bearer test-key" for r in rec.requests)
+
+
+def test_list_policies_wire_shape(server):
+    base, rec = server
+    payload = {
+        "policies": [
+            {
+                "name": "chip-125b",
+                "policyUid": "uid-1",
+                "effectivePrefix": "policies/uid-1/",
+                "repo": "Qwen/Qwen3.5-122B-A10B",
+                "commit": "a" * 40,
+                "updateFormat": "pulse-bf16-v1",
+                "totalRevisions": 4,
+                "latestRevision": "step-0003",
+            }
+        ]
+    }
+    rec.responses = [(200, payload)]
+    out = rl(base).list_policies()
+    (r,) = rec.requests
+    assert (r["method"], r["path"]) == ("GET", "/rl/policies")
+    assert r["auth"] == "Bearer test-key"
+    assert out == payload
+
+
+def test_list_sessions_wire_shape_and_policy_filter(server):
+    from urllib.parse import parse_qs, urlsplit
+
+    base, rec = server
+    payload = {
+        "sessions": [
+            {
+                "sessionUid": _SESSION_RESP["sessionUid"],
+                "state": "active",
+                "policy": "chip-125b",
+                "url": _SESSION_RESP["url"],
+                "serving": {
+                    "logprobsMode": "raw",
+                    "maxLogprobs": 20,
+                    "routing": True,
+                    "maxModelLen": 65536,
+                    "languageModelOnly": True,
+                    "expertParallel": True,
+                    "gpuMemoryUtilization": 0.92,
+                },
+            }
+        ]
+    }
+    rec.responses = [(200, payload), (200, payload)]
+    client = rl(base)
+    out_all = client.list_sessions()
+    out_one = client.list_sessions(policy="chip-125b")
+    assert out_all == payload
+    assert out_one == payload
+    assert rec.requests[0]["method"] == "GET"
+    assert rec.requests[0]["path"] == "/rl/rollout-sessions"
+    assert urlsplit(rec.requests[1]["path"]).path == "/rl/rollout-sessions"
+    assert parse_qs(urlsplit(rec.requests[1]["path"]).query) == {"policy": ["chip-125b"]}
+
+
+def test_list_sessions_rejects_invalid_policy_before_wire(server):
+    base, rec = server
+    with pytest.raises(ValueError, match="DNS-1035"):
+        rl(base).list_sessions(policy="Bad Policy Name")
+    assert rec.requests == []
+
+
+def test_create_session_125b_flags_engine_and_placement_wire_shape(server):
+    base, rec = server
+    rec.responses = [(200, _SESSION_RESP)]
+    serving_in = {"routing": True}
+    rl(base).create_session(
+        "chip-125b",
+        gpu_model="H200",
+        gpu_count=8,
+        min_gpu_memory_gb=141,
+        interconnect="SXM5",
+        geo="EU",
+        min_cuda_version="13.0",
+        memory_gib=1024,
+        engine={"vllm": "0.33"},
+        serving=serving_in,
+        max_model_len=65536,
+        language_model_only=True,
+        expert_parallel=True,
+        gpu_memory_utilization=0.92,
+    )
+    (r,) = rec.requests
+    assert r["body"] == {
+        "policy": "chip-125b",
+        "fleet": {
+            "replicas": 1,
+            "gpu": {
+                "model": "H200",
+                "count": 8,
+                "minMemoryGb": 141,
+                "interconnect": "SXM5",
+                "geo": "EU",
+                "minCudaVersion": "13.0",
+            },
+        },
+        "memoryGib": 1024,
+        "engine": {"vllm": "0.33"},
+        "serving": {
+            "routing": True,
+            "maxModelLen": 65536,
+            "languageModelOnly": True,
+            "expertParallel": True,
+            "gpuMemoryUtilization": 0.92,
+        },
+    }
+    assert serving_in == {"routing": True}, "caller's serving dict untouched"
+
+
+def test_create_session_125b_flags_refused_client_side(server):
+    base, rec = server
+    client = rl(base)
+    with pytest.raises(ValueError, match="max_model_len"):
+        client.create_session("p", gpu_model="H200", gpu_count=8, max_model_len=128)
+    with pytest.raises(ValueError, match="max_model_len"):
+        client.create_session("p", gpu_model="H200", gpu_count=8, max_model_len=True)
+    with pytest.raises(ValueError, match="language_model_only"):
+        client.create_session("p", gpu_model="H200", gpu_count=8, language_model_only="yes")
+    with pytest.raises(ValueError, match="expert_parallel requires gpu_count >= 2"):
+        client.create_session("p", gpu_model="H200", gpu_count=1, expert_parallel=True)
+    with pytest.raises(ValueError, match="gpu_memory_utilization"):
+        client.create_session("p", gpu_model="H200", gpu_count=8, gpu_memory_utilization=0.4)
+    with pytest.raises(ValueError, match="engine must be a dict"):
+        client.create_session("p", gpu_model="H200", gpu_count=8, engine="0.33")
+    with pytest.raises(ValueError, match="not both"):
+        client.create_session(
+            "p",
+            gpu_model="H200",
+            gpu_count=8,
+            serving={"maxModelLen": 32768},
+            max_model_len=65536,
+        )
+    assert rec.requests == [], "invalid 125B args must never hit the wire"
+
+
+def test_create_policy_managed_relay_wire_shape_and_storage_helper(server):
+    from basilica.publisher import PolicyStorage
+
+    base, rec = server
+    managed_resp = {
+        "policyUid": "uid-managed-1",
+        "effectivePrefix": "policies/uid-managed-1/",
+        "storage": {
+            "endpoint": "https://s3-gw.basilica.ai",
+            "bucket": "prod-rl-basilica",
+            "prefix": "policies/uid-managed-1/",
+            "accessKeyId": "MINTED_AK",
+            "secretAccessKey": "MINTED_SK",
+            "expiresAt": 1797900000,
+        },
+    }
+    rec.responses = [(201, managed_resp)]
+    out = rl(base).create_policy(
+        "managed-125b",
+        repo="Qwen/Qwen3.8-Flash-Next",
+        commit="a" * 40,
+        tokenizer_digest="sha256:" + "b" * 64,
+        storage_mode="managed",
+    )
+    (r,) = rec.requests
+    assert (r["method"], r["path"]) == ("POST", "/rl/policies")
+    assert r["body"] == {
+        "name": "managed-125b",
+        "baseModel": {
+            "repo": "Qwen/Qwen3.8-Flash-Next",
+            "commit": "a" * 40,
+            "tokenizerDigest": "sha256:" + "b" * 64,
+        },
+        "updateFormat": "pulse-bf16-v1",
+        "storage": {"mode": "managed"},
+    }
+    assert out["storage"]["endpoint"] == "https://s3-gw.basilica.ai"
+    storage = PolicyStorage.from_managed_policy(out)
+    assert storage.bucket == "prod-rl-basilica"
+    assert storage.endpoint == "https://s3-gw.basilica.ai"
+    assert storage.region == "auto"
+    assert storage.backend == "s3-compatible"
+    assert storage.addressing == "path"
+    assert storage.access_key_id == "MINTED_AK"
+    assert storage.secret_access_key == "MINTED_SK"
+    assert "MINTED_SK" not in repr(storage)

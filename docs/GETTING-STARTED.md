@@ -50,6 +50,8 @@ There are two methods to generate a `BASILICA_API_TOKEN`:
 
 This is the **recommended** method for production use.
 
+For approved access to the managed inference gateway, use the [signed inference key guide](managed-inference.md).
+
 #### Step 1: Authenticate with Basilica
 
 First, you need to authenticate to get a JWT token. The CLI uses file-based authentication:
@@ -246,7 +248,6 @@ def main():
     print("=== Basilica API Health Check ===")
     print(f"Status: {health.status}")
     print(f"Version: {health.version}")
-    print(f"Healthy Validators: {health.healthy_validators}/{health.total_validators}")
     print("\n✓ SDK is working correctly!")
 
 if __name__ == "__main__":
@@ -272,7 +273,6 @@ python3 test_basilica.py
 === Basilica API Health Check ===
 Status: ok
 Version: 0.1.0
-Healthy Validators: 5/5
 
 ✓ SDK is working correctly!
 ```
@@ -331,7 +331,6 @@ def main():
     health = client.health_check()
     print(f"API Status: {health.status}")
     print(f"API Version: {health.version}")
-    print(f"Validators: {health.healthy_validators}/{health.total_validators} healthy")
 
     # 2. List Available Nodes
     print_section("2. Available GPU Nodes")
@@ -470,7 +469,6 @@ python3 basilica_complete_example.py
 
 API Status: ok
 API Version: 0.1.0
-Validators: 5/5 healthy
 
 ============================================================
   2. Available GPU Nodes
@@ -674,7 +672,7 @@ python3 ../../../examples/deploy_container.py
 
 ### Join the Community
 
-- GitHub: <https://github.com/one-covenant/basilica>
+- GitHub: <https://github.com/templar-labs/basilica>
 - Discord: <https://discord.gg/Cy7c9vPsNK>
 - Website: <https://basilica.ai/>
 

@@ -241,11 +241,13 @@ def test_wait_until_active_raises_after_the_budget(monkeypatch):
 
 
 class ScriptedS3:
+    """A small file goes up as one PutObject; each put pops the next error."""
+
     def __init__(self, errors):
         self.errors = list(errors)
         self.uploads = 0
 
-    def upload_file(self, filename, bucket, key, Config=None):
+    def put_object(self, Bucket, Key, Body, **kw):
         self.uploads += 1
         if self.errors:
             raise self.errors.pop(0)
@@ -289,6 +291,8 @@ def test_upload_restarts_after_a_closed_connection(tmp_path, no_upload_sleep):
 def test_upload_gives_up_after_the_restarts(tmp_path, monkeypatch, no_upload_sleep):
     botocore, _ = _upload_failures()
     monkeypatch.setenv("BASILICA_UPLOAD_RESTARTS", "2")
+    # give up on the count alone (the default also waits out a 30 min stall)
+    monkeypatch.setenv("BASILICA_UPLOAD_STALL_S", "0")
     f = tmp_path / "anchor.safetensors"
     f.write_bytes(b"x" * 10)
     s3 = ScriptedS3(

@@ -21,7 +21,7 @@ impl GitHubConfig {
     /// Default configuration for Basilica repository
     pub const fn basilica() -> Self {
         Self {
-            owner: "one-covenant",
+            owner: "templar-labs",
             repo: "basilica",
         }
     }

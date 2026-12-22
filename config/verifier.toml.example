@@ -1,0 +1,157 @@
+# Basilica verifier configuration
+#
+# The verifier checks the machines that providers register on the Bourse and
+# operates customer rentals on them over SSH. It reads the node directory from
+# the Basilica API, logs into nodes with short-lived OpenSSH certificates issued
+# by its own user CA, and reports what it found back to the API.
+#
+# Copy to config/verifier.toml and replace the values marked CHANGE. Secrets are
+# never written here: the sections below name environment variables (BOURSE_*),
+# and the service reads them at run time. The names must not start with
+# BASILICA_VERIFIER_ or BASILICA_API_.
+
+# The Basilica API gateway: node directory, baseline prices and the incentive ledger
+api_endpoint = "https://api.basilica.ai"
+
+# Turn on CU generation (hourly availability rows for the incentive ledger).
+# Needs the ledger token below.
+cu_generator_enabled = false
+
+# "soft" records a slash and sends nothing, so nobody loses unvested earnings.
+# "hard" sends the slash to the incentive service, which marks the live rows and
+# forfeits the node's unvested earnings. Start with "soft".
+slash_mode = "soft"
+
+[database]
+url = "sqlite:/opt/basilica/data/verifier.db?mode=rwc"
+max_connections = 10
+run_migrations = true
+
+[storage]
+data_dir = "/opt/basilica/data"
+
+[server]
+host = "0.0.0.0"
+port = 8080
+# CHANGE: the address the API reaches this verifier at
+advertised_host = "verifier.internal"
+advertised_port = 8080
+advertised_tls = true
+max_connections = 1000
+request_timeout = { secs = 30 }
+
+[api]
+max_body_size = 1048576  # 1 MiB
+bind_address = "0.0.0.0:8080"
+
+# --- API to verifier -------------------------------------------------------------
+# Every verifier route except GET /health requires the bearer token that the
+# variable below holds. Serve TLS in production; allow_insecure_api is for tests only.
+[api_server]
+token_env = "BOURSE_VERIFIER_API_TOKEN"
+tls_cert_file = "/opt/basilica/secrets/verifier-api.crt"
+tls_key_file = "/opt/basilica/secrets/verifier-api.key"
+allow_insecure_api = false
+
+# --- Verifier to API: the node directory -----------------------------------------
+# A full snapshot is read every sync_interval. A failed or incomplete snapshot is
+# never applied, so an API outage keeps the last node set.
+[directory]
+sync_interval = { secs = 60 }
+page_size = 500
+# `directory` token: read the node directory, report node state and address claims
+directory_token_env = "BOURSE_DIRECTORY_TOKEN"
+# `ledger` token: CU, RU, slash, incentive-config and baseline-price calls
+ledger_token_env = "BOURSE_LEDGER_TOKEN"
+
+# --- SSH access to nodes -----------------------------------------------------------
+# The user CA is created once with
+#     basilica-verifier ssh-ca init --key-file /opt/basilica/secrets/node_user_ca
+# (mode 0400, owned by the verifier's user). The service refuses to start when the
+# file is missing, unreadable or group/world accessible, and never creates a CA by
+# itself. The CA key never leaves this process: Veritas receives per-node keys only.
+[ssh]
+ssh_user_ca_key_file = "/opt/basilica/secrets/node_user_ca"
+# Set only while rotating to a new CA; the verifier appends the new CA's line on
+# each node over the old CA's certificate. Remove it when the rotation is done.
+# previous_ssh_user_ca_key_file = "/opt/basilica/secrets/node_user_ca.previous"
+rotation_deadline_hours = 168
+ssh_cert_ttl_secs = 3600
+# CHANGE: the verifier's public egress addresses. Every certificate is valid only
+# when used from one of them (the OpenSSH source-address option).
+cert_source_addresses = ["203.0.113.10"]
+# Tests only: issue certificates that work from any address
+allow_any_source_address = false
+# Address ranges a node may never be in, in addition to the built-in loopback,
+# private, link-local, metadata, CGNAT and reserved ranges
+denied_cidrs = []
+# Published ranges of Basilica's own secure-cloud vendors, one CIDR per line, so
+# Basilica's capacity cannot be resold to itself
+# vendor_cidrs_file = "/opt/basilica/config/vendor-cidrs.txt"
+# Written atomically from the directory's host keys (one line per key, keyed by
+# node-<node_id>); every SSH and SCP call pins to it with StrictHostKeyChecking=yes
+known_hosts_file = "/opt/basilica/data/ssh/known_hosts"
+
+[ssh_session]
+ssh_key_directory = "/opt/basilica/data/ssh_keys"
+key_algorithm = "ed25519"
+default_session_duration = 300
+max_session_duration = 3600
+rental_session_duration = 3600
+key_cleanup_interval = { secs = 60 }
+enable_automated_sessions = true
+max_concurrent_sessions = 5
+session_rate_limit = 20
+enable_audit_logging = true
+audit_log_path = "/opt/basilica/data/ssh_audit.log"
+ssh_connection_timeout = { secs = 30 }
+ssh_command_timeout = { secs = 60 }
+ssh_retry_attempts = 3
+ssh_retry_delay = { secs = 2 }
+
+# --- Verification -------------------------------------------------------------------
+[verification]
+max_concurrent_verifications = 50
+max_concurrent_full_validations = 25
+min_score_threshold = 0.1
+max_providers_per_round = 20
+verification_interval = { secs = 600 }
+min_verification_interval = { secs = 1800 }
+challenge_timeout = { secs = 120 }
+# At most this many nodes of one provider are in verification at a time
+per_provider_verification_concurrency = 2
+# Claim probes (proof of control of an address): one SSH login with the node's
+# certificate running `true`. Budgets across all providers, per provider and per /24.
+claim_probe_rate_per_minute = 60
+claim_probe_per_provider_in_flight = 4
+claim_probe_per_subnet_per_minute = 2
+use_dynamic_discovery = true
+fallback_to_static = true
+enable_worker_queue = false
+
+# Veritas proof of work. The two binaries are staged on this host with
+# public/scripts/verifier/stage-veritas.sh, which verifies their SHA256SUMS. The
+# verifier talks to Veritas over a private Unix socket in its runtime directory.
+# Without the binaries the service runs and marks nodes `veritas_failed`.
+[verification.binary_validation]
+verifier_binary_path = "/opt/basilica/bin/basilica-veritas-verifier"
+executor_binary_path = "/opt/basilica/bin/basilica-veritas-executor"
+execution_timeout_secs = 1200
+output_format = "json"
+
+[verification.docker_validation]
+docker_image = "nvidia/cuda:12.8.0-runtime-ubuntu22.04"
+pull_timeout_secs = 2400
+
+[verification.storage_validation]
+min_required_storage_bytes = 109951162777  # 0.1 TB
+
+[metrics]
+enabled = true
+retention_period = { secs = 604800 }
+collection_interval = { secs = 30 }
+
+[metrics.prometheus]
+host = "0.0.0.0"
+port = 9090
+path = "/metrics"

@@ -592,22 +592,97 @@ def test_work_dir_threads_through_to_artifact_staging(handle, monkeypatch):
     )
 
 
-def test_register_failure_deletes_the_orphaned_artifact(handle, monkeypatch):
-    # A manifest POST failure after a successful upload leaves an
-    # unreferenced multi-GB object in the customer's bucket — best-effort
-    # cleanup must fire, and the surfaced error must be the REGISTER one.
+def test_register_refusal_deletes_the_orphaned_artifact(handle, monkeypatch):
+    # Finding F1: a 400 refusal (ValueError) that is not an unsettled duplicate
+    # or conflict proves the manifest was never recorded, so cleanup deletes
+    # the orphaned artifact and surfaces the register error.
     handle.publish_anchor(_state(1.0).items(), revision="step-0000")
     deleted = []
     monkeypatch.setattr(handle, "_delete_orphan", deleted.append)
 
-    def broken_register(*a, **k):
-        raise ConnectionError("registry 503")
+    def refused_register(*a, **k):
+        raise ValueError("parentRevision is not the chain head (RevisionParentMismatch)")
 
-    monkeypatch.setattr(handle, "_register", broken_register)
-    with pytest.raises(PublishError, match="registry 503"):
+    monkeypatch.setattr(handle, "_register", refused_register)
+    with pytest.raises(PublishError, match="RevisionParentMismatch"):
         handle.publish(_state(1.25).items(), revision="step-0001")
     assert deleted == ["policies/uid-1/step-0001/patch.pulsept"]
     # And H1 still holds: the diff base rolled back.
+    assert handle._parent == "step-0000"
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ConnectionError("lost 201 / connection reset"),
+        TimeoutError("read timed out"),
+        RuntimeError("status 504 Gateway Timeout"),
+        RuntimeError("Conflict: concurrent publish detected: nothing was recorded"),
+        ValueError("revision 'step-0001' already exists"),
+        ValueError("concurrent publish detected: nothing was recorded"),
+        json.JSONDecodeError("bad json", "", 0),
+    ],
+    ids=[
+        "connection_error",
+        "timeout_error",
+        "http_5xx",
+        "http_409",
+        "400_already_exists",
+        "400_conflict_text",
+        "malformed_2xx_json",
+    ],
+)
+def test_unsettled_register_failure_keeps_the_uploaded_artifact(handle, monkeypatch, exc):
+    # Finding F1: any failure that does not prove refusal (lost 201, timeout,
+    # 5xx, 409, malformed 2xx JSON, or 400 with unsettled text) must KEEP the
+    # uploaded object so an already-committed revision is never left dangling.
+    handle.publish_anchor(_state(1.0).items(), revision="step-0000")
+    deleted = []
+    monkeypatch.setattr(handle, "_delete_orphan", deleted.append)
+    monkeypatch.setattr("basilica.publisher.time.sleep", lambda _: None)
+
+    def unsettled_register(*a, **k):
+        raise exc
+
+    monkeypatch.setattr(handle, "_register", unsettled_register)
+    with pytest.raises(PublishError):
+        handle.publish(_state(1.25).items(), revision="step-0001")
+    assert deleted == []
+    assert handle._parent == "step-0000"
+
+
+def test_register_retries_409_conflict_without_reuploading(handle, monkeypatch):
+    # Finding F3: a 409 optimistic-concurrency conflict from concurrent status
+    # writes retries the POST inside _register without re-uploading or deleting.
+    monkeypatch.setattr("basilica.publisher.time.sleep", lambda _: None)
+    deleted = []
+    monkeypatch.setattr(handle, "_delete_orphan", deleted.append)
+    upload_calls = []
+    real_upload = handle._upload
+
+    def counting_upload(key, path):
+        upload_calls.append(key)
+        return real_upload(key, path)
+
+    monkeypatch.setattr(handle, "_upload", counting_upload)
+    real_create = handle._test_core.rl_create_revision
+    attempts = {"n": 0}
+
+    def flaky_create(policy, body_json):
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            raise RuntimeError(
+                "Conflict: concurrent publish detected: nothing was recorded; "
+                "re-read the chain head and retry"
+            )
+        return real_create(policy, body_json)
+
+    monkeypatch.setattr(handle._test_core, "rl_create_revision", flaky_create)
+    rec = handle.publish_anchor(_state(1.0).items(), revision="step-0000")
+    assert rec["revision"] == "step-0000"
+    assert attempts["n"] == 3
+    assert len(upload_calls) == 1, "409 retry must reuse the already-uploaded artifact"
+    assert deleted == []
     assert handle._parent == "step-0000"
 
 
@@ -705,112 +780,112 @@ needs_boto3 = pytest.mark.skipif(
 )
 
 
-class FakeS3:
-    """upload_file / head_object with a scripted failure and object."""
-
-    def __init__(self, upload_error=None, head=None):
-        self.upload_error = upload_error
-        self.head = head
-        self.uploads = []
-
-    def upload_file(self, filename, bucket, key, Config=None):
-        self.uploads.append((filename, bucket, key, Config))
-        if self.upload_error is not None:
-            raise self.upload_error
-
-    def head_object(self, Bucket, Key):
-        if self.head is None:
-            raise RuntimeError("404")
-        return self.head
-
-
-def _real_handle(fake_s3):
+def _real_handle(store):
     h = RlPolicyHandle(
         FakeCore(),
         "math-policy",
         storage=PolicyStorage(bucket="my-weights", endpoint="https://acc.example"),
     )
-    h._s3 = fake_s3
+    h._s3 = store
+    h._s3_complete_client = lambda: store
     return h
 
 
-def _no_such_upload():
-    from boto3.exceptions import S3UploadFailedError
+def _multipart_env(monkeypatch, part=4):
+    """Tiny parts, one worker, no real sleeping."""
+    from basilica import publisher
 
-    return S3UploadFailedError(
-        "Failed to upload a to b: An error occurred (NoSuchUpload) when calling the "
-        "CompleteMultipartUpload operation: The specified multipart upload does not exist."
-    )
-
-
-def _head(size, when=None):
-    import datetime
-
-    when = when or datetime.datetime.now(datetime.timezone.utc)
-    return {"ContentLength": size, "LastModified": when}
+    monkeypatch.setattr(publisher, "UPLOAD_PART_SIZE", part)
+    monkeypatch.setenv("BASILICA_UPLOAD_CONCURRENCY", "1")
+    monkeypatch.setattr(publisher.time, "sleep", lambda s: None)
 
 
 @needs_boto3
-def test_upload_uses_large_parts(tmp_path):
+def test_upload_uses_large_parts(tmp_path, monkeypatch):
+    from _fake_s3 import FakeStore
+
+    from basilica import _multipart
     from basilica.publisher import UPLOAD_PART_SIZE
 
+    assert UPLOAD_PART_SIZE == 64 * 2**20
+    # a 61 GB anchor keeps 64 MiB parts (about 900 of them)
+    assert _multipart.part_size_for(61 * 10**9, UPLOAD_PART_SIZE) == UPLOAD_PART_SIZE
+    _multipart_env(monkeypatch, part=4)
     f = tmp_path / "anchor.safetensors"
-    f.write_bytes(b"x" * 10)
-    s3 = FakeS3()
+    f.write_bytes(b"0123456789")
+    store = FakeStore()
     assert (
-        _real_handle(s3)._upload("k/anchor.safetensors", f)
+        _real_handle(store)._upload("k/anchor.safetensors", f)
         == "s3://my-weights/k/anchor.safetensors"
     )
-    ((_, bucket, key, cfg),) = s3.uploads
-    assert (bucket, key) == ("my-weights", "k/anchor.safetensors")
-    assert cfg.multipart_chunksize == UPLOAD_PART_SIZE == 64 * 2**20
-    assert cfg.multipart_threshold == UPLOAD_PART_SIZE
+    sizes = [len(b) for _, b in store.uploads["u1"]["parts"].values()]
+    assert sizes == [4, 4, 2] and store.body("k/anchor.safetensors") == b"0123456789"
 
 
 @needs_boto3
-def test_completion_retried_after_it_landed_counts_as_uploaded(tmp_path):
+def test_completion_retried_after_it_landed_counts_as_uploaded(tmp_path, monkeypatch):
+    from _fake_s3 import FakeStore, client_error
+
+    _multipart_env(monkeypatch)
     f = tmp_path / "anchor.safetensors"
     f.write_bytes(b"x" * 10)
-    h = _real_handle(FakeS3(upload_error=_no_such_upload(), head=_head(10)))
-    assert (
-        h._upload("k/anchor.safetensors", f) == "s3://my-weights/k/anchor.safetensors"
+    store = FakeStore()
+    # the completion landed; its retry answers NoSuchUpload
+    store.fault(
+        "complete_multipart_upload",
+        client_error("NoSuchUpload", "CompleteMultipartUpload"),
+        land=True,
     )
+    h = _real_handle(store)
+    assert h._upload("k/anchor.safetensors", f) == "s3://my-weights/k/anchor.safetensors"
+    assert store.count("create_multipart_upload") == 1
 
 
 @needs_boto3
 @pytest.mark.parametrize(
     "head",
-    [None, {"ContentLength": 9}, "stale"],
+    [None, {"size": 9}, "stale"],
     ids=["object-missing", "size-differs", "older-than-upload"],
 )
-def test_no_such_upload_still_raises_unless_the_object_landed(tmp_path, head):
+def test_no_such_upload_still_raises_unless_the_object_landed(tmp_path, monkeypatch, head):
     import datetime
 
-    if head == "stale":
-        head = _head(
-            10,
-            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2),
-        )
-    elif head is not None:
-        head = {**_head(0), **head}
+    from _fake_s3 import FakeStore, client_error
+
+    _multipart_env(monkeypatch)
+    # an upload that vanished is started again at most BASILICA_UPLOAD_RESTARTS times
+    monkeypatch.setenv("BASILICA_UPLOAD_RESTARTS", "0")
     f = tmp_path / "anchor.safetensors"
     f.write_bytes(b"x" * 10)
-    h = _real_handle(FakeS3(upload_error=_no_such_upload(), head=head))
+    store = FakeStore()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if head == "stale":
+        store.objects["k/anchor.safetensors"] = {
+            "body": b"x" * 10, "modified": now - datetime.timedelta(hours=2)
+        }
+    elif head is not None:
+        store.objects["k/anchor.safetensors"] = {"body": b"x" * head["size"], "modified": now}
+    store.fault(
+        "complete_multipart_upload",
+        client_error("NoSuchUpload", "CompleteMultipartUpload"),
+        times=99,
+    )
     with pytest.raises(Exception, match="NoSuchUpload"):
-        h._upload("k/anchor.safetensors", f)
+        _real_handle(store)._upload("k/anchor.safetensors", f)
 
 
 @needs_boto3
-def test_other_upload_errors_are_not_masked(tmp_path):
-    from boto3.exceptions import S3UploadFailedError
+def test_other_upload_errors_are_not_masked(tmp_path, monkeypatch):
+    from _fake_s3 import FakeStore, client_error
 
+    _multipart_env(monkeypatch)
     f = tmp_path / "anchor.safetensors"
     f.write_bytes(b"x" * 10)
-    h = _real_handle(
-        FakeS3(upload_error=S3UploadFailedError("AccessDenied"), head=_head(10))
-    )
-    with pytest.raises(S3UploadFailedError, match="AccessDenied"):
-        h._upload("k/anchor.safetensors", f)
+    store = FakeStore()
+    store.fault("upload_part", client_error("AccessDenied", "UploadPart"), part=2)
+    with pytest.raises(Exception, match="AccessDenied"):
+        _real_handle(store)._upload("k/anchor.safetensors", f)
+    assert store.open_uploads("k/anchor.safetensors") == []  # aborted
 
 
 @needs_boto3
@@ -827,7 +902,9 @@ def test_client_read_timeout_covers_slow_completions():
             secret_access_key="b",
         ),
     )
-    assert h._s3_client().meta.config.read_timeout == UPLOAD_READ_TIMEOUT_S >= 600
+    # only the completion waits long; every other request fails fast (BX2)
+    assert h._s3_complete_client().meta.config.read_timeout == UPLOAD_READ_TIMEOUT_S >= 600
+    assert h._s3_client().meta.config.read_timeout < UPLOAD_READ_TIMEOUT_S
 
 
 # --- encode-scoped torch threads and per-tensor workers ----------------------

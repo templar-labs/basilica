@@ -15,7 +15,13 @@ Exception Hierarchy:
     │   └── DeploymentFailed    - Deployment entered failed state
     ├── ResourceError           - GPU/node availability issues
     ├── StorageError            - Storage configuration errors
-    └── NetworkError            - Connection/API communication issues
+    ├── NetworkError            - Connection/API communication issues
+    ├── InsufficientBalanceError - Not enough credits (HTTP 402)
+    └── SandboxError            - Sandboxes (beta)
+        ├── SandboxNotFound     - The sandbox (or file) does not exist
+        ├── SandboxOperationError - The in-sandbox agent rejected an op
+        ├── SandboxDisconnected - The data-plane connection closed mid-op
+        └── SandboxTimeout      - A sandbox wait or op timed out
 
 Example:
     >>> from basilica.exceptions import DeploymentTimeout
@@ -611,3 +617,71 @@ class UDTerminalState(DistributedError):
             code="DISTRIBUTED_UD_TERMINAL_STATE",
             retryable=False,
         )
+
+
+# =============================================================================
+# Sandboxes (beta). Raised by basilica.sandbox; see that module.
+# =============================================================================
+
+
+class InsufficientBalanceError(BasilicaError):
+    """
+    Raised when the account cannot pay for the request (HTTP 402).
+
+    Add credits (``basilica fund --usd <amount>``) and retry.
+    """
+
+    def __init__(self, message: str = "Insufficient balance"):
+        super().__init__(message=message, code="INSUFFICIENT_BALANCE", retryable=False)
+
+
+class SandboxError(BasilicaError):
+    """
+    Base class for sandbox control-plane and data-plane errors.
+
+    Attributes:
+        code: The API error code (``"quota_exceeded"``) or the agent's wire
+            code (``"permission_denied"``), when there is one.
+        status: The HTTP status, or the WebSocket close code for
+            :class:`SandboxDisconnected`, when known.
+        request_id: The API request id, for support.
+        sandbox_id: The sandbox the error is about, when the SDK knows it
+            (for example a ``create(wait=True)`` whose sandbox did not start).
+    """
+
+    def __init__(
+        self,
+        message: str,
+        code: Optional[str] = None,
+        retryable: bool = False,
+        status: Optional[int] = None,
+        request_id: Optional[str] = None,
+        sandbox_id: Optional[str] = None,
+    ):
+        self.status = status
+        self.request_id = request_id
+        self.sandbox_id = sandbox_id
+        super().__init__(message=message, code=code, retryable=retryable)
+
+
+class SandboxNotFound(SandboxError):
+    """The sandbox does not exist (or is no longer visible to you)."""
+
+
+class SandboxOperationError(SandboxError):
+    """
+    The in-sandbox agent answered an operation with an error.
+
+    ``code`` is the wire code, for example ``"not_found"`` for a missing file,
+    ``"permission_denied"``, ``"too_large"`` or ``"too_many_ops"``
+    (retryable: more than 16 long-running ops on one sandbox).
+    """
+
+
+class SandboxDisconnected(SandboxError):
+    """The data-plane connection closed while the operation was in flight."""
+
+
+class SandboxTimeout(SandboxError):
+    """A sandbox wait or operation timed out."""
+

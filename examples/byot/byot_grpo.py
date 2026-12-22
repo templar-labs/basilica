@@ -308,6 +308,9 @@ def main() -> None:
         publish_with_retry("anchor step-0000", lambda: handle.publish_anchor(bf16_state(), revision="step-0000"))
         pub_s = time.time() - t
         published["step-0000"] = 0
+        # The session serves the base model already; step-0000 reaches it through the policy's relay. If the
+        # platform cannot run that relay the wait stops after 5 minutes with the platform's reason (SDK with
+        # RelayUnavailable; older SDKs wait out the timeout).
         retrying("waiting for step-0000", lambda: handle.wait_until_active("step-0000", timeout=3600, session=uid))
         anchor_mb = sum(sz for _, sz in revision_objects(s3, prefix, "step-0000")) / 1e6
         log(f"anchor step-0000 ({anchor_mb:.0f} MB) published in {pub_s:.0f}s, "

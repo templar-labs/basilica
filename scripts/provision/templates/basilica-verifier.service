@@ -1,0 +1,46 @@
+[Unit]
+Description=Basilica Verifier Service
+Documentation=https://github.com/spacejar/basilica
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/basilica
+ExecStartPre=/bin/bash -c 'mkdir -p /opt/basilica/{data,logs}'
+ExecStart=/opt/basilica/bin/basilica-verifier --config /opt/basilica/config/verifier.toml start
+Restart=always
+RestartSec=10
+StandardOutput=append:/opt/basilica/logs/verifier.log
+StandardError=append:/opt/basilica/logs/verifier.error.log
+
+# Security settings
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=false
+ReadWritePaths=/opt/basilica /var/log/basilica /root/.ssh
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=4096
+MemoryLimit=2G
+CPUQuota=100%
+
+# Environment
+# Service tokens (BOURSE_DIRECTORY_TOKEN, BOURSE_LEDGER_TOKEN, BOURSE_VERIFIER_API_TOKEN)
+# live in this file, mode 0600, owned by the service user. Never in verifier.toml.
+EnvironmentFile=/etc/basilica/verifier.env
+Environment="RUST_LOG=info"
+Environment="RUST_BACKTRACE=1"
+
+[Install]
+WantedBy=multi-user.target

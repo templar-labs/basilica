@@ -26,11 +26,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "#[derive(serde::Serialize, serde::Deserialize)]",
         )
         .type_attribute("OsInfo", "#[derive(serde::Serialize, serde::Deserialize)]")
-        // Add serde support for authentication messages
-        .type_attribute(
-            "MinerAuthentication",
-            "#[derive(serde::Serialize, serde::Deserialize)]",
-        )
         // Add serde support for ResourceLimits
         .type_attribute(
             "ResourceLimits",
@@ -41,17 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "ComputeType",
             "#[derive(serde::Serialize, serde::Deserialize)]",
         )
-        .compile_protos(
-            &[
-                "proto/common.proto",
-                "proto/miner_discovery.proto",
-                "proto/validator_api.proto",
-                "proto/billing.proto",
-                "proto/rental.proto",
-                "proto/miner_payouts.proto",
-            ],
-            &["proto"],
-        )?;
+        .compile_protos(&["proto/common.proto", "proto/billing.proto"], &["proto"])?;
 
     println!("cargo:rerun-if-changed=proto/");
 

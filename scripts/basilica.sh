@@ -78,7 +78,7 @@ OPTIONS:
 EXAMPLES:
     basilica test run                # Run all tests
     basilica test run -p             # Run tests in parallel
-    basilica test run miner          # Run only miner tests
+    basilica test run basilica-verifier  # Run only verifier tests
     basilica test verify             # Verify test implementation
     basilica test stats              # Show summary statistics
     basilica test stats detailed     # Show detailed report
@@ -154,9 +154,6 @@ cmd_provision() {
         config|configure)
             exec "$SCRIPT_DIR/provision/config-generator.sh" all "$@"
             ;;
-        wallets)
-            exec "$SCRIPT_DIR/provision/wallet-manager.sh" create-all "$@"
-            ;;
         deploy)
             exec "$SCRIPT_DIR/provision/deploy.sh" all "$@"
             ;;
@@ -175,7 +172,6 @@ SUBCOMMANDS:
     servers     Setup servers with dependencies
     build       Build all binaries locally
     config      Generate service configurations
-    wallets     Create development wallets
     deploy      Deploy binaries and configs
     validate    Run pre-flight checks
 
@@ -191,7 +187,6 @@ EXAMPLES:
 FEATURES:
     - Pre-flight checks before deployment
     - Automatic configuration generation
-    - Development wallet creation
     - Binary deployment with rollback
     - Systemd service management
 EOF
@@ -306,7 +301,7 @@ OPERATIONS:
     deploy-services     Deploy systemd files
 
 SERVICES:
-    executor, miner, validator, all
+    verifier, all
 
 OPTIONS:
     -h, --help  Show this help message
@@ -314,7 +309,7 @@ OPTIONS:
 EXAMPLES:
     basilica manage status                    # Check all services
     basilica manage start all production      # Start all services
-    basilica manage logs executor             # View executor logs
+    basilica manage logs verifier             # View verifier logs
     basilica manage enable production         # Enable auto-start
 EOF
             ;;

@@ -7,7 +7,163 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-21
+
+Built on `basilica-sdk` 0.37.0.
+
+### Breaking
+
+- **A refused login raises `PermissionError`.** When the login server refuses
+  to renew a `basilica login` session, for example because the email is not
+  verified, or the session has expired, calls raise `PermissionError` with the
+  server's reason; they used to raise `RuntimeError`. If the renewal fails
+  because the login server is unreachable or busy, the error is still
+  `RuntimeError`. Failing to reach the Basilica API is still
+  `ConnectionError`. Sandbox calls use their own exceptions: a refused login
+  is `basilica.exceptions.AuthenticationError` there.
+
 ### Changed
+
+- **No TAO funding.** basilica-sdk 0.37.0 removes its TAO deposit calls and its
+  validator-named items. The Python SDK never exposed them, so no Python call
+  changes: fund with `create_card_purchase`. `HealthCheckResponse`'s
+  `healthy_validators` and `total_validators` stay, deprecated and
+  meaningless, for compatibility.
+- **`list_rentals` items have `bourse_provider_id`.** `miner_id` keeps the same value and is deprecated;
+  read `bourse_provider_id` instead.
+
+### Fixed
+
+- **`stop_rental` raises when the stop failed.** It used to return `None` for every answer, so a refused or
+  failed stop looked done while the rental kept billing. It still returns `None` for a rental that is already
+  stopped or gone, so it is safe to retry after a lost response; it checks the rental lists before it says so.
+  That check needs the scopes `rentals:list` and `secure_cloud`; the error names a missing one.
+- **A restarted keep-session replica is retried.** Its 503 `EngineStarting` (the replica is still reading
+  which weights its engine holds) is now a retryable 503 like `EngineFault`, so a request in that window is
+  resent within the retry budget instead of failing.
+
+### Added
+
+- **Card funding.** `client.create_card_purchase(amount_usd)` returns a
+  `checkout_url` to pay at; `client.get_card_purchase(id)` and
+  `client.list_card_purchases()` report its status. Each has an `_async`
+  version. TAO deposits are no longer accepted: do not send TAO to a Basilica deposit
+  address; it will not be credited automatically. TAO deposit history is no
+  longer available through the API, CLI or SDK. Balances are unchanged. To ask
+  for a copy of your history, email contact@tplr.ai from the email address on
+  your Basilica account.
+- **Managed Relay policies (#2550).** `client.rl.create_policy(..., storage_mode="managed")`
+  registers a BYOT policy against platform-managed prefix-isolated storage without
+  supplying a bucket or credentials; the response includes a one-time `storage`
+  block (`endpoint`, `bucket`, `prefix`, `accessKeyId`, `secretAccessKey`,
+  `expiresAt`). `PolicyStorage.from_managed_policy(resp)` builds upload coordinates
+  directly from that response (`backend="s3-compatible"`, `region="auto"`,
+  `addressing="path"`), and Rust `RlPolicyStorage::managed()` /
+  `ManagedRlPolicyStorage` mirror the same wire contract with redacted `Debug`.
+- **125B rollout session flags, placement options, and policy/session listing.**
+  `client.rl.create_session(...)` accepts `engine` (e.g. `{"vllm": "0.33"}`),
+  GPU placement filters (`interconnect`, `geo`, `min_cuda_version`), and 125B
+  serving convenience kwargs (`max_model_len`, `language_model_only`,
+  `expert_parallel`, `gpu_memory_utilization`). Added `client.rl.list_policies()`
+  and `client.rl.list_sessions(policy=...)`.
+- **Rollout session startup visibility and `wait_session`.**
+  `client.rl.wait_session(session_uid, timeout_s=..., on_progress=...)` polls a
+  session until `active`, surfacing live `Startup` progression reasons
+  (`Scheduling`, `OfferingUnavailable`, `ProvisioningNode`, `PullingImage`,
+  `LoadingModel`, `StartingEngine`) via the `on_progress` callback and failing
+  fast on terminal states.
+- **Local BYOT watch dashboard (`basilica.rl_watch`).** Added a local live
+  dashboard module for monitoring BYOT rollout sessions, revision progression,
+  and usage.
+- **Sandboxes (beta).** `client.sandboxes` (async) and
+  `client.sandboxes.sync` (blocking): create, get, list, delete,
+  delete_by_job, token, revoke_tokens, wait_running and connect. Sessions
+  run and stream exec (stdin, signals, cancel), read and write files and
+  move files to and from object storage. Native ops call back into the
+  event loop instead of occupying executor threads; cancelling an await
+  aborts the op. New exceptions: `SandboxError`, `SandboxNotFound`,
+  `SandboxOperationError`, `SandboxDisconnected`, `SandboxTimeout`,
+  `InsufficientBalanceError`.
+  - Exec `timeout` may run past
+    `basilica.sandbox.MAX_EXEC_TIMEOUT_SECONDS` (960 s, what one token plus
+    its grace carries): the session presents a fresh token on the same
+    connection before every expiry, so the bound is the sandbox TTL. A
+    timeout is shortened to the time left only when the connection cannot be
+    renewed, and a failed renewal raises `SandboxDisconnected`, which is an
+    infrastructure failure to retry rather than a result. A timeout below
+    1 s raises `ValidationError`.
+  - When `create(wait=True)` fails after the sandbox was created, the
+    exception has `sandbox_id` set and its message names the sandbox, so
+    it can be deleted.
+
+- **A relay the platform cannot run fails the wait with a reason.** `wait_until_active(..., session=uid)` now
+  watches the session's `Relay` condition and raises `RelayUnavailable` (`reason`, `detail`) once the platform has
+  reported the policy's relay as not running for 300 seconds in a row (`relay_timeout`; 0 turns it off). Before,
+  the wait was silent for its whole `timeout` while no revision could load. Needs an API that reports the
+  condition; against an older one nothing changes.
+
+- **`min_revision` on drain sessions.** `RlSessionClient.generate(min_revision=R)` no longer raises
+  `ValueError` on a drain session: the consumer now checks `minRevision` at admission in both modes
+  (409 `StaleRevision`, nothing sampled, when the replica serves an older revision) and answers with the
+  one revision that sampled the request in `served_revisions`. A server from before this change ignores
+  the field, so the SDK raises `SessionServingError` instead of returning unchecked tokens.
+- **BYOT access check.** `rl.access()` (`GET /rl/access`) returns this
+  account's BYOT beta access (`granted`, `none`, `revoked` or `disabled`, with
+  a `detail` to show the user) without needing access, so a script or agent
+  can stop before it rents anything.
+- **Idle park settings.** `rl.create_session(..., idle_park_after_minutes=N)`
+  sets after how many quiet minutes the platform parks the session (`0` never;
+  otherwise 15 to 1440; omitted, the platform default of 60 applies), checked
+  before the request is sent. The session object's `parked_reason()` returns
+  `"idle"` while the platform has parked it, and `get_session` passes
+  `parkedReason` through.
+- **Keep-mode rollout sessions** (`serving.weightUpdate.mode: "keep"`, where a
+  weight update does not wait for requests in flight). `generate` sends
+  `return_revision_spans: true` on a keep session (which refuses training
+  requests without it; a client that does not know the mode learns it from
+  that refusal and resends once) and returns
+  `GenerateResult.revision_spans` (per choice, `RevisionSpan(revision, start,
+  end)`: which revision sampled each output token, `None` for the base
+  model), `served_revisions` (oldest first) and `frozen_ms` (with
+  `return_serving_info`). The spans are checked: contiguous from 0, covering
+  every token, in the order of `servedRevisions`; anything else raises
+  `SessionServingError`. New arguments: `min_revision=` (refused with
+  `StaleRevisionError` unless the replica serves that revision or a later
+  one) and `revision_policy="straddle" | "exact"`. A response that ignored
+  them (a drain session, an older server) raises instead of returning
+  tokens of unknown revision; `min_revision` on a session known to drain is
+  a `ValueError`. Requests cut by a weight update (503 `RevisionRolledBack`,
+  `WeightUpdateTimeout`, and `EngineFault` as before) are retried with the
+  same fields. `client.rl.open_session(..., session_uid=...)` reads the
+  session's mode into `RlSessionClient.weight_update`; `RlSessionClient(...,
+  weight_update=...)` takes it directly. A strict `Trajectory` runs every
+  turn of a keep session with `revision_policy="exact"`, and each
+  `TrajectoryTurn` records its `revision_spans`. Drain sessions and older
+  servers see the same requests as before.
+
+- **Routed-expert rows (router replay) from rollout sessions.**
+  `RlSessionClient.generate(..., return_routing=True, routing_start=N)` on a
+  session created with `serving.routing: true` returns per choice the experts
+  every position was routed to (`routed_experts`, base64 `.npy`), from
+  `routing_start` (default: the first sampled token), with `routing_start` and
+  `routing_prefix_sha256`. `basilica.routing.RoutingAssembler` collects one
+  multi-turn rollout's rows turn by turn: it asks each turn only for the rows
+  it does not hold, checks that every turn's rows line up with the rollout's
+  tokens (`RoutingMisaligned` otherwise), and asks again from the first
+  changed position when the client's history changed between turns.
+
+### Changed
+
+- **Patch publishes of large models are several times faster.** The
+  NaN/Inf refusal now tests the exponent bits with numpy instead of calling
+  torch's `isfinite` on one thread, and runs on the encode workers next to
+  the diff instead of ahead of the encode on the calling thread. The
+  snapshot keeps the digests of its tensors, so a patch no longer hashes the
+  whole base state again for its `baseStateDigest`. The default number of
+  encode workers (`BASILICA_PUBLISH_ENCODE_WORKERS`) grows with the host: 4
+  up to 39 cores, at most 16. Patch bytes, digests and the error raised for a
+  bad update (the earliest tensor's, as before) are unchanged. On a
+  Qwen3.8-Flash-Next (125B, 360 GB) patch the old path took 43 minutes.
 
 - **BYOT examples no longer clip on roundoff.** `byot_grpo.py` and
   `byot_grpo_minimal.py` used the sampler's logprobs as PPO's old
@@ -21,6 +177,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   clipped and the share that clipping against the sampler would have
   clipped, and checks at the end that no token was clipped
   (`BYOT_TRAIN_TIS_CAP` sets the cap). One extra forward pass per step.
+
+### Fixed
+
+- **An anchor upload resumes after a network outage instead of starting
+  over.** A ~10 min outage during a 250 GB anchor upload used to cost the
+  outage, 15 more minutes of dead connections (every request had the
+  completion's 900 s read timeout), and a fresh upload of every part
+  already in the bucket (102 GB re-sent; 75 min instead of 47). The
+  publisher now drives the multipart upload itself: every request but
+  the completion fails after `BASILICA_UPLOAD_PART_TIMEOUT_S` (default
+  60 s), and after a failure the upload resumes the SAME multipart upload,
+  asks the store which parts it holds and sends only the missing ones (a
+  part whose answer was lost counts when its ETag is the MD5 of the local
+  bytes). A completion whose answer was lost is found by a HEAD instead
+  of an upload from scratch, and an InvalidPart on completion re-sends
+  only the parts the store does not hold. After a multipart upload, any
+  multipart upload left under the same key (a create whose answer was
+  lost, an abort that failed during the outage) is aborted; if that fails
+  it is retried before the next upload. Parts carry Content-MD5
+  (`BASILICA_UPLOAD_CONTENT_MD5=0` turns it off) and grow past 10,000
+  parts. `BASILICA_UPLOAD_CONCURRENCY` (default 10, as before) sets the
+  parts in flight.
+- **Behaviour change: `BASILICA_UPLOAD_RESTARTS` counts rounds without
+  progress.** A round that gets a new part into the bucket no longer uses
+  a restart, and a transient failure gives up only when the restarts are
+  spent AND no part went in for `BASILICA_UPLOAD_STALL_S` (default 1800 s),
+  so an outage of up to 30 minutes is ridden out.
+  `BASILICA_UPLOAD_STALL_S=0` gives the old count-only rule.
 
 ### Documentation
 

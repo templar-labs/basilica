@@ -41,3 +41,45 @@ fn ssh_keys_add_with_invalid_file_in_non_interactive_emits_json_error() {
     // stderr".
     assert!(v["error"].is_string());
 }
+
+/// `basilica fund <args>` as a user who has never logged in.
+fn fund_logged_out(args: &[&str]) -> String {
+    let home = tempfile::tempdir().unwrap();
+    let assert = Command::cargo_bin("basilica")
+        .unwrap()
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
+        .env("XDG_DATA_HOME", home.path())
+        .env("BASILICA_NON_INTERACTIVE", "1")
+        .env_remove("BASILICA_API_TOKEN")
+        .env_remove("RUST_LOG")
+        .args(["--json", "fund"])
+        .args(args)
+        .assert()
+        .failure();
+    parse_stderr_json(&assert.get_output().stderr).to_string()
+}
+
+#[test]
+fn fund_usd_requires_login() {
+    let error = fund_logged_out(&["--usd", "25"]);
+    assert!(error.contains("basilica login"), "{error}");
+}
+
+#[test]
+fn fund_no_longer_accepts_tao() {
+    let home = tempfile::tempdir().unwrap();
+    let assert = Command::cargo_bin("basilica")
+        .unwrap()
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
+        .env("XDG_DATA_HOME", home.path())
+        .env("BASILICA_NON_INTERACTIVE", "1")
+        .env_remove("BASILICA_API_TOKEN")
+        .env_remove("RUST_LOG")
+        .args(["fund", "--tao"])
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+    assert!(stderr.contains("--tao"), "{stderr}");
+}

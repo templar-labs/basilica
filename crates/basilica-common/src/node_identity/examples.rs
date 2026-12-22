@@ -181,61 +181,22 @@ pub mod sqlite_examples {
 /// Examples for NodeId usage
 use crate::node_identity::node_id::NodeId;
 
-/// Example demonstrating seeded NodeId generation
-pub fn seeded_generation_example() -> anyhow::Result<()> {
-    println!("=== Seeded NodeId Generation Example ===");
+/// Example demonstrating NodeId generation
+pub fn generation_example() -> anyhow::Result<()> {
+    println!("=== NodeId Generation Example ===");
 
-    // Create NodeIds with the same seed
-    let seed = "my-deterministic-seed";
-    let id1 = NodeId::new(seed)?;
-    let id2 = NodeId::new(seed)?;
+    // The API assigns a random UUID v4 to every node it registers
+    let id1 = NodeId::generate();
+    let id2 = NodeId::generate();
 
-    println!("Seed: {seed}");
     println!("First ID:  {id1}");
     println!("Second ID: {id2}");
-    println!("Identical: {}", id1 == id2);
+    println!("Different: {}", id1 != id2);
 
-    // Create NodeIds with different seeds
-    let seed1 = "seed-1";
-    let seed2 = "seed-2";
-    let id3 = NodeId::new(seed1)?;
-    let id4 = NodeId::new(seed2)?;
-
-    println!("\nDifferent seeds:");
-    println!("Seed 1: {seed1}");
-    println!("ID 3:   {id3}");
-    println!("Seed 2: {seed2}");
-    println!("ID 4:   {id4}");
-    println!("Different: {}", id3 != id4);
-
-    // Compare with different seed generation
-    let random_id = NodeId::new("different-seed")?;
-    println!("\nDifferent seed generation:");
-    println!("Different seed ID: {random_id}");
-    println!("Different from seeded: {}", id1 != random_id);
-
-    Ok(())
-}
-
-/// Example demonstrating the difference between seeded and random generation
-pub fn seeded_vs_random_example() -> anyhow::Result<()> {
-    println!("=== Seeded vs Random Generation ===");
-
-    let seed = "consistent-seed";
-
-    // Generate multiple IDs with the same seed
-    println!("With same seed '{seed}':");
-    for i in 1..=3 {
-        let id = NodeId::new(seed)?;
-        println!("  ID {i}: {id}");
-    }
-
-    // Generate multiple IDs with different seeds
-    println!("\nWith different seeds:");
-    for i in 1..=3 {
-        let id = NodeId::new(&format!("seed-{i}"))?;
-        println!("  ID {i}: {id}");
-    }
+    // An id received from the API round-trips through its textual form
+    let parsed: NodeId = id1.to_string().parse()?;
+    println!("Parsed ID: {parsed}");
+    println!("Identical: {}", parsed == id1);
 
     Ok(())
 }
@@ -271,7 +232,7 @@ CREATE TABLE IF NOT EXISTS node_health_v2 (
 -- Example: SSH sessions with UUID references
 CREATE TABLE IF NOT EXISTS ssh_sessions_v2 (
     session_id TEXT PRIMARY KEY,
-    validator_hotkey TEXT NOT NULL,
+    verifier_id TEXT NOT NULL,
     node_id TEXT NOT NULL CHECK(length(node_id) = 36),
     ssh_username TEXT NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

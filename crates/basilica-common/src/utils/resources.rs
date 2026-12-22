@@ -133,6 +133,126 @@ pub fn parse_memory_to_bytes(memory: &str) -> i64 {
     }
 }
 
+/// Error from strict Kubernetes quantity parsing.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum QuantityError {
+    #[error("quantity is empty")]
+    Empty,
+    #[error("invalid quantity '{0}'")]
+    Invalid(String),
+    #[error("quantity '{0}' must not be negative")]
+    Negative(String),
+    #[error("quantity '{0}' is out of range")]
+    OutOfRange(String),
+}
+
+/// Parse a Kubernetes quantity to `scale` units, rounding up.
+///
+/// Implements the apimachinery grammar: optional sign, decimal digits with an
+/// optional fractional part, then one suffix: binary SI (`Ki Mi Gi Ti Pi Ei`),
+/// decimal SI (`n u m k M G T P E`, or none), or a decimal exponent
+/// (`e<int>` / `E<int>`). `scale` is the multiplier of the base unit the result
+/// is expressed in (1000 for millicores, 1 for bytes).
+fn parse_quantity(input: &str, scale: u128) -> Result<i64, QuantityError> {
+    let raw = input.trim();
+    if raw.is_empty() {
+        return Err(QuantityError::Empty);
+    }
+    let invalid = || QuantityError::Invalid(input.to_string());
+    let range = || QuantityError::OutOfRange(input.to_string());
+
+    let (negative, body) = match raw.as_bytes()[0] {
+        b'-' => (true, &raw[1..]),
+        b'+' => (false, &raw[1..]),
+        _ => (false, raw),
+    };
+
+    let num_end = body
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(body.len());
+    let (number, suffix) = body.split_at(num_end);
+    let (int_part, frac_part) = match number.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (number, ""),
+    };
+    if (int_part.is_empty() && frac_part.is_empty())
+        || frac_part.contains('.')
+        || !int_part.bytes().all(|b| b.is_ascii_digit())
+        || !frac_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(invalid());
+    }
+    if frac_part.len() > 30 || int_part.len() > 30 {
+        return Err(range());
+    }
+
+    // mantissa = digits without the dot; value = mantissa / 10^frac_len * mult
+    let digits = format!("{int_part}{frac_part}");
+    let mantissa: u128 = digits.parse().map_err(|_| range())?;
+
+    // multiplier as (numerator, denominator)
+    let (mut mul_num, mut mul_den): (u128, u128) = (1, 1);
+    match suffix {
+        "" => {}
+        "Ki" => mul_num = 1 << 10,
+        "Mi" => mul_num = 1 << 20,
+        "Gi" => mul_num = 1 << 30,
+        "Ti" => mul_num = 1 << 40,
+        "Pi" => mul_num = 1 << 50,
+        "Ei" => mul_num = 1 << 60,
+        "n" => mul_den = 1_000_000_000,
+        "u" => mul_den = 1_000_000,
+        "m" => mul_den = 1_000,
+        "k" => mul_num = 1_000,
+        "M" => mul_num = 1_000_000,
+        "G" => mul_num = 1_000_000_000,
+        "T" => mul_num = 1_000_000_000_000,
+        "P" => mul_num = 1_000_000_000_000_000,
+        "E" => mul_num = 1_000_000_000_000_000_000,
+        exp if exp.starts_with('e') || exp.starts_with('E') => {
+            let e: i32 = exp[1..].parse().map_err(|_| invalid())?;
+            if !(-30..=30).contains(&e) {
+                return Err(range());
+            }
+            if e >= 0 {
+                mul_num = 10u128.checked_pow(e as u32).ok_or_else(range)?;
+            } else {
+                mul_den = 10u128.checked_pow((-e) as u32).ok_or_else(range)?;
+            }
+        }
+        _ => return Err(invalid()),
+    }
+
+    let den = 10u128
+        .checked_pow(frac_part.len() as u32)
+        .and_then(|d| d.checked_mul(mul_den))
+        .ok_or_else(range)?;
+    let num = mantissa
+        .checked_mul(mul_num)
+        .and_then(|n| n.checked_mul(scale))
+        .ok_or_else(range)?;
+    // Round up, as Kubernetes does when a quantity is finer than the unit.
+    let value = num / den + u128::from(num % den != 0);
+    let value = i64::try_from(value).map_err(|_| range())?;
+
+    if negative && value != 0 {
+        return Err(QuantityError::Negative(input.to_string()));
+    }
+    Ok(value)
+}
+
+/// Strict CPU quantity to millicores. Unlike [`parse_cpu_to_milli`] an
+/// unparseable value is an error, never 0.
+pub fn try_parse_cpu_to_milli(cpu: &str) -> Result<i64, QuantityError> {
+    parse_quantity(cpu, 1000)
+}
+
+/// Strict memory/storage quantity to bytes. Unlike [`parse_memory_to_bytes`]
+/// an unparseable value is an error, never 0.
+pub fn try_parse_memory_to_bytes(memory: &str) -> Result<i64, QuantityError> {
+    parse_quantity(memory, 1)
+}
+
 /// Format bytes as human-readable Kubernetes memory quantity.
 ///
 /// Returns the largest appropriate binary unit (Gi, Mi, Ki, or raw bytes).
@@ -314,5 +434,72 @@ mod tests {
         assert_eq!(format_milli_cpu(2000), "2");
         assert_eq!(format_milli_cpu(1500), "1500m");
         assert_eq!(format_milli_cpu(250), "250m");
+    }
+
+    #[test]
+    fn strict_cpu_matches_kubernetes_grammar() {
+        for (input, milli) in [
+            ("500m", 500),
+            ("2", 2000),
+            ("0.5", 500),
+            ("1.5", 1500),
+            ("1e2", 100_000),
+            ("1E1", 10_000),
+            ("2k", 2_000_000),
+            ("100000u", 100),
+            ("1500000n", 2), // rounds up like Kubernetes
+            ("0", 0),
+            ("+3", 3000),
+            ("  250m ", 250),
+        ] {
+            assert_eq!(try_parse_cpu_to_milli(input), Ok(milli), "{input}");
+        }
+    }
+
+    #[test]
+    fn strict_memory_matches_kubernetes_grammar() {
+        for (input, bytes) in [
+            ("1Ki", 1024),
+            ("1.5Gi", 1_610_612_736),
+            ("64e9", 64_000_000_000),
+            ("1Pi", 1 << 50),
+            ("2k", 2000),
+            ("129M", 129_000_000),
+            ("128974848", 128_974_848),
+            ("1e3", 1000),
+            ("0.5Ki", 512),
+        ] {
+            assert_eq!(try_parse_memory_to_bytes(input), Ok(bytes), "{input}");
+        }
+    }
+
+    #[test]
+    fn strict_parsing_rejects_garbage_instead_of_returning_zero() {
+        for bad in [
+            "", "  ", "abc", "1x", "1.2.3", ".", "1e", "1e999", "Gi", "1 Gi", "1GiB", "--1", "1Mi2",
+        ] {
+            assert!(try_parse_memory_to_bytes(bad).is_err(), "{bad:?}");
+            assert!(try_parse_cpu_to_milli(bad).is_err(), "{bad:?}");
+        }
+        assert!(matches!(
+            try_parse_cpu_to_milli("-1"),
+            Err(QuantityError::Negative(_))
+        ));
+        assert!(matches!(
+            try_parse_memory_to_bytes("8Ei"),
+            Err(QuantityError::OutOfRange(_))
+        ));
+        assert!(matches!(
+            try_parse_memory_to_bytes("99999999999999999999Ei"),
+            Err(QuantityError::OutOfRange(_))
+        ));
+    }
+
+    #[test]
+    fn lenient_parsers_still_silently_return_zero_for_the_forms_kubernetes_accepts() {
+        // Documents why billing and quota must use the strict parsers.
+        assert_eq!(parse_cpu_to_milli("1e2"), 0);
+        assert_eq!(parse_memory_to_bytes("1.5Gi"), 0);
+        assert_eq!(parse_memory_to_bytes("1Pi"), 0);
     }
 }

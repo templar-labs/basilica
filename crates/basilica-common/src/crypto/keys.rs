@@ -62,7 +62,7 @@ pub fn generate_ed25519_keypair() -> (String, String) {
 /// # Security Notes
 /// - Private keys are automatically zeroized when dropped
 /// - P256 is suitable for ECDSA signatures and ECDH key agreement
-/// - Used in validator/attestor cryptographic operations
+/// - Used in verifier/attestor cryptographic operations
 pub fn generate_p256_keypair() -> Result<P256KeyPair, CryptoError> {
     Ok(P256KeyPair::generate())
 }

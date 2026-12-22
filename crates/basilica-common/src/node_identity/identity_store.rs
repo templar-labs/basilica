@@ -152,7 +152,7 @@ impl SqliteIdentityStore {
         }
 
         // Create new identity
-        let new_id = NodeId::new(&Uuid::new_v4().to_string())?;
+        let new_id = NodeId::generate();
 
         sqlx::query(
             r#"
@@ -465,7 +465,7 @@ mod tests {
         assert_eq!(found.uuid(), id1.uuid());
 
         // Test save
-        let new_id = NodeId::new("default-seed").expect("Should create new ID");
+        let new_id = NodeId::generate();
         store.save(&new_id).await.expect("Should save identity");
 
         let found = store

@@ -27,8 +27,18 @@ pub struct RlGpuRequest {
     pub count: u32,
     /// Optional minimum VRAM per GPU in GB. >=140 marks an H200-class fleet,
     /// which the >=16B recipe requires.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_memory_gb: Option<u32>,
+    /// Optional GPU interconnect (`SXM`, `SXM4`, `SXM5`, `SXM6`, `PCIE`,
+    /// `PCIE-NVLINK`). Rollout sessions only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interconnect: Option<String>,
+    /// Optional region (`US`, `CA`, `EU`, `APAC`). Rollout sessions only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geo: Option<String>,
+    /// Optional minimum CUDA version as `X.Y`. Rollout sessions only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_cuda_version: Option<String>,
 }
 
 /// One fleet (trainer or rollout).
@@ -460,15 +470,28 @@ pub struct RlPolicyBaseModel {
     pub tokenizer_digest: String,
 }
 
-/// The CUSTOMER's storage the lineage lives in. Credentials are WRITE-ONLY
-/// server-side: pass EITHER the inline pair OR `credentials_secret`,
-/// exactly one — the server refuses both and neither.
+/// Storage configuration for a BYOT policy lineage (`POST /rl/policies`).
+///
+/// In BYO mode (default, `mode: None` or `Some("byo")`), credentials are
+/// WRITE-ONLY server-side: pass EITHER the inline pair OR
+/// `credentials_secret`, exactly one.
+///
+/// In managed mode (`mode: Some("managed")`, #2550), the platform owns the
+/// bucket and mints prefix-scoped SigV4 credentials; leave all other fields
+/// empty/`None` (see [`RlPolicyStorage::managed`]).
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RlPolicyStorage {
+    /// Storage ownership mode (`byo` or `managed`). `None` keeps the legacy
+    /// BYO wire shape verbatim for older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     /// Storage backend: `r2` (Cloudflare R2), `s3` (AWS S3) or
-    /// `s3-compatible` (e.g. MinIO).
+    /// `s3-compatible` (e.g. MinIO). Omitted when empty (managed mode).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub backend: String,
+    /// Bucket name. Omitted when empty (managed mode).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bucket: String,
     /// https + DNS hostname only (server-side §6.1 hygiene). Required for
     /// `r2` and `s3-compatible`; may be left empty for `s3`, where the
@@ -494,6 +517,56 @@ pub struct RlPolicyStorage {
     /// Inline secret access key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secret_access_key: Option<String>,
+    /// Direct anchor fetch: rollout sessions download anchors straight from
+    /// the bucket with short-lived presigned URLs instead of streaming every
+    /// byte through the policy's relay. None = off, and the key is omitted
+    /// from the wire, so older servers see the same body as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_fetch: Option<RlPolicyDirectFetch>,
+}
+
+/// `storage.directFetch` on a policy create. The server refuses an `on`
+/// block whose prerequisites are missing rather than running it off:
+/// `static-dedicated` needs `dedicated_read_only_key`, `sts` needs
+/// `sts_role_arn` and `backend: s3`, and `backend: s3` needs
+/// `egress_cost_acknowledged` (AWS bills the bucket owner for each
+/// session's anchor download; R2 has no egress fees).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RlPolicyDirectFetch {
+    /// `on` or `off`.
+    pub mode: String,
+    /// `sts` or `static-dedicated`.
+    pub signer: String,
+    /// IAM role the relay assumes for `sts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sts_role_arn: Option<String>,
+    /// Declares that the policy's storage key is read-only, scoped to the
+    /// policy's prefix and used for nothing else.
+    #[serde(default)]
+    pub dedicated_read_only_key: bool,
+    /// The bucket owner accepts per-download egress charges.
+    #[serde(default)]
+    pub egress_cost_acknowledged: bool,
+}
+
+impl RlPolicyStorage {
+    /// Request platform-managed relay storage (`storage: {"mode": "managed"}`,
+    /// #2550). All BYO coordinates stay empty and are omitted from the wire.
+    pub fn managed() -> Self {
+        Self {
+            mode: Some("managed".to_string()),
+            backend: String::new(),
+            bucket: String::new(),
+            endpoint: String::new(),
+            region: None,
+            addressing: None,
+            credentials_secret: None,
+            access_key_id: None,
+            secret_access_key: None,
+            direct_fetch: None,
+        }
+    }
 }
 
 // §7a: key material must not leak through a traced request's Debug —
@@ -501,6 +574,7 @@ pub struct RlPolicyStorage {
 impl std::fmt::Debug for RlPolicyStorage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RlPolicyStorage")
+            .field("mode", &self.mode)
             .field("backend", &self.backend)
             .field("bucket", &self.bucket)
             .field("endpoint", &self.endpoint)
@@ -515,6 +589,7 @@ impl std::fmt::Debug for RlPolicyStorage {
                 "secret_access_key",
                 &self.secret_access_key.as_ref().map(|_| "<redacted>"),
             )
+            .field("direct_fetch", &self.direct_fetch)
             .finish()
     }
 }
@@ -534,6 +609,34 @@ pub struct CreateRlPolicyRequest {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Platform-minted trainer storage coordinates returned ONCE when creating a
+/// policy in managed mode (`storage.mode == "managed"`, #2550).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedRlPolicyStorage {
+    pub endpoint: String,
+    pub bucket: String,
+    pub prefix: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+    pub expires_at: u64,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+impl std::fmt::Debug for ManagedRlPolicyStorage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManagedRlPolicyStorage")
+            .field("endpoint", &self.endpoint)
+            .field("bucket", &self.bucket)
+            .field("prefix", &self.prefix)
+            .field("access_key_id", &"<redacted>")
+            .field("secret_access_key", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
 /// Response to a policy create.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -542,6 +645,10 @@ pub struct CreateRlPolicyResponse {
     /// `policies/<policy-uid>/` — scope your fleet's read-only IAM grant to
     /// this, and upload every artifact under it.
     pub effective_prefix: String,
+    /// Present only when the policy was created with `storage.mode = "managed"`:
+    /// platform-minted trainer S3 credentials scoped to `effective_prefix`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<ManagedRlPolicyStorage>,
     /// Response fields this SDK does not model yet. Kept so that a
     /// re-serialize (the Python binding returns this struct as a dict)
     /// passes them through instead of dropping them.
@@ -565,6 +672,16 @@ pub struct RlPolicyResponse {
     /// Response fields this SDK does not model yet. Kept so that a
     /// re-serialize (the Python binding returns this struct as a dict)
     /// passes them through instead of dropping them.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Response for `GET /rl/policies`: every policy in the caller's namespace.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RlPolicyListResponse {
+    pub policies: Vec<RlPolicyResponse>,
+    /// Response fields this SDK does not model yet, passed through.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -810,6 +927,17 @@ pub struct RlSessionStatusResponse {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Response for `GET /rl/rollout-sessions`: every live rollout session in the
+/// caller's namespace (optionally filtered by policy).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RlSessionListResponse {
+    pub sessions: Vec<RlSessionStatusResponse>,
+    /// Response fields this SDK does not model yet, passed through.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
 /// The effective serving settings a session runs with, as `GET` echoes
 /// them. Every field is optional so a server that omits one still parses.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -829,6 +957,18 @@ pub struct RlSessionServing {
     pub sampling_mask: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sparse_apply: Option<bool>,
+    /// vLLM `--max-model-len` cap (present only when set).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_model_len: Option<u32>,
+    /// vLLM `--language-model-only` (present only when enabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_model_only: Option<bool>,
+    /// vLLM `--enable-expert-parallel` (present only when enabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expert_parallel: Option<bool>,
+    /// vLLM `--gpu-memory-utilization` (present only when set).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_memory_utilization: Option<f64>,
     /// Settings this SDK does not model yet, passed through.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -928,10 +1068,24 @@ pub struct DeleteRlSessionResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RlSessionUsageResponse {
-    /// DEVICE-hours: fleet devices × wall-clock since creation.
+    /// Requested fleet DEVICE-hours: requested replicas x GPUs per replica x
+    /// active wall-clock since creation (includes startup wait and unscheduled
+    /// replicas; excludes parked intervals). For actual placed-replica GPU
+    /// time that drives `cost_usd`, use `measured_gpu_hours`.
     pub gpu_hours: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// Priced part of the cost (a lower bound while `unpriced_gpu_hours > 0`,
+    /// equal to `cost_usd` otherwise). Absent until priced GPU time exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priced_cost_usd: Option<f64>,
+    /// Actual per-replica GPU-hours placed on GPU nodes (from kubelet start
+    /// to last observed pass); unscheduled replicas contribute 0 (#2846).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_gpu_hours: Option<f64>,
+    /// Portion of `measured_gpu_hours` on nodes without a known hourly rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpriced_gpu_hours: Option<f64>,
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     /// Σ busy-seconds / Σ alive-seconds across reporting replicas.
@@ -977,6 +1131,21 @@ pub struct RlSessionUsageResponse {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// `GET /rl/access`: the calling account's BYOT beta access (#3777).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RlAccessResponse {
+    /// `granted`, `none`, `revoked` or `disabled`. Only `granted` admits new
+    /// BYOT work (policies, revisions, sessions, resume).
+    pub byot: String,
+    /// For every state but `granted`: what to tell the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Response fields this SDK does not model yet, passed through.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
 /// One session in `GET /rl/usage`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1004,6 +1173,12 @@ pub struct RlUsageTotals {
     /// Absent when the platform has no per-GPU-hour rate configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priced_cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_gpu_hours: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unpriced_gpu_hours: Option<f64>,
     #[serde(default)]
     pub prompt_tokens: u64,
     #[serde(default)]
@@ -1123,6 +1298,9 @@ mod tests {
                     model: "H100".into(),
                     count: 4,
                     min_memory_gb: None,
+                    interconnect: None,
+                    geo: None,
+                    min_cuda_version: None,
                 },
             },
             rollout: RlFleetRequest {
@@ -1131,6 +1309,9 @@ mod tests {
                     model: "H100".into(),
                     count: 4,
                     min_memory_gb: None,
+                    interconnect: None,
+                    geo: None,
+                    min_cuda_version: None,
                 },
             },
             idle_ttl: Some("30m".into()),
@@ -1240,6 +1421,7 @@ mod tests {
             },
             update_format: "pulse-bf16-v1".into(),
             storage: RlPolicyStorage {
+                mode: None,
                 backend: "r2".into(),
                 bucket: "my-weights".into(),
                 endpoint: "https://acc.r2.cloudflarestorage.com".into(),
@@ -1248,6 +1430,7 @@ mod tests {
                 credentials_secret: None,
                 access_key_id: Some("AKIALIVEKEY".into()),
                 secret_access_key: Some("SECRETSECRET".into()),
+                direct_fetch: None,
             },
             extra: Default::default(),
         };
@@ -1273,6 +1456,7 @@ mod tests {
 
     fn storage(backend: &str, endpoint: &str) -> RlPolicyStorage {
         RlPolicyStorage {
+            mode: None,
             backend: backend.into(),
             bucket: "my-weights".into(),
             endpoint: endpoint.into(),
@@ -1281,6 +1465,7 @@ mod tests {
             credentials_secret: Some("my-secret".into()),
             access_key_id: None,
             secret_access_key: None,
+            direct_fetch: None,
         }
     }
 
@@ -1299,6 +1484,41 @@ mod tests {
                 "credentialsSecret": "my-secret",
             })
         );
+    }
+
+    #[test]
+    fn policy_storage_managed_wire_shape_and_response_redaction() {
+        let v = serde_json::to_value(RlPolicyStorage::managed()).unwrap();
+        assert_eq!(v, serde_json::json!({"mode": "managed"}));
+
+        let parsed: RlPolicyStorage =
+            serde_json::from_value(serde_json::json!({"mode": "managed"})).unwrap();
+        assert_eq!(parsed.mode.as_deref(), Some("managed"));
+        assert!(parsed.backend.is_empty());
+        assert!(parsed.bucket.is_empty());
+
+        let resp: CreateRlPolicyResponse = serde_json::from_value(serde_json::json!({
+            "policyUid": "uid-42",
+            "effectivePrefix": "policies/uid-42/",
+            "storage": {
+                "endpoint": "https://s3-gw.basilica.ai",
+                "bucket": "prod-rl-basilica",
+                "prefix": "policies/uid-42/",
+                "accessKeyId": "MINTED_AK_SECRET",
+                "secretAccessKey": "MINTED_SK_SECRET",
+                "expiresAt": 1797900000
+            }
+        }))
+        .unwrap();
+        let st = resp.storage.as_ref().expect("managed storage present");
+        assert_eq!(st.endpoint, "https://s3-gw.basilica.ai");
+        assert_eq!(st.bucket, "prod-rl-basilica");
+        assert_eq!(st.prefix, "policies/uid-42/");
+        assert_eq!(st.expires_at, 1797900000);
+        let dbg = format!("{resp:?}");
+        assert!(!dbg.contains("MINTED_AK_SECRET"), "{dbg}");
+        assert!(!dbg.contains("MINTED_SK_SECRET"), "{dbg}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
     }
 
     #[test]
@@ -1352,6 +1572,63 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(old.addressing, None);
+        assert_eq!(old.direct_fetch, None);
+    }
+
+    /// #3088: the Python SDK builds the body as JSON and this DTO parses it.
+    /// Before `direct_fetch` existed here, a `directFetch` block was parsed
+    /// away without an error, so no SDK caller could turn direct fetch on.
+    #[test]
+    fn policy_storage_carries_direct_fetch_through_the_round_trip() {
+        let wire = serde_json::json!({
+            "backend": "r2",
+            "bucket": "my-weights",
+            "endpoint": "https://acc.r2.cloudflarestorage.com",
+            "accessKeyId": "AK",
+            "secretAccessKey": "SK",
+            "directFetch": {
+                "mode": "on",
+                "signer": "static-dedicated",
+                "dedicatedReadOnlyKey": true,
+            },
+        });
+        let s: RlPolicyStorage = serde_json::from_value(wire).unwrap();
+        assert_eq!(
+            s.direct_fetch,
+            Some(RlPolicyDirectFetch {
+                mode: "on".into(),
+                signer: "static-dedicated".into(),
+                sts_role_arn: None,
+                dedicated_read_only_key: true,
+                egress_cost_acknowledged: false,
+            })
+        );
+        let back = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            back["directFetch"],
+            serde_json::json!({
+                "mode": "on",
+                "signer": "static-dedicated",
+                "dedicatedReadOnlyKey": true,
+                "egressCostAcknowledged": false,
+            })
+        );
+
+        let mut sts = storage("s3", "");
+        sts.region = Some("us-east-1".into());
+        sts.direct_fetch = Some(RlPolicyDirectFetch {
+            mode: "on".into(),
+            signer: "sts".into(),
+            sts_role_arn: Some("arn:aws:iam::123456789012:role/anchor-read".into()),
+            dedicated_read_only_key: false,
+            egress_cost_acknowledged: true,
+        });
+        let v = serde_json::to_value(&sts).unwrap();
+        assert_eq!(
+            v["directFetch"]["stsRoleArn"],
+            "arn:aws:iam::123456789012:role/anchor-read"
+        );
+        assert_eq!(v["directFetch"]["egressCostAcknowledged"], true);
     }
 
     #[test]
@@ -1493,6 +1770,9 @@ mod tests {
                 model: "H200".into(),
                 count: 1,
                 min_memory_gb: None,
+                interconnect: None,
+                geo: None,
+                min_cuda_version: None,
             },
         };
         let mut req = CreateRlSessionRequest {
@@ -1524,6 +1804,9 @@ mod tests {
                 model: "H200".into(),
                 count: 1,
                 min_memory_gb: None,
+                interconnect: None,
+                geo: None,
+                min_cuda_version: None,
             },
         };
         let mut req = CreateRlSessionRequest {
@@ -1625,6 +1908,50 @@ mod tests {
         assert_eq!(l.totals.sessions, 1);
         assert!(l.totals.cost_usd.is_none(), "absent, not invented");
         assert_eq!(serde_json::to_value(&l).unwrap(), wire);
+    }
+
+    #[test]
+    fn usage_response_and_totals_round_trip_measured_gpu_hours_fields() {
+        let wire = serde_json::json!({
+            "sessions": [{
+                "sessionUid": "s-2846", "policy": "math", "createdAt": 1790100000,
+                "usage": {
+                    "gpuHours": 2.0,
+                    "costUsd": 2.5,
+                    "pricedCostUsd": 2.5,
+                    "measuredGpuHours": 1.0,
+                    "unpricedGpuHours": 0.0,
+                    "promptTokens": 100,
+                    "completionTokens": 50,
+                    "samplingUtilization": 0.4,
+                    "replicasReporting": 1
+                }
+            }],
+            "totals": {
+                "sessions": 1,
+                "gpuHours": 2.0,
+                "costUsd": 2.5,
+                "pricedCostUsd": 2.5,
+                "measuredGpuHours": 1.0,
+                "unpricedGpuHours": 0.0,
+                "promptTokens": 100,
+                "completionTokens": 50,
+                "requests": 0,
+                "unaccountedReplicaSeconds": 0.0
+            }
+        });
+        let parsed: RlUsageListResponse = serde_json::from_value(wire.clone()).unwrap();
+        let u = &parsed.sessions[0].usage;
+        assert_eq!(u.gpu_hours, 2.0);
+        assert_eq!(u.measured_gpu_hours, Some(1.0));
+        assert_eq!(u.priced_cost_usd, Some(2.5));
+        assert_eq!(u.unpriced_gpu_hours, Some(0.0));
+        assert!(u.extra.is_empty());
+        assert_eq!(parsed.totals.measured_gpu_hours, Some(1.0));
+        assert_eq!(parsed.totals.priced_cost_usd, Some(2.5));
+        assert_eq!(parsed.totals.unpriced_gpu_hours, Some(0.0));
+        assert!(parsed.totals.extra.is_empty());
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), wire);
     }
 
     #[test]
@@ -1760,5 +2087,55 @@ mod tests {
         );
         round_trip::<DeleteRlClusterResponse>(serde_json::json!({"name": "n", "new": x()}));
         round_trip::<DeleteRlJobResponse>(serde_json::json!({"name": "n", "new": x()}));
+        round_trip::<RlPolicyListResponse>(serde_json::json!({
+            "policies": [{
+                "name": "n", "policyUid": "u", "effectivePrefix": "policies/u/", "repo": "r",
+                "commit": "c", "updateFormat": "pulse-bf16-v1", "totalRevisions": 1
+            }],
+            "new": x()
+        }));
+        round_trip::<RlSessionListResponse>(serde_json::json!({
+            "sessions": [{
+                "sessionUid": "s-1", "state": "active", "policy": "n",
+                "url": "https://s-1.example",
+                "serving": {
+                    "logprobsMode": "raw", "maxLogprobs": 20, "routing": true,
+                    "maxModelLen": 65536, "languageModelOnly": true,
+                    "expertParallel": true, "gpuMemoryUtilization": 0.92
+                }
+            }],
+            "new": x()
+        }));
+    }
+
+    #[test]
+    fn gpu_placement_and_125b_serving_fields_round_trip() {
+        let req_wire = serde_json::json!({
+            "policy": "chip-125b",
+            "fleet": {
+                "replicas": 1,
+                "gpu": {
+                    "model": "H200",
+                    "count": 8,
+                    "minMemoryGb": 141,
+                    "interconnect": "SXM5",
+                    "geo": "EU",
+                    "minCudaVersion": "13.0"
+                }
+            },
+            "memoryGib": 1024,
+            "engine": {"vllm": "0.33"},
+            "serving": {
+                "maxModelLen": 65536,
+                "languageModelOnly": true,
+                "expertParallel": true,
+                "gpuMemoryUtilization": 0.92
+            }
+        });
+        let req: CreateRlSessionRequest = serde_json::from_value(req_wire.clone()).unwrap();
+        assert_eq!(req.fleet.gpu.interconnect.as_deref(), Some("SXM5"));
+        assert_eq!(req.fleet.gpu.geo.as_deref(), Some("EU"));
+        assert_eq!(req.fleet.gpu.min_cuda_version.as_deref(), Some("13.0"));
+        assert_eq!(serde_json::to_value(&req).unwrap(), req_wire);
     }
 }

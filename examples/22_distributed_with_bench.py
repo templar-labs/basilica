@@ -37,7 +37,7 @@ from basilica import ProviderFilter, WorldSize
 
 @basilica.distributed(
     name="dlc-example-bench",
-    image="ghcr.io/one-covenant/basilica/basilica-distributed-trainer:latest",
+    image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=2, max=2),
     gpu_count=1,
     gpu_models=["A100"],

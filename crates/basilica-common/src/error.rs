@@ -89,10 +89,6 @@ pub enum CryptoError {
     #[error("Hash computation failed: {algorithm}")]
     HashFailed { algorithm: String },
 
-    /// Signature verification failed
-    #[error("Signature verification failed for hotkey {hotkey}")]
-    SignatureVerificationFailed { hotkey: String },
-
     /// Invalid signature format
     #[error("Invalid signature format: {details}")]
     InvalidSignature { details: String },

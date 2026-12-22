@@ -371,7 +371,7 @@ pub async fn handle_test_auth(config: &CliConfig) -> Result<(), CliError> {
             .build()
             .map_err(|e| eyre!(format!("Failed to build API key client: {}", e)))?;
 
-        // Test with secure cloud endpoint (doesn't require validator)
+        // Test with secure cloud endpoint (doesn't require the Bourse verifier)
         println!("Testing API key with secure-cloud endpoint...");
         match api_key_client.list_secure_cloud_gpus().await {
             Ok(gpus) => {

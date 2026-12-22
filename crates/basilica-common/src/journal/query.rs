@@ -2,7 +2,7 @@
 
 /// Query journal logs using journalctl
 pub fn query_logs(
-    validator_id: Option<&str>,
+    node_id: Option<&str>,
     since: Option<&str>,
     limit: Option<usize>,
 ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
@@ -20,9 +20,9 @@ pub fn query_logs(
         cmd.arg("--lines").arg(limit.to_string());
     }
 
-    // Filter by validator_id if provided
-    if let Some(validator_id) = validator_id {
-        cmd.arg(format!("VALIDATOR_ID={validator_id}"));
+    // Filter by node_id if provided
+    if let Some(node_id) = node_id {
+        cmd.arg(format!("NODE_ID={node_id}"));
     }
 
     // Filter by our application
@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn test_query_logs_builds_command() {
         // Test that the function doesn't panic with various inputs
-        let result = query_logs(Some("test_validator"), Some("1 hour ago"), Some(100));
+        let result = query_logs(Some("test_node"), Some("1 hour ago"), Some(100));
         // We expect this to fail in test environment (no journalctl), but shouldn't panic
         assert!(result.is_err());
     }

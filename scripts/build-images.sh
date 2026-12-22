@@ -16,10 +16,9 @@ echo "----------------------------------------"
 
 cd "$PROJECT_ROOT"
 
-# Localnet components
+# Local images
 COMPONENTS=(
-  "miner"
-  "validator"
+  "verifier"
 )
 
 FAILED=()

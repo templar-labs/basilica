@@ -1,11 +1,11 @@
 # Basilica Agent Cloud Ops
 
-This doc is for coding agents operating Basilica as a customer cloud platform, not for subnet/miner/validator work.
+This doc is for coding agents operating Basilica as a customer cloud platform, not for provider or verifier work.
 
 Use this when the user wants any of:
 
 - login or API tokens
-- balance or TAO funding
+- balance or card funding
 - GPU/CPU rentals
 - serverless deploys
 - inference endpoints
@@ -19,7 +19,8 @@ Pick the control plane first:
 - needs shell access or a machine: rentals
 - needs a public URL or HTTP API: `basilica deploy`
 - needs Python automation: `BasilicaClient`
-- needs credits or deposit address: account ops
+- needs credits or payment history: account ops
+- needs to run untrusted or agent-generated code in isolation: sandboxes (beta, `basilica sandbox`; see [sandboxes.md](sandboxes.md))
 
 ## 1. Auth
 
@@ -51,13 +52,16 @@ Check credits:
 basilica balance
 ```
 
-Get or create the TAO deposit address:
+Buy credits with a card:
 
 ```bash
-basilica fund
+basilica fund --usd 25
 ```
 
-Track deposits:
+For scripts, `basilica --json fund --usd 25` prints the purchase with its
+`checkout_url` and returns without waiting. Someone must open that URL and pay.
+
+List card payments:
 
 ```bash
 basilica fund list --limit 100 --offset 0
@@ -65,8 +69,10 @@ basilica fund list --limit 100 --offset 0
 
 Current operator facts from the CLI:
 
-- minimum deposit is `0.1 TAO`
-- credits settle after `12` confirmations
+- card purchases are whole US dollars from $10 to $5,000
+- credits are added shortly after the purchase is `completed`
+- TAO deposits are no longer accepted: never send TAO to a deposit address, including one
+  issued earlier; it will not be credited automatically
 - there is no separate `top-up` verb; `basilica fund` is the funding entrypoint
 
 ## 3. Rentals
@@ -259,11 +265,19 @@ balance = client.get_balance()
 usage = client.list_usage_history(limit=20, offset=0)
 ```
 
+Buy credits with a card (the user pays at `checkout_url`):
+
+```python
+purchase = client.create_card_purchase(25)  # US dollars
+print(purchase["checkout_url"])
+status = client.get_card_purchase(purchase["id"])["status"]  # pending, completed, expired
+```
+
 SDK caveats:
 
 - `deploy()` blocks until readiness
 - public deployments are default
-- deposit-address and deposit-history flows are better through the CLI
+- card purchase methods need basilica-sdk 0.37.0 or newer; before that, use `basilica fund --usd`
 - for failure details, low-level `get_deployment(name).message` is more reliable than `deployment.status().message`
 
 ## 9. Cost Discipline
@@ -273,6 +287,7 @@ Treat these as cost-bearing actions:
 - `basilica up ...`
 - `basilica deploy ...`
 - `basilica summon ...`
+- `basilica sandbox create` / `client.sandboxes.create(...)` (billed until deleted or TTL; delete in a `finally`/`trap`)
 - SDK create/start methods
 
 Agent defaults:

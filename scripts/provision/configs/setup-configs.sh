@@ -115,9 +115,7 @@ cmd_init() {
     
     # List of configuration files to create
     local config_files=(
-        "executor.toml"
-        "miner.toml"
-        "validator.toml"
+        "verifier.toml"
     )
     
     # Check if files exist and handle force option
@@ -188,9 +186,7 @@ cmd_validate() {
     log_info "Validating Basilica configuration files"
     
     local config_files=(
-        "executor.toml"
-        "miner.toml"
-        "validator.toml"
+        "verifier.toml"
     )
     
     local errors=0
@@ -256,9 +252,7 @@ cmd_clean() {
     log_info "Cleaning generated Basilica configuration files"
     
     local config_files=(
-        "executor.toml"
-        "miner.toml"
-        "validator.toml"
+        "verifier.toml"
         "secrets.toml"
     )
     

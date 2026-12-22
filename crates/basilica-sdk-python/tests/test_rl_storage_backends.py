@@ -204,6 +204,20 @@ def test_create_policy_s3_compatible_passes_addressing():
     assert "region" not in storage
 
 
+def test_create_policy_s3_sends_direct_fetch_block():
+    core = _PolicyCore()
+    direct = {
+        "mode": "on",
+        "signer": "sts",
+        "stsRoleArn": "arn:aws:iam::123456789012:role/anchor-read",
+        "egressCostAcknowledged": True,
+    }
+    RlNamespace(core).create_policy(
+        "p", backend="s3", region="us-east-1", direct_fetch=direct, **_COMMON
+    )
+    assert core.created[0]["storage"]["directFetch"] == direct
+
+
 def test_create_policy_refuses_bad_storage_client_side():
     ns = RlNamespace(object())  # any core access would explode
     with pytest.raises(ValueError, match="needs region"):

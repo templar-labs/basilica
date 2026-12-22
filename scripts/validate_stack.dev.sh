@@ -2,57 +2,53 @@
 # validate_stack.dev.sh - Basilica Development Stack Validation Script
 #
 # PURPOSE:
-#   Validates the health and discovery mechanisms of deployed Basilica components
-#   including miner, validator, and executor nodes. Performs comprehensive checks
-#   on process health, network discovery, and inter-component communication.
+#   Validates the health of a deployed Basilica verifier and its view of the
+#   Bourse node directory: process health, the REST health endpoint, the last
+#   directory snapshot applied from the API, and the verification state of the
+#   nodes it knows about.
 #
 # USAGE:
 #   ./validate_stack.dev.sh \
-#       -m root@miner:port \
-#       -v root@validator:port \
-#       -e user@executor \
-#       -n <netuid> \
-#       -N <network_name>
+#       -v root@verifier:port \
+#       -n user@node
 #
 # REQUIREMENTS:
-#   - SSH access to all component hosts
-#   - sqlite3 installed on miner host
-#   - Basilica components deployed with standard paths (/opt/basilica)
+#   - SSH access to the verifier host (and optionally one provider node)
+#   - sqlite3 installed on the verifier host
+#   - Verifier deployed with standard paths (/opt/basilica)
 
 set -euo pipefail
 
-MINER_HOST=""
-MINER_PORT=""
-VALIDATOR_HOST=""
-VALIDATOR_PORT=""
-EXECUTOR_HOST=""
-NETUID=""
-NETWORK=""
+VERIFIER_HOST=""
+VERIFIER_PORT=""
+NODE_HOST=""
+NODE_PORT="22"
+VERIFIER_API_PORT="8080"
 VERBOSE=false
 CHECK_INTERVAL=10
 MAX_RETRIES=3
+DB_PATH="/opt/basilica/data/verifier.db"
 
 usage() {
-    cat <<EOF
+    cat <<EOF2
 Usage: $0 [OPTIONS]
 
-Validates Basilica development stack health and discovery mechanisms.
+Validates Basilica development stack health and directory sync.
 
 OPTIONS:
-    -m, --miner HOST:PORT        Miner SSH connection (e.g., root@10.0.1.10:22)
-    -v, --validator HOST:PORT    Validator SSH connection (e.g., root@10.0.1.20:22)
-    -e, --executor HOST          Executor SSH connection (e.g., user@10.0.1.30)
-    -n, --netuid ID              Network UID (required)
-    -N, --network NAME           Network name (required)
+    -v, --verifier HOST:PORT     Verifier SSH connection (e.g., root@10.0.1.20:22)
+    -n, --node HOST[:PORT]       Provider node SSH connection (e.g., user@10.0.1.30), optional
+    -p, --api-port PORT          Verifier REST port on the verifier host (default: 8080)
+    -d, --db PATH                Verifier database path (default: /opt/basilica/data/verifier.db)
     -i, --interval SECONDS       Check interval in seconds (default: 10)
     -r, --retries COUNT          Max retry attempts (default: 3)
     -V, --verbose                Enable verbose output
     -h, --help                   Display this help message
 
 EXAMPLE:
-    $0 -m root@10.0.1.10:22 -v root@10.0.1.20:22 -e user@10.0.1.30 -n 387 -N test
+    $0 -v root@10.0.1.20:22 -n user@10.0.1.30
 
-EOF
+EOF2
     exit 1
 }
 
@@ -60,24 +56,21 @@ EOF
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case $1 in
-            -m|--miner)
-                IFS=':' read -r MINER_HOST MINER_PORT <<< "$2"
+            -v|--verifier)
+                IFS=':' read -r VERIFIER_HOST VERIFIER_PORT <<< "$2"
                 shift 2
                 ;;
-            -v|--validator)
-                IFS=':' read -r VALIDATOR_HOST VALIDATOR_PORT <<< "$2"
+            -n|--node)
+                IFS=':' read -r NODE_HOST NODE_PORT_ARG <<< "$2"
+                NODE_PORT="${NODE_PORT_ARG:-22}"
                 shift 2
                 ;;
-            -e|--executor)
-                EXECUTOR_HOST="$2"
+            -p|--api-port)
+                VERIFIER_API_PORT="$2"
                 shift 2
                 ;;
-            -n|--netuid)
-                NETUID="$2"
-                shift 2
-                ;;
-            -N|--network)
-                NETWORK="$2"
+            -d|--db)
+                DB_PATH="$2"
                 shift 2
                 ;;
             -i|--interval)
@@ -104,24 +97,8 @@ parse_args() {
 }
 
 validate_args() {
-    if [[ -z "$MINER_HOST" ]] || [[ -z "$MINER_PORT" ]]; then
-        echo "Error: Miner connection details required"
-        usage
-    fi
-    if [[ -z "$VALIDATOR_HOST" ]] || [[ -z "$VALIDATOR_PORT" ]]; then
-        echo "Error: Validator connection details required"
-        usage
-    fi
-    if [[ -z "$EXECUTOR_HOST" ]]; then
-        echo "Error: Executor connection details required"
-        usage
-    fi
-    if [[ -z "$NETUID" ]]; then
-        echo "Error: Network UID required"
-        usage
-    fi
-    if [[ -z "$NETWORK" ]]; then
-        echo "Error: Network name required"
+    if [[ -z "$VERIFIER_HOST" ]] || [[ -z "$VERIFIER_PORT" ]]; then
+        echo "Error: Verifier connection details required"
         usage
     fi
 }
@@ -161,10 +138,14 @@ ssh_cmd() {
         retries=$((retries + 1))
         if [[ $retries -lt $MAX_RETRIES ]]; then
             log_verbose "SSH command failed, retry $retries/$MAX_RETRIES"
-            sleep 2
+            sleep "$CHECK_INTERVAL"
         fi
     done
     return 1
+}
+
+verifier_query() {
+    ssh_cmd "$VERIFIER_HOST" "$VERIFIER_PORT" "sqlite3 -readonly '$DB_PATH' \"$1\" 2>/dev/null || echo DB_ERROR"
 }
 
 check_component_status() {
@@ -184,131 +165,83 @@ check_component_status() {
     fi
 }
 
-check_miner() {
-    log "=== Miner Health Check ==="
+check_verifier() {
+    log "=== Verifier Health Check ==="
 
-    if ! check_component_status "Miner" "$MINER_HOST" "$MINER_PORT" "basilica.*miner"; then
+    if ! check_component_status "Verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "basilica-verifier"; then
         return 1
     fi
 
-    log_verbose "Checking miner logs..."
-    local recent_logs=$(ssh_cmd "$MINER_HOST" "$MINER_PORT" "tail -20 /opt/basilica/logs/miner-testnet.log 2>/dev/null | grep -E '(ERROR|WARN|discovered|validators|executors)' || true")
+    # GET /health is the only route that does not need the bearer token
+    local health
+    health=$(ssh_cmd "$VERIFIER_HOST" "$VERIFIER_PORT" "curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:${VERIFIER_API_PORT}/health || echo 000")
+    if [[ "$health" == "200" ]]; then
+        log_success "Verifier REST health endpoint answers 200"
+    else
+        log_warning "Verifier REST health endpoint answered '$health' (a TLS-only listener answers on https)"
+    fi
 
-    if [[ -n "$recent_logs" ]]; then
-        log_verbose "Recent miner log entries:"
-        echo "$recent_logs" | while IFS= read -r line; do
+    return 0
+}
+
+check_directory() {
+    log "=== Node Directory Verification ==="
+
+    local sync
+    sync=$(verifier_query "SELECT generation || '|' || nodes_total || '|' || claim_candidates_total || '|' || synced_at || '|' || COALESCE(last_error, '') FROM directory_sync WHERE id = 1;")
+    if [[ "$sync" == "DB_ERROR" ]]; then
+        log_error "Could not query the directory_sync table in $DB_PATH"
+        return 1
+    fi
+    if [[ -z "$sync" ]]; then
+        log_error "The verifier has not applied a directory snapshot yet"
+        return 1
+    fi
+
+    local generation nodes candidates synced_at last_error
+    IFS='|' read -r generation nodes candidates synced_at last_error <<< "$sync"
+    log_success "Directory generation $generation applied at $synced_at ($nodes node(s), $candidates claim candidate(s))"
+    if [[ -n "$last_error" ]]; then
+        log_warning "Last directory sync error: $last_error"
+    fi
+
+    local states
+    states=$(verifier_query "SELECT verification_state || '=' || COUNT(*) FROM nodes WHERE in_directory = 1 GROUP BY verification_state;")
+    if [[ -n "$states" && "$states" != "DB_ERROR" ]]; then
+        log_verbose "Nodes by verification state:"
+        echo "$states" | while IFS= read -r line; do
             log_verbose "  $line"
         done
     fi
 
-    local validators_found=$(ssh_cmd "$MINER_HOST" "$MINER_PORT" "tail -100 /opt/basilica/logs/miner-testnet.log | grep -o 'Found [0-9]* validators' | tail -1 | grep -o '[0-9]*' || echo 0")
-    if [[ "$validators_found" -gt 0 ]]; then
-        log_success "Miner discovered $validators_found validator(s)"
+    local verified
+    verified=$(verifier_query "SELECT COUNT(*) FROM nodes WHERE in_directory = 1 AND address_claimed = 1 AND verification_state = 'verified';")
+    if [[ "$verified" =~ ^[0-9]+$ ]] && [[ "$verified" -gt 0 ]]; then
+        log_success "$verified verified node(s) available"
     else
-        log_warning "Miner has not discovered any validators"
-    fi
-
-    local executors_found=$(ssh_cmd "$MINER_HOST" "$MINER_PORT" "tail -100 /opt/basilica/logs/miner-testnet.log | grep -o 'Found [0-9]* available executors' | tail -1 | grep -o '[0-9]*' || echo 0")
-    if [[ "$executors_found" -gt 0 ]]; then
-        log_success "Miner has $executors_found available executor(s)"
-    else
-        log_warning "Miner has no available executors"
-    fi
-
-    local executor_health=$(ssh_cmd "$MINER_HOST" "$MINER_PORT" "sqlite3 /opt/basilica/data/miner.db 'SELECT executor_id, is_healthy FROM executor_health ORDER BY updated_at DESC LIMIT 1;' 2>/dev/null || echo 'DB_ERROR'")
-    if [[ "$executor_health" != "DB_ERROR" ]] && [[ -n "$executor_health" ]]; then
-        local executor_id=$(echo "$executor_health" | cut -d'|' -f1)
-        local is_healthy=$(echo "$executor_health" | cut -d'|' -f2)
-        if [[ "$is_healthy" == "1" ]]; then
-            log_success "Executor $executor_id is healthy in database"
-        else
-            log_error "Executor $executor_id is unhealthy in database"
-        fi
-    else
-        log_warning "Could not query executor health from database"
-    fi
-
-    local grpc_running=$(ssh_cmd "$MINER_HOST" "$MINER_PORT" "grep -c 'Validator communications server started successfully' /opt/basilica/logs/miner-testnet.log || echo 0")
-    if [[ "$grpc_running" -gt 0 ]]; then
-        log_success "Miner gRPC server is running"
-    else
-        log_error "Miner gRPC server status unknown"
+        log_warning "No verified nodes yet"
     fi
 
     return 0
 }
 
-check_validator() {
-    log "=== Validator Health Check ==="
-
-    if ! check_component_status "Validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "basilica.*validator"; then
-        return 1
+check_node() {
+    if [[ -z "$NODE_HOST" ]]; then
+        return 0
     fi
 
-    log_verbose "Checking validator logs..."
-    local log_size=$(ssh_cmd "$VALIDATOR_HOST" "$VALIDATOR_PORT" "wc -l < /opt/basilica/logs/validator-testnet.log 2>/dev/null || echo 0")
-    log_verbose "Validator log has $log_size lines"
+    log "=== Provider Node Check ==="
 
-    local registered=$(ssh_cmd "$VALIDATOR_HOST" "$VALIDATOR_PORT" "grep -c 'registered with discovered UID' /opt/basilica/logs/validator-testnet.log 2>/dev/null || echo 0")
-    if [[ "$registered" -gt 0 ]]; then
-        local uid=$(ssh_cmd "$VALIDATOR_HOST" "$VALIDATOR_PORT" "grep 'registered with discovered UID' /opt/basilica/logs/validator-testnet.log | grep -o 'UID: [0-9]*' | grep -o '[0-9]*' | tail -1 || echo 'unknown'")
-        log_success "Validator registered with UID: $uid"
+    if ssh_cmd "$NODE_HOST" "$NODE_PORT" "docker info > /dev/null 2>&1"; then
+        log_success "Docker is available on the node"
     else
-        log_warning "Validator registration status unknown"
+        log_error "Docker is not available on the node"
     fi
 
-    return 0
-}
-
-check_executor() {
-    log "=== Executor Health Check ==="
-
-    if ! check_component_status "Executor" "$EXECUTOR_HOST" "22" "basilica.*executor"; then
-        return 1
-    fi
-
-    log_verbose "Checking executor health check logs..."
-    local health_checks=$(ssh_cmd "$EXECUTOR_HOST" "22" "tail -50 /opt/basilica/logs/executor-testnet.log | grep -c 'Health check requested by: miner' || echo 0")
-    if [[ "$health_checks" -gt 0 ]]; then
-        log_success "Executor received $health_checks health check(s) from miner recently"
-
-        local last_check=$(ssh_cmd "$EXECUTOR_HOST" "22" "tail -50 /opt/basilica/logs/executor-testnet.log | grep 'Health check requested by: miner' | tail -1 | grep -o '^[^Z]*' || echo 'unknown'")
-        log_verbose "Last health check: $last_check"
+    if ssh_cmd "$NODE_HOST" "$NODE_PORT" "nvidia-smi -L > /dev/null 2>&1"; then
+        log_success "GPUs are visible on the node"
     else
-        log_warning "No recent health checks from miner"
-    fi
-
-    local containers=$(ssh_cmd "$EXECUTOR_HOST" "22" "tail -20 /opt/basilica/logs/executor-testnet.log | grep 'Health check:.*containers found' | tail -1 | grep -o '[0-9]* containers' || echo 'unknown'")
-    if [[ "$containers" != "unknown" ]]; then
-        log_verbose "Container status: $containers"
-    fi
-
-    return 0
-}
-
-check_discovery() {
-    log "=== Discovery Chain Verification ==="
-
-    log_verbose "Checking Bittensor network connectivity..."
-    local metagraph_fetch=$(ssh_cmd "$MINER_HOST" "$MINER_PORT" "tail -100 /opt/basilica/logs/miner-testnet.log | grep -c 'Metagraph fetched successfully for netuid: $NETUID' || echo 0")
-    if [[ "$metagraph_fetch" -gt 0 ]]; then
-        log_success "Miner successfully fetching metagraph from netuid $NETUID"
-    else
-        log_error "Miner not fetching metagraph successfully"
-    fi
-
-    local assignments=$(ssh_cmd "$MINER_HOST" "$MINER_PORT" "tail -100 /opt/basilica/logs/miner-testnet.log | grep 'assignment for validator' | tail -1 || echo 'none'")
-    if [[ "$assignments" != "none" ]]; then
-        log_success "Executor assignments found: ${assignments#*: }"
-    else
-        log_warning "No executor assignments to validators found"
-    fi
-
-    local interactions=$(ssh_cmd "$MINER_HOST" "$MINER_PORT" "sqlite3 /opt/basilica/data/miner.db 'SELECT COUNT(*) FROM validator_interactions;' 2>/dev/null || echo 0")
-    if [[ "$interactions" -gt 0 ]]; then
-        log_success "Found $interactions validator interaction(s) in database"
-    else
-        log_warning "No validator interactions recorded yet"
+        log_warning "nvidia-smi found no GPUs on the node"
     fi
 
     return 0
@@ -320,30 +253,20 @@ generate_report() {
     local overall_status="HEALTHY"
     local issues=()
 
-    if ! ssh_cmd "$MINER_HOST" "$MINER_PORT" "ps aux | grep -v grep | grep -q 'basilica.*miner'"; then
+    if ! ssh_cmd "$VERIFIER_HOST" "$VERIFIER_PORT" "ps aux | grep -v grep | grep -q 'basilica-verifier'"; then
         overall_status="DEGRADED"
-        issues+=("Miner process not running")
+        issues+=("Verifier process not running")
     fi
 
-    if ! ssh_cmd "$VALIDATOR_HOST" "$VALIDATOR_PORT" "ps aux | grep -v grep | grep -q 'basilica.*validator'"; then
+    local sync_error
+    sync_error=$(verifier_query "SELECT COALESCE(last_error, '') FROM directory_sync WHERE id = 1;")
+    if [[ -n "$sync_error" && "$sync_error" != "DB_ERROR" ]]; then
         overall_status="DEGRADED"
-        issues+=("Validator process not running")
-    fi
-
-    if ! ssh_cmd "$EXECUTOR_HOST" "22" "ps aux | grep -v grep | grep -q 'basilica.*executor'"; then
-        overall_status="DEGRADED"
-        issues+=("Executor process not running")
-    fi
-
-    local executor_healthy=$(ssh_cmd "$MINER_HOST" "$MINER_PORT" "sqlite3 /opt/basilica/data/miner.db 'SELECT is_healthy FROM executor_health LIMIT 1;' 2>/dev/null || echo 0")
-    if [[ "$executor_healthy" != "1" ]]; then
-        overall_status="DEGRADED"
-        issues+=("Executor marked unhealthy in miner database")
+        issues+=("Directory sync error: $sync_error")
     fi
 
     echo
     echo "Stack Status: $overall_status"
-    echo "Network: $NETWORK (netuid: $NETUID)"
     echo "Timestamp: $(date '+%Y-%m-%d %H:%M:%S UTC' -u)"
 
     if [[ ${#issues[@]} -gt 0 ]]; then
@@ -365,19 +288,15 @@ main() {
 
     log "Starting Basilica stack validation"
     log_verbose "Configuration:"
-    log_verbose "  Miner: $MINER_HOST:$MINER_PORT"
-    log_verbose "  Validator: $VALIDATOR_HOST:$VALIDATOR_PORT"
-    log_verbose "  Executor: $EXECUTOR_HOST"
-    log_verbose "  Network: $NETWORK (netuid: $NETUID)"
+    log_verbose "  Verifier: $VERIFIER_HOST:$VERIFIER_PORT"
+    log_verbose "  Node: ${NODE_HOST:-none}"
 
     # Run health checks
-    check_miner
+    check_verifier || true
     echo
-    check_validator
+    check_directory || true
     echo
-    check_executor
-    echo
-    check_discovery
+    check_node
     echo
 
     # Generate final report

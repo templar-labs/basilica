@@ -98,7 +98,7 @@ check_disk_space() {
     
     local available_gb
     available_gb=$(ssh -p "$port" "$user@$host" "df -BG /opt | tail -1 | awk '{print \$4}' | sed 's/G//'" 2>/dev/null) || {
-        log_warn "Could not check disk space on $service"
+        log_warning "Could not check disk space on $service"
         WARNINGS+=("Could not verify disk space on $service")
         return 0
     }
@@ -127,7 +127,7 @@ check_network_connectivity() {
     
     local result
     result=$(ssh -p "$from_port" "$from_user@$from_host" "nc -zv -w 5 $to_host $to_port 2>&1" 2>/dev/null) || {
-        log_warn "Cannot connect from $from_name to $to_name on port $to_port"
+        log_warning "Cannot connect from $from_name to $to_name on port $to_port"
         WARNINGS+=("Network connectivity issue: $from_name -> $to_name:$to_port")
         return 0  # Warning only, not a failure
     }
@@ -148,13 +148,13 @@ check_port_availability() {
     
     local in_use
     in_use=$(ssh -p "$port" "$user@$host" "ss -tlnp 2>/dev/null | grep -c ':$check_port ' || echo 0" 2>/dev/null) || {
-        log_warn "Could not check port availability on $service"
+        log_warning "Could not check port availability on $service"
         WARNINGS+=("Could not verify port $check_port on $service")
         return 0
     }
     
     if [[ "$in_use" -gt 0 ]]; then
-        log_warn "Port $check_port is already in use on $service"
+        log_warning "Port $check_port is already in use on $service"
         WARNINGS+=("Port $check_port already in use on $service")
         return 0
     else
@@ -167,7 +167,7 @@ check_port_availability() {
 check_binaries() {
     log_info "Checking if binaries exist locally"
 
-    local binaries=("miner" "validator")
+    local binaries=("basilica-verifier")
     local missing=()
     
     for binary in "${binaries[@]}"; do
@@ -190,7 +190,7 @@ check_binaries() {
 check_configurations() {
     log_info "Checking if configurations exist"
 
-    local configs=("miner.toml" "validator.toml")
+    local configs=("verifier.toml")
     local missing=()
     
     for config in "${configs[@]}"; do
@@ -206,32 +206,6 @@ check_configurations() {
         log_error "Missing configurations: ${missing[*]}"
         FAILED_CHECKS+=("Missing configurations: ${missing[*]}")
         return 1
-    fi
-}
-
-# Check GPU availability on a host
-check_gpu_availability() {
-    local host="$1"
-    local port="$2"
-    local user="$3"
-    local service_name="${4:-host}"
-
-    log_info "Checking GPU availability on $service_name"
-
-    local gpu_info
-    gpu_info=$(ssh -p "$port" "$user@$host" "nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null || echo 'NO_GPU'" 2>/dev/null) || {
-        log_warn "Could not check GPU on $service_name"
-        WARNINGS+=("Could not verify GPU availability")
-        return 0
-    }
-
-    if [[ "$gpu_info" == "NO_GPU" ]]; then
-        log_warn "No GPU detected on $service_name"
-        WARNINGS+=("No GPU detected on $service_name - attestation may fail")
-        return 0
-    else
-        log_success "GPU detected: $gpu_info"
-        return 0
     fi
 }
 
@@ -254,20 +228,16 @@ run_all_checks() {
     check_configurations
     
     # Check SSH connectivity
-    check_ssh_connectivity "$MINER_HOST" "$MINER_PORT" "$MINER_USER" "miner"
-    check_ssh_connectivity "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" "validator"
+    check_ssh_connectivity "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" "verifier"
 
     # Check software
-    check_server_software "$MINER_HOST" "$MINER_PORT" "$MINER_USER" "miner"
-    check_server_software "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" "validator"
+    check_server_software "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" "verifier"
 
     # Check disk space
-    check_disk_space "$MINER_HOST" "$MINER_PORT" "$MINER_USER" "miner" 10
-    check_disk_space "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" "validator" 10
+    check_disk_space "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" "verifier" 10
 
     # Check port availability
-    check_port_availability "$MINER_HOST" "$MINER_PORT" "$MINER_USER" "miner" "${MINER_HTTP_PORT:-8092}"
-    check_port_availability "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" "validator" "${VALIDATOR_HTTP_PORT:-8080}"
+    check_port_availability "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" "verifier" "${VERIFIER_API_PORT:-8080}"
     
     # Summary
     echo
@@ -284,7 +254,7 @@ run_all_checks() {
     
     if [[ ${#WARNINGS[@]} -gt 0 ]]; then
         echo
-        log_warn "Warnings:"
+        log_warning "Warnings:"
         for warning in "${WARNINGS[@]}"; do
             echo "  ⚠️  $warning"
         done

@@ -96,6 +96,9 @@ sampler logprobs) and train with GRPO. Staging only during the beta. See
 | `33_websocket.py` | WebSocket deployment via Python SDK | `python3 33_websocket.py` |
 | `33_websocket.sh` | WebSocket deployment via CLI | `./33_websocket.sh` |
 | `36_get_by_name.py` | Look up an existing deployment by name | `python3 36_get_by_name.py` |
+| `37_sandbox_exec.py` | Sandboxes (beta): create, run, stream, read files, delete | `python3 37_sandbox_exec.py` |
+| `38_sandbox_agent_tool.py` | Sandboxes (beta): concurrent agent tool calls, cleanup by job id | `python3 38_sandbox_agent_tool.py` |
+| `39_sandbox_cli.sh` | Sandboxes (beta) via the CLI: exec, stdin, cp, exit status | `./39_sandbox_cli.sh` |
 
 ## Large Model Deployment Notes
 

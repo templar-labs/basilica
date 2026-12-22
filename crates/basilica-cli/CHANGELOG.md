@@ -7,6 +7,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Next release: 0.37.0, in version lockstep with basilica-sdk 0.37.0.
+
+### Changed
+
+- **`basilica fund` funds with a card.** It asks for the amount and opens the
+  checkout page; there is no method prompt any more. With `--json`, or when
+  stdin is not a TTY, `--usd <amount>` is required.
+- **`basilica fund list` shows card payments only.** In `--json` output the
+  `deposits` and `errors` keys are gone; `card_purchases` is unchanged. A
+  failed request is now an error instead of a partial result. Past TAO
+  deposits are no longer available through the API, CLI or SDK. Balances are
+  unchanged. To ask for a copy of your deposit history, email
+  contact@tplr.ai from the email address on your Basilica account.
+
+### Added
+
+- **`basilica sandbox` (beta, hidden).** `create`, `list`, `status`,
+  `delete` (by id or `--job-id`), `exec` (argv or `--shell`, streaming,
+  `--stdin`, remote exit status passed through), `shell` (line-based, no
+  TTY), `cp` and `token`. Enabled by `BASILICA_EXPERIMENTAL_SANDBOX=1`,
+  which also makes `basilica login` request the `sandboxes:read` and
+  `sandboxes:write` scopes (log in again after setting it). The data-plane
+  domain comes from `BASILICA_SANDBOX_DOMAIN` or `[sandbox] domain` in the
+  config; there is no default. Tokens are minted on demand and never taken
+  on argv.
+  - `exec --timeout` is at most 960 s (one data-plane connection: token
+    lifetime plus grace) and is refused above that before connecting, with
+    a hint to run the work detached and poll. `shell` ends after at most
+    960 s and says so when it starts.
+  - A second Ctrl+C sends `KILL` only within 2 s of the first; otherwise
+    it interrupts again.
+  - `create --wait` that fails after the sandbox was created reports the
+    sandbox id (`sandbox_id` in `--json`, error `sandbox_not_ready`) and
+    how to delete it.
+  - `cp` from a sandbox writes to a temporary file and replaces the
+    destination only when the copy completes.
+  - `tungstenite` and `tokio_tungstenite` logs are always off, whatever
+    `RUST_LOG` says: they would print the upgrade request with the token.
+  - The CLI exits as soon as a `shell` or `exec --stdin` command ends,
+    instead of waiting for one more line of input.
+
+### Changed
+
+- **`basilica login` always shows the login page in the browser**
+  (`prompt=login`), so a refused user can try again and `basilica logout`
+  followed by `basilica login` can switch accounts.
+- A command run with a saved login that can no longer be renewed starts a new
+  login. With `--json`, or when not interactive, it reports
+  `missing_prerequisite` with the reason instead. Both used to fail with an
+  internal server error.
+
+### Removed
+
+- **Breaking: `basilica fund --tao` is gone.** TAO deposits are no longer
+  accepted, so the flag is no longer recognised and the command exits with a
+  usage error. Fund with a card: `basilica fund` or
+  `basilica fund --usd <amount>`. Do not send TAO to an address issued
+  earlier; it will not be credited automatically. Existing credits are not
+  affected.
+- The `[wallet]` configuration section. It is ignored if present.
+
+### Fixed
+
+- **`basilica down` reports a stop that failed**, and treats a rental that is
+  already gone as stopped, once the rental lists confirm it.
+- **`basilica down --all` fails when a rental was not stopped.** It used to
+  list the failed rentals and exit 0. It skips VIP rentals, which users cannot
+  stop.
+- **`basilica down --all` fails when it could not list some rentals.** It used
+  to ignore the error and could say "No active rentals found" while one was
+  running and billing. It still stops everything it could list.
+- A refused browser login, device login or token refresh shows the login
+  server's reason, for example that the email must be verified, instead of "No
+  authorization code received" or a network error.
+- The local login callback ignores requests that do not belong to the login in
+  progress, so another page or program can no longer end it.
+- `basilica deploy enroll-metadata --enable|--disable` now exits with status
+  1 when the API answers `409 Conflict`, like every other API error. It
+  printed the conflict and exited 0 before, so scripts saw success for a
+  change that was not made. The message now comes through the usual error
+  path on stderr (`Error: API error: Conflict: <message>`, or a
+  `cli_error` object with `--json`). (#4173)
+
 ## [0.34.0] - 2026-08-27
 
 Version-lockstep release with basilica-sdk 0.34.0 (the RL training beta

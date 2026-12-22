@@ -13,10 +13,12 @@ the digest before the state is trusted.
 
 from __future__ import annotations
 
+import json
+import struct
 from pathlib import Path
 
+import torch
 from safetensors import safe_open
-from safetensors.torch import save_file
 
 from .codec import PatchApplyError, Snapshot
 
@@ -25,10 +27,38 @@ _META_DIGEST = "pulse.stateDigest"
 
 
 def save_anchor(snapshot: Snapshot, path: Path | str, *, step: int) -> str:
-    """Write the snapshot as an anchor; returns its stateDigest."""
+    """Write the snapshot as a deterministic safetensors anchor; returns its stateDigest.
+
+    Writes canonical sorted JSON metadata/tensor headers padded to 8 bytes so
+    repeated saves of the same snapshot and step produce byte-identical files
+    (and identical SHA-256 digests, required for idempotent publish retries).
+    """
     digest = snapshot.digest()
-    tensors = {name: t for name, t in snapshot.named_tensors()}
-    save_file(tensors, str(path), metadata={_META_STEP: str(step), _META_DIGEST: digest})
+    ordered = sorted(snapshot.named_tensors(), key=lambda kv: kv[0])
+    header: dict[str, object] = {
+        "__metadata__": {_META_DIGEST: digest, _META_STEP: str(step)}
+    }
+    offset = 0
+    for name, tensor in ordered:
+        nbytes = tensor.numel() * tensor.element_size()
+        header[name] = {
+            "dtype": "BF16",
+            "shape": list(tensor.shape),
+            "data_offsets": [offset, offset + nbytes],
+        }
+        offset += nbytes
+    hdr = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    hdr += b" " * ((-len(hdr)) % 8)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<Q", len(hdr)))
+        f.write(hdr)
+        for _, tensor in ordered:
+            if tensor.numel():
+                f.write(
+                    memoryview(
+                        tensor.detach().contiguous().reshape(-1).view(torch.uint8).cpu().numpy()
+                    )
+                )
     return digest
 
 

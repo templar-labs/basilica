@@ -6,15 +6,17 @@
 //! both authenticated and unauthenticated requests.
 
 pub mod auth;
+pub mod bourse;
 pub mod client;
 pub mod error;
 pub mod jobs;
 pub mod rl;
+pub mod sandbox;
 pub mod types;
 
 // Re-export main types
 pub use client::{BasilicaClient, ClientBuilder};
-pub use error::{ApiError, ErrorResponse, Result};
+pub use error::{ApiError, ErrorResponse, Result, SandboxErrorCode};
 pub use jobs::*;
 pub use rl::*;
 pub use types::*;

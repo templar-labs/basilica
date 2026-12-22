@@ -4,11 +4,13 @@ This crate provides the gRPC protocol definitions and generated Rust code for al
 
 ## Overview
 
-The protocol crate defines three main services that support the validator-miner-node interaction flow:
+The protocol crate defines **BillingService** (`billing.proto`): rental tracking and
+telemetry, including the `CommunityCloudData` of a Bourse rental (`node_id`,
+`bourse_provider_id`), and the messages it shares (`common.proto`).
 
-1. **MinerDiscovery** - Validator ↔ Miner coordination (steps 3-4 of interaction flow)
-2. **NodeControl** - Direct Validator ↔ Node communication (step 5)
-3. **ValidatorExternalApi** - External services → Validator API for capacity rental
+Provider nodes are not a gRPC peer: the verifier reaches them over SSH with short-lived
+certificates, and learns about providers and nodes from the Basilica API's node directory
+(`GET /internal/bourse/nodes`), whose wire types live in `basilica-common::bourse`.
 
 ## Building
 
@@ -31,11 +33,7 @@ use protocol::helpers;
 let mut client = NodeControlClient::connect("http://[::1]:50051").await?;
 
 // Add authentication
-let request = helpers::add_auth_metadata(
-    Request::new(request_data),
-    "hotkey",
-    "signature"
-);
+let request = helpers::add_bearer_token(Request::new(request_data), "service-token");
 
 let response = client.health_check(request).await?;
 ```
@@ -64,7 +62,7 @@ The crate provides utility functions in the `utils` and `helpers` modules:
 - `validate_container_spec()` - Validate container configurations
 - `current_timestamp()` - Create protocol timestamps
 - `extract_metadata()` - Extract gRPC metadata
-- `add_auth_metadata()` - Add authentication to requests
+- `add_bearer_token()` - Add a service bearer token to requests
 - `verify_protocol_version()` - Check protocol compatibility
 
 ## Security

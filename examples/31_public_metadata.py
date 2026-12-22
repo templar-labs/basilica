@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Public Deployment Metadata - Enroll deployments for validator verification.
+Public Deployment Metadata - Enroll deployments so others can verify what they run.
 
 Usage:
     export BASILICA_API_TOKEN="your-token"
@@ -27,7 +27,7 @@ print(f"  Public Metadata: {deployment.public_metadata}")
 status = client.get_enrollment_status(deployment.instance_name)
 print(f"\nEnrollment status: {'Enrolled' if status.public_metadata else 'Not enrolled'}")
 
-# Query public metadata (no auth required - validators use this)
+# Query public metadata (no auth required)
 metadata = client.get_public_deployment_metadata(deployment.instance_name)
 print(f"\nPublic metadata for '{metadata.instance_name}':")
 print(f"  Image:    {metadata.image}:{metadata.image_tag}")

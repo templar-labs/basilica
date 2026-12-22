@@ -1,6 +1,6 @@
 [package]
 name = "basilica-sdk-python"
-version = "0.36.8"
+version = "0.37.0"
 edition = "2021"
 rust-version = "1.98.1"
 authors = ["Basilica Team"]
@@ -18,11 +18,10 @@ name = "stub_gen"
 default = []
 extension-module = ["pyo3/extension-module"]
 stub-gen = ["dep:pyo3-stub-gen", "dep:pyo3-stub-gen-derive"]
-sdist-vendored-light-client = ["dep:smoldot-light"]
 
 [dependencies]
-basilica-sdk = { path = "../basilica-sdk" }
-basilica-validator = { path = "../basilica-validator", features = ["client"] }
+basilica-sdk = { path = "../basilica-sdk", features = ["sandbox"] }
+basilica-verifier = { path = "../basilica-verifier", features = ["client"] }
 pyo3 = { workspace = true }
 pyo3-stub-gen = { workspace = true, optional = true }
 pyo3-stub-gen-derive = { workspace = true, optional = true }
@@ -30,8 +29,5 @@ tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 pythonize = { workspace = true }
-# Include the workspace's patched crate in Maturin's source distribution.
-# The feature remains disabled in normal SDK builds.
-smoldot-light = { path = "../vendor/smoldot-light", optional = true, default-features = false }
 
 [build-dependencies]

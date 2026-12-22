@@ -9,8 +9,8 @@
 #   4. Toggle enrollment on/off
 #
 # This feature allows deployment owners to opt-in to exposing non-sensitive
-# metadata publicly, enabling Bittensor subnet validators to verify what
-# miners have deployed.
+# metadata publicly, enabling external verifiers to check what is
+# deployed.
 #
 # Prerequisites:
 #   - basilica CLI installed and authenticated (basilica login)

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-# Quick start script for Basilica miner
+# Quick start script for the Basilica verifier
 
 echo "Basilica Quick Start Script"
 echo "=========================="
@@ -22,101 +22,105 @@ check_prerequisites() {
         exit 1
     fi
 
-    # Check if public key exists
-    if [ ! -f "public_key.hex" ]; then
-        echo -e "${YELLOW}Generating validator public key...${NC}"
-        just gen-key
-    fi
-
     echo -e "${GREEN}Prerequisites check complete!${NC}"
+}
+
+# Build the verifier if needed
+build_verifier() {
+    if [ ! -f "target/release/basilica-verifier" ]; then
+        echo -e "${YELLOW}Building verifier...${NC}"
+        cargo build --release -p basilica-verifier
+    fi
 }
 
 # Create default configuration
 create_default_config() {
-    local service=$1
     local config_dir="config"
-    
+
     mkdir -p $config_dir
-    
-    if [[ "$service" == "miner" ]]; then
-        if [ ! -f "$config_dir/miner.toml" ]; then
-            echo -e "${YELLOW}Creating default miner configuration...${NC}"
-            cat > "$config_dir/miner.toml" << EOF
-# Miner Configuration
-network = "local"
-netuid = 1
 
-[server]
-host = "0.0.0.0"
-port = 8080
-
-[database]
-url = "sqlite:///var/lib/basilica/miner.db"
-run_migrations = true
-
-[logging]
-level = "info"
-format = "pretty"
-
-[bittensor]
-network = "local"
-netuid = 1
-wallet_name = "default"
-wallet_hotkey = "default"
-EOF
-            echo -e "${GREEN}Created $config_dir/miner.toml${NC}"
-        fi
+    if [ ! -f "$config_dir/verifier.toml" ]; then
+        echo -e "${YELLOW}Creating default verifier configuration...${NC}"
+        build_verifier
+        ./target/release/basilica-verifier gen-config --output "$config_dir/verifier.toml"
+        echo -e "${GREEN}Created $config_dir/verifier.toml${NC}"
     fi
 }
 
-# Run miner
-run_miner() {
-    echo -e "${YELLOW}Starting Basilica Miner...${NC}"
-    
-    create_default_config "miner"
-    
-    # Create data directory
-    mkdir -p /var/lib/basilica
-    
-    # Build if needed
-    if [ ! -f "target/release/basilica-miner" ]; then
-        echo -e "${YELLOW}Building miner...${NC}"
-        cargo build --release -p basilica-miner
+# The verifier reads its service tokens from the environment and refuses to
+# serve without them. Tokens are never written to the configuration file.
+check_tokens() {
+    local missing=false
+    for var in BOURSE_DIRECTORY_TOKEN BOURSE_LEDGER_TOKEN BOURSE_VERIFIER_API_TOKEN; do
+        if [ -z "${!var:-}" ]; then
+            echo -e "${RED}$var is not set.${NC}"
+            missing=true
+        fi
+    done
+    if [ "$missing" = true ]; then
+        echo "Export the service tokens issued for this verifier, then run again."
+        exit 1
     fi
-    
-    # Run miner
-    export BASILCA_CONFIG_FILE=config/miner.toml
-    echo -e "${GREEN}Starting miner on port 8080...${NC}"
-    ./target/release/basilica-miner
+}
+
+# The verifier refuses to start without its node SSH CA. Creating a CA is a
+# deliberate act (its public key goes into every node's setup line), so this
+# script stops and says how instead of minting one.
+check_ssh_ca() {
+    if ! grep -q '^ssh_user_ca_key_file' config/verifier.toml; then
+        echo -e "${RED}config/verifier.toml names no node SSH CA.${NC}"
+        echo "Create one, then set ssh.ssh_user_ca_key_file and ssh.cert_source_addresses"
+        echo "(or ssh.allow_any_source_address for a local run) in config/verifier.toml:"
+        echo "  ./target/release/basilica-verifier ssh-ca init --key-file data/ssh/node_ca"
+        exit 1
+    fi
+}
+
+# Run verifier
+run_verifier() {
+    echo -e "${YELLOW}Starting Basilica Verifier...${NC}"
+
+    create_default_config
+    check_tokens
+    check_ssh_ca
+
+    # Create data directory
+    mkdir -p data
+
+    build_verifier
+
+    # Run verifier
+    echo -e "${GREEN}Starting verifier on port 8080...${NC}"
+    ./target/release/basilica-verifier --config config/verifier.toml start
 }
 
 # Run with Docker
 run_docker() {
-    local service=$1
-    
-    if [[ "$service" == "miner" ]]; then
-        echo -e "${YELLOW}Building and running miner with Docker...${NC}"
-        
-        create_default_config "miner"
-        
-        # Build Docker image
-        docker build -f docker/miner.Dockerfile -t basilica-miner .
-        
-        # Stop existing container if any
-        docker stop basilica-miner 2>/dev/null || true
-        docker rm basilica-miner 2>/dev/null || true
-        
-        # Run container
-        docker run -d \
-            --name basilica-miner \
-            -p 8080:8080 \
-            -v $(pwd)/config:/config \
-            -v /var/lib/basilica:/var/lib/basilica \
-            -e BASILCA_CONFIG_FILE=/config/miner.toml \
-            basilica-miner
-        
-        echo -e "${GREEN}Miner started! Check logs with: docker logs basilica-miner${NC}"
-    fi
+    echo -e "${YELLOW}Building and running verifier with Docker...${NC}"
+
+    create_default_config
+    check_tokens
+
+    # Build Docker image
+    ./scripts/verifier/build.sh --no-extract
+
+    # Stop existing container if any
+    docker stop basilica-verifier 2>/dev/null || true
+    docker rm basilica-verifier 2>/dev/null || true
+
+    # Run container; the tokens are passed by name so their values stay out of the command line
+    docker run -d \
+        --name basilica-verifier \
+        -p 8080:8080 \
+        -v "$(pwd)/config/verifier.toml:/app/verifier.toml:ro" \
+        -v "$(pwd)/data:/app/data" \
+        -e BOURSE_DIRECTORY_TOKEN \
+        -e BOURSE_LEDGER_TOKEN \
+        -e BOURSE_VERIFIER_API_TOKEN \
+        basilica/verifier:latest \
+        --config /app/verifier.toml start
+
+    echo -e "${GREEN}Verifier started! Check logs with: docker logs basilica-verifier${NC}"
 }
 
 # Show usage
@@ -124,22 +128,22 @@ usage() {
     echo "Usage: $0 [OPTIONS] <SERVICE>"
     echo ""
     echo "SERVICE:"
-    echo "  miner      Run the miner service"
+    echo "  verifier   Run the verifier service"
     echo ""
     echo "OPTIONS:"
     echo "  --docker   Run services in Docker containers"
     echo "  --help     Show this help message"
     echo ""
     echo "Examples:"
-    echo "  $0 miner                    # Run miner directly"
-    echo "  $0 --docker miner          # Run miner in Docker"
+    echo "  $0 verifier                 # Run verifier directly"
+    echo "  $0 --docker verifier        # Run verifier in Docker"
 }
 
 # Main script logic
 main() {
     local use_docker=false
     local service=""
-    
+
     # Parse arguments
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -151,7 +155,7 @@ main() {
                 usage
                 exit 0
                 ;;
-            miner)
+            verifier)
                 service=$1
                 shift
                 ;;
@@ -170,15 +174,13 @@ main() {
     fi
 
     # Check prerequisites
-    check_prerequisites $service
+    check_prerequisites
 
     # Run services
     if [ "$use_docker" = true ]; then
-        run_docker $service
+        run_docker
     else
-        if [[ "$service" == "miner" ]]; then
-            run_miner
-        fi
+        run_verifier
     fi
 }
 

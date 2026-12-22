@@ -27,8 +27,7 @@ COMMANDS:
 
 SERVICES:
     all         All services (default)
-    validator   Validator service only
-    miner       Miner service only
+    verifier   Verifier service only
 
 OPTIONS:
     -e, --env ENV       Environment (production, staging, development)
@@ -39,9 +38,9 @@ OPTIONS:
 EXAMPLES:
     services.sh deploy production        # Deploy all services to production
     services.sh start all                # Start all services
-    services.sh status validator         # Check validator status
-    services.sh logs miner --follow      # Follow miner logs
-    services.sh restart miner            # Restart miner service
+    services.sh status verifier         # Check verifier status
+    services.sh logs verifier --follow   # Follow verifier logs
+    services.sh restart verifier         # Restart verifier service
     services.sh stop all                 # Stop all services
 
 SERVICE MANAGEMENT:
@@ -128,7 +127,7 @@ build_binaries() {
         cd "$BASILICA_ROOT/build/production"
         
         # Copy binaries
-        for binary in validator miner; do
+        for binary in basilica-verifier; do
             if [[ -f "$BASILICA_ROOT/target/release/$binary" ]]; then
                 cp "$BASILICA_ROOT/target/release/$binary" .
                 log_success "Copied $binary binary"
@@ -185,30 +184,19 @@ cmd_deploy() {
     # Build binaries first
     build_binaries
     
-    # Deploy validator
-    log_info "Deploying validator service"
-    deploy_binary "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" "validator"
+    # Deploy verifier
+    log_info "Deploying verifier service"
+    deploy_binary "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" "basilica-verifier"
 
-    # Deploy miner
-    log_info "Deploying miner service"
-    deploy_binary "$MINER_HOST" "$MINER_PORT" "$MINER_USER" "miner"
+    # Setup basilica user and directories on the verifier host
+    ssh_exec "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" \
+        "sudo useradd --system --home /var/lib/basilica --shell /bin/false basilica 2>/dev/null || true" \
+        "Creating basilica user"
 
-    # Setup basilica user and directories on all servers
-    for server_info in \
-        "$VALIDATOR_HOST:$VALIDATOR_PORT:$VALIDATOR_USER" \
-        "$MINER_HOST:$MINER_PORT:$MINER_USER"
-    do
-        IFS=':' read -r host port user <<< "$server_info"
-        
-        ssh_exec "$host" "$port" "$user" \
-            "sudo useradd --system --home /var/lib/basilica --shell /bin/false basilica 2>/dev/null || true" \
-            "Creating basilica user"
-        
-        ssh_exec "$host" "$port" "$user" \
-            "sudo chown -R basilica:basilica /var/lib/basilica" \
-            "Setting directory ownership"
-    done
-    
+    ssh_exec "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" \
+        "sudo chown -R basilica:basilica /var/lib/basilica" \
+        "Setting directory ownership"
+
     log_success "Service deployment completed"
 }
 
@@ -221,16 +209,10 @@ cmd_start() {
     
     case "$service" in
         all)
-            # Start in dependency order: miner → validator
-            start_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
-            sleep 15
-            start_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
+            start_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
-        validator)
-            start_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
-            ;;
-        miner)
-            start_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
+        verifier)
+            start_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
         *)
             log_error "Unknown service: $service"
@@ -274,15 +256,10 @@ cmd_stop() {
     
     case "$service" in
         all)
-            # Stop in reverse dependency order: validator → miner
-            stop_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
-            stop_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
+            stop_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
-        validator)
-            stop_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
-            ;;
-        miner)
-            stop_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
+        verifier)
+            stop_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
         *)
             log_error "Unknown service: $service"
@@ -326,14 +303,10 @@ cmd_status() {
 
     case "$service" in
         all)
-            check_service_status "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
-            check_service_status "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
+            check_service_status "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
-        validator)
-            check_service_status "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
-            ;;
-        miner)
-            check_service_status "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
+        verifier)
+            check_service_status "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
         *)
             log_error "Unknown service: $service"
@@ -360,7 +333,7 @@ check_service_status() {
     fi
     
     # Check if binary exists
-    if ssh -p "$port" "$user@$host" "test -f /usr/local/bin/$service" >/dev/null 2>&1; then
+    if ssh -p "$port" "$user@$host" "test -f /opt/basilica/bin/basilica-$service" >/dev/null 2>&1; then
         log_success "$service binary is installed"
     else
         log_error "$service binary is missing"
@@ -368,18 +341,11 @@ check_service_status() {
     
     # Check service-specific endpoints
     case "$service" in
-        validator)
+        verifier)
             if ssh -p "$port" "$user@$host" "curl -sf http://localhost:8080/health" >/dev/null 2>&1; then
-                log_success "Validator API is responding"
+                log_success "Verifier API is responding"
             else
-                log_warning "Validator API is not responding"
-            fi
-            ;;
-        miner)
-            if ssh -p "$port" "$user@$host" "timeout 5 bash -c '</dev/tcp/localhost/8092'" >/dev/null 2>&1; then
-                log_success "Miner gRPC is accepting connections"
-            else
-                log_warning "Miner gRPC is not accepting connections"
+                log_warning "Verifier API is not responding"
             fi
             ;;
     esac
@@ -394,13 +360,10 @@ cmd_logs() {
     case "$service" in
         all)
             log_info "Use 'services.sh logs <service>' to view specific service logs"
-            log_info "Available services: validator, miner"
+            log_info "Available services: verifier"
             ;;
-        validator)
-            view_service_logs "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
-            ;;
-        miner)
-            view_service_logs "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
+        verifier)
+            view_service_logs "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
         *)
             log_error "Unknown service: $service"
@@ -434,10 +397,9 @@ cmd_enable() {
 
     case "$service" in
         all)
-            enable_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
-            enable_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
+            enable_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
-        validator|miner)
+        verifier)
             local host port user
             eval "host=\$${service^^}_HOST"
             eval "port=\$${service^^}_PORT"
@@ -472,10 +434,9 @@ cmd_disable() {
 
     case "$service" in
         all)
-            disable_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
-            disable_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
+            disable_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
-        validator|miner)
+        verifier)
             local host port user
             eval "host=\$${service^^}_HOST"
             eval "port=\$${service^^}_PORT"

@@ -1,6 +1,6 @@
 [package]
 name = "basilica-sdk"
-version = "0.36.0"
+version = "0.37.0"
 edition = "2021"
 rust-version = "1.98.1"
 authors = ["Basilica Team"]
@@ -35,14 +35,51 @@ etcetera = { workspace = true }
 
 # Internal dependencies
 basilica-common = { version = "0.1.0", path = "../basilica-common" }
-basilica-validator = { version = "0.1.0", path = "../basilica-validator", features = ["client"] }
+basilica-verifier = { version = "0.1.0", path = "../basilica-verifier", features = ["client"] }
 urlencoding = { workspace = true }
+uuid = { workspace = true }
+
+# Sandboxes (`sandbox` module): REST/wire DTOs shared with basilica-api and
+# the exec-agent, and a redacting, zeroized token holder.
+basilica-protocol = { version = "0.1.0", path = "../basilica-protocol" }
+zeroize = { workspace = true }
+
+# Sandbox data-plane WebSocket session (feature `sandbox`). These crates are
+# pinned here rather than through `workspace = true` because this package is
+# also a member of the backend workspace, whose dependency table does not
+# carry them. tokio-tungstenite 0.29 matches axum 0.8's WebSocket stack; the
+# TLS config is built here with the ring provider and the webpki roots, the
+# same trust anchors reqwest uses, and certificate verification cannot be
+# turned off.
+futures-util = { workspace = true, optional = true }
+tokio-tungstenite = { version = "0.29", default-features = false, features = [
+  "connect",
+  "rustls-tls-webpki-roots",
+], optional = true }
+rustls = { version = "0.23.46", default-features = false, features = [
+  "ring",
+  "std",
+  "tls12",
+], optional = true }
+webpki-roots = { version = "1", optional = true }
 
 [dev-dependencies]
+basilica-common = { version = "0.1.0", path = "../basilica-common", features = ["dst"] }
 wiremock = { workspace = true }
 tokio = { workspace = true, features = ["full", "test-util"] }
+# In-process fake exec-agent for the sandbox session tests.
+axum = { workspace = true, features = ["ws"] }
 
 [features]
 default = []
 client = []
-openapi = ["dep:utoipa", "basilica-validator/openapi"]
+openapi = ["dep:utoipa", "basilica-verifier/openapi"]
+# The sandbox data-plane WebSocket session (`sandbox::SandboxSession`). The
+# REST methods do not need it. Opt-in, so a build that only uses REST leaves
+# the WebSocket and TLS stack out.
+sandbox = [
+  "dep:futures-util",
+  "dep:tokio-tungstenite",
+  "dep:rustls",
+  "dep:webpki-roots",
+]

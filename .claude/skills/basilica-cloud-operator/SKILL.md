@@ -22,7 +22,7 @@ Delegate to the narrower skill that matches the task. Links resolve in both
 the monorepo `public/` directory and its standalone public distribution:
 
 - [Account operations](../basilica-account-ops/SKILL.md)
-  - auth, tokens, balance, funding, deposits
+  - auth, tokens, balance, card funding
 - [Rentals operations](../basilica-rentals-ops/SKILL.md)
   - direct machines, SSH, volumes, file copy, teardown
 - [Serverless operations](../basilica-serverless-ops/SKILL.md)

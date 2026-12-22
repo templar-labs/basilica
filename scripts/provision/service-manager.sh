@@ -140,8 +140,7 @@ deploy_all_services() {
 
     log_header "Deploying service files for $env environment"
 
-    deploy_service_file "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER" || return 1
-    deploy_service_file "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" || return 1
+    deploy_service_file "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" || return 1
 
     log_success "All service files deployed"
 }
@@ -155,10 +154,7 @@ start_all_services() {
 
     log_header "Starting all services in $env environment"
 
-    # Start in dependency order
-    start_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER" || return 1
-    sleep 5
-    start_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" || return 1
+    start_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" || return 1
 
     log_success "All services started"
 }
@@ -172,8 +168,7 @@ stop_all_services() {
 
     log_header "Stopping all services in $env environment"
 
-    stop_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
-    stop_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
+    stop_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
 
     log_success "All services stopped"
 }
@@ -187,11 +182,8 @@ status_all_services() {
 
     log_header "Service Status for $env environment"
 
-    echo "=== Miner Service ==="
-    service_status "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
-    echo
-    echo "=== Validator Service ==="
-    service_status "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
+    echo "=== Verifier Service ==="
+    service_status "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
 }
 
 # Main function
@@ -214,11 +206,8 @@ main() {
                 source "$SCRIPT_DIR/environments/${env}.conf"
 
                 case "$service" in
-                    miner)
-                        start_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
-                        ;;
-                    validator)
-                        start_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
+                    verifier)
+                        start_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
                         ;;
                     *)
                         log_error "Unknown service: $service"
@@ -238,11 +227,8 @@ main() {
                 source "$SCRIPT_DIR/environments/${env}.conf"
 
                 case "$service" in
-                    miner)
-                        stop_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
-                        ;;
-                    validator)
-                        stop_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
+                    verifier)
+                        stop_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
                         ;;
                     *)
                         log_error "Unknown service: $service"
@@ -258,8 +244,7 @@ main() {
             local env="${1:-production}"
             source "$SCRIPT_DIR/environments/${env}.conf"
 
-            enable_service "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER"
-            enable_service "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER"
+            enable_service "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER"
             ;;
         logs)
             local service="$1"
@@ -268,11 +253,8 @@ main() {
             source "$SCRIPT_DIR/environments/${env}.conf"
 
             case "$service" in
-                miner)
-                    service_logs "miner" "$MINER_HOST" "$MINER_PORT" "$MINER_USER" "$lines"
-                    ;;
-                validator)
-                    service_logs "validator" "$VALIDATOR_HOST" "$VALIDATOR_PORT" "$VALIDATOR_USER" "$lines"
+                verifier)
+                    service_logs "verifier" "$VERIFIER_HOST" "$VERIFIER_PORT" "$VERIFIER_USER" "$lines"
                     ;;
                 *)
                     log_error "Unknown service: $service"
@@ -295,12 +277,12 @@ Commands:
     logs <service>      View service logs
 
 Services:
-    miner, validator
+    verifier
 
 Examples:
     service-manager.sh deploy production
     service-manager.sh start all production
-    service-manager.sh logs miner production 100
+    service-manager.sh logs verifier production 100
 EOF
             ;;
     esac

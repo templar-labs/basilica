@@ -7,6 +7,7 @@ User guides for the Basilica CLI and Python SDK.
 - **[Quickstart](quickstart.md)** — install the CLI, log in, rent a GPU, and deploy a service.
 - **[Getting Started (SDK)](GETTING-STARTED.md)** — generate an API token and drive Basilica from Python end-to-end.
 - **[Agent Cloud Ops](agent-cloud-ops.md)** — canonical playbook for agents operating Basilica (auth, funding, rentals, deploys, cleanup).
+- **[Sandboxes (beta)](sandboxes.md)** — isolated short-lived containers for agent tool calls and RL rollouts: CLI, Python and Rust SDK, security model, protocol versioning.
 
 ## Examples
 
@@ -26,10 +27,11 @@ Runnable examples live in [`../examples/`](../examples/). They cover:
 | A public HTTP endpoint or containerized service | `basilica deploy` |
 | Hosted inference with vLLM/SGLang | `basilica deploy vllm …` / `basilica deploy sglang …` |
 | Tau agents | `basilica summon tau` / `basilica deploy tau` |
+| Running untrusted or agent-generated code in isolation (beta) | `basilica sandbox …` / `client.sandboxes` |
 | Programmatic automation | Python SDK (`basilica-sdk`) |
 
 ## Support
 
-- **GitHub**: <https://github.com/one-covenant/basilica>
+- **GitHub**: <https://github.com/templar-labs/basilica>
 - **Discord**: <https://discord.gg/Cy7c9vPsNK>
 - **Website**: <https://basilica.ai/>

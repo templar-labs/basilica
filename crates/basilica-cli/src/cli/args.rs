@@ -1,7 +1,8 @@
-use crate::auth::should_use_device_flow;
+use crate::auth::{should_use_device_flow, AuthError};
 use crate::cli::{commands::Commands, handlers};
 use crate::config::CliConfig;
 use crate::error::CliError;
+use crate::interactive::gate::{self, Interactivity};
 use clap::builder::styling::AnsiColor;
 use clap::builder::Styles;
 use clap::{Parser, ValueHint};
@@ -48,14 +49,14 @@ AUTHENTICATION:
 
 AUTH TOKEN MANAGEMENT:
   basilica tokens create <name>     # Create API token
+  basilica tokens create <name> --inference  # Create signed inference key
   basilica tokens list              # List API tokens
   basilica tokens revoke <name>     # Revoke API token
 
 FUND MANAGEMENT:
-  basilica fund                     # Pick method (TAO or card)
-  basilica fund --tao               # Show TAO deposit address directly
+  basilica fund                     # Buy credits with a card (asks for the amount)
   basilica fund --usd 25            # Buy $25 of credits with a card
-  basilica fund list --limit 100    # List TAO deposits
+  basilica fund list --limit 100    # List card payments
 "
 )]
 pub struct Args {
@@ -99,43 +100,29 @@ impl Args {
         // First attempt to execute the command
         match self.execute_command(config).await {
             Err(err) => {
-                // Check if this is specifically a login_required error
-                if matches!(&err, CliError::Auth(_)) {
-                    // In non-interactive mode, never start an OAuth flow — the
-                    // callback server / device flow will block on user action
-                    // (300s timeout). Surface a structured error instead.
-                    if matches!(
-                        crate::interactive::gate::current(),
-                        crate::interactive::gate::Interactivity::NonInteractive
-                    ) {
-                        return Err(CliError::MissingPrerequisite {
-                            field: "authentication".into(),
-                            hint: "Not authenticated. Run `basilica login` (or `basilica login --device-code` on headless hosts), or set BASILICA_API_TOKEN.".into(),
-                        });
-                    }
+                // Only a login_required error gets past this
+                let reason = login_reason(err, self.json, gate::current())?;
 
-                    // Inform user we need to authenticate
-                    println!("You need to authenticate to continue.");
-                    println!();
-
-                    // Determine whether to use device flow based on environment
-                    let use_device_flow = should_use_device_flow();
-
-                    // Attempt login without showing command suggestions
-                    handlers::auth::handle_login_with_options(use_device_flow, config, false)
-                        .await?;
-
-                    // Clear the login output lines (approximately 8 lines without suggestions)
-                    // Lines: "You need to auth" + empty + banner + empty + success + empty + SSH key messages
-                    let term = Term::stdout();
-                    let _ = term.clear_last_lines(6);
-
-                    // After successful login, retry the original command
-                    self.execute_command(config).await
-                } else {
-                    // Not a login_required error, propagate it
-                    Err(err)
+                // Inform user we need to authenticate
+                if let Some(reason) = reason {
+                    println!("{reason}");
                 }
+                println!("You need to authenticate to continue.");
+                println!();
+
+                // Determine whether to use device flow based on environment
+                let use_device_flow = should_use_device_flow();
+
+                // Attempt login without showing command suggestions
+                handlers::auth::handle_login_with_options(use_device_flow, config, false).await?;
+
+                // Clear the login output lines (approximately 8 lines without suggestions)
+                // Lines: "You need to auth" + empty + banner + empty + success + empty + SSH key messages
+                let term = Term::stdout();
+                let _ = term.clear_last_lines(6);
+
+                // After successful login, retry the original command
+                self.execute_command(config).await
             }
             Ok(result) => Ok(result),
         }
@@ -249,8 +236,19 @@ impl Args {
                 let client = create_client(config).await?;
 
                 match action {
-                    TokenAction::Create { name } => {
-                        handlers::tokens::handle_create_token(&client, name.clone()).await?;
+                    TokenAction::Create {
+                        name,
+                        inference,
+                        trust_mode,
+                        expires_in,
+                    } => {
+                        let options =
+                            inference.then_some(handlers::tokens::InferenceCreateOptions {
+                                trust_mode: *trust_mode,
+                                expires_in: *expires_in,
+                            });
+                        handlers::tokens::handle_create_token(&client, name.clone(), options)
+                            .await?;
                     }
                     TokenAction::List { .. } => {
                         handlers::tokens::handle_list_tokens(
@@ -287,8 +285,18 @@ impl Args {
                 }
             }
 
+            // Bourse provider management
+            Commands::Provider { action } => {
+                use crate::client::create_client;
+
+                handlers::provider::require_enabled()?;
+                // Payout-address changes need a verified human session (JWT)
+                let client = create_client(config).await?;
+                handlers::provider::handle_provider(&client, action, self.json).await?;
+            }
+
             // Fund management
-            Commands::Fund { action, usd, tao } => {
+            Commands::Fund { action, usd } => {
                 use crate::cli::commands::FundAction;
                 use crate::client::create_authenticated_client;
 
@@ -301,12 +309,16 @@ impl Args {
                     None => None,
                 };
 
+                if action.is_none() {
+                    handlers::fund::validate(*usd, self.json)?;
+                }
+
                 // Create authenticated client
                 let client = create_authenticated_client(config).await?;
 
                 match action {
                     None => {
-                        handlers::fund::handle_fund(&client, *usd, *tao, self.json).await?;
+                        handlers::fund::card::handle_card_funding(&client, *usd, self.json).await?;
                     }
                     Some(FundAction::List {
                         limit,
@@ -423,6 +435,10 @@ impl Args {
                 handlers::skills::handle_skills(cmd.clone()).await?;
             }
 
+            Commands::Sandbox(cmd) => {
+                handlers::sandbox::handle_sandbox(*cmd.clone(), self.json, config).await?;
+            }
+
             // Upgrade command is handled in main.rs before entering async runtime
             Commands::Upgrade { .. } => {
                 unreachable!("Upgrade command should be handled in main.rs")
@@ -430,6 +446,41 @@ impl Args {
         }
         Ok(())
     }
+}
+
+/// Decide whether to answer `err` with an interactive login. `Ok` means start
+/// one, with the reason the saved login stopped working if there is one; `Err`
+/// is the error to report instead.
+fn login_reason(
+    err: CliError,
+    json: bool,
+    interactivity: Interactivity,
+) -> Result<Option<String>, CliError> {
+    let reason = match err {
+        // The login server refused the user, who has to act on its message first
+        // (for example verify their email): a new login would be refused too.
+        err @ CliError::Auth(AuthError::AuthorizationDenied(_)) => return Err(err),
+        CliError::Auth(AuthError::InvalidToken(reason)) => Some(reason),
+        CliError::Auth(_) => None,
+        err => return Err(err),
+    };
+
+    // In non-interactive mode, never start an OAuth flow: the callback server /
+    // device flow will block on user action (300s timeout). Surface a structured
+    // error instead. The same goes for an expired login under `--json`, because
+    // the login prints its own text to stdout.
+    if interactivity == Interactivity::NonInteractive || (json && reason.is_some()) {
+        return Err(CliError::MissingPrerequisite {
+            field: "authentication".into(),
+            hint: match reason {
+                Some(reason) => format!(
+                    "{reason} On headless hosts use `basilica login --device-code`, or set BASILICA_API_TOKEN."
+                ),
+                None => "Not authenticated. Run `basilica login` (or `basilica login --device-code` on headless hosts), or set BASILICA_API_TOKEN.".into(),
+            },
+        });
+    }
+    Ok(reason)
 }
 
 /// Expand tilde (~) in file paths to home directory
@@ -442,4 +493,70 @@ fn expand_tilde(path: &Path) -> PathBuf {
         }
     }
     path.to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Interactivity::{Interactive, NonInteractive};
+
+    fn expired() -> CliError {
+        AuthError::InvalidToken("the login expired.".to_string()).into()
+    }
+
+    fn assert_prerequisite(result: Result<Option<String>, CliError>, text: &str) {
+        match result {
+            Err(CliError::MissingPrerequisite { field, hint }) => {
+                assert_eq!(field, "authentication");
+                assert!(hint.starts_with(text), "{hint}");
+            }
+            other => panic!("expected a missing prerequisite, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn refused_users_are_not_sent_into_another_login() {
+        for (json, mode) in [(false, Interactive), (true, NonInteractive)] {
+            let err = AuthError::AuthorizationDenied("verify your email".to_string()).into();
+            assert!(matches!(
+                login_reason(err, json, mode),
+                Err(CliError::Auth(AuthError::AuthorizationDenied(_)))
+            ));
+        }
+    }
+
+    #[test]
+    fn an_expired_login_starts_a_new_one_only_for_a_person() {
+        let reason = login_reason(expired(), false, Interactive).unwrap();
+        assert_eq!(reason.as_deref(), Some("the login expired."));
+        assert_prerequisite(
+            login_reason(expired(), true, Interactive),
+            "the login expired.",
+        );
+        assert_prerequisite(
+            login_reason(expired(), false, NonInteractive),
+            "the login expired.",
+        );
+    }
+
+    #[test]
+    fn a_missing_login_behaves_as_before() {
+        for json in [false, true] {
+            let err = || CliError::from(AuthError::UserNotLoggedIn);
+            assert!(matches!(login_reason(err(), json, Interactive), Ok(None)));
+            assert_prerequisite(
+                login_reason(err(), json, NonInteractive),
+                "Not authenticated.",
+            );
+        }
+    }
+
+    #[test]
+    fn other_errors_are_passed_on() {
+        let err = CliError::InvalidProvider("x".to_string());
+        assert!(matches!(
+            login_reason(err, false, Interactive),
+            Err(CliError::InvalidProvider(_))
+        ));
+    }
 }

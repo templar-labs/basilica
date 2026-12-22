@@ -16,7 +16,6 @@ def main():
     health = client.health_check()
     print(f"API Status: {health.status}")
     print(f"Version: {health.version}")
-    print(f"Healthy validators: {health.healthy_validators}/{health.total_validators}")
     print()
 
     # List available nodes - returns typed List[AvailableNode]

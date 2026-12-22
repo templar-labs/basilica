@@ -84,7 +84,7 @@ def _extract_module_level_imports(func: Callable, func_source: str) -> str:
     (interactive sessions, exec/eval contexts, frozen modules) or if no
     module-level import binding is referenced by the function body.
 
-    Refs one-covenant/basilica#477.
+    Refs templar-labs/basilica#477.
     """
     module = sys.modules.get(getattr(func, "__module__", "") or "")
     if module is None:
@@ -476,7 +476,7 @@ class SourcePackager:
         # Prepend the defining module's top-level imports whose bound
         # names the body references, so names the body relies on resolve
         # on the worker pod (without dragging in unrelated imports).
-        # Refs one-covenant/basilica#477.
+        # Refs templar-labs/basilica#477.
         imports = _extract_module_level_imports(func, source)
         if imports:
             source = imports + source

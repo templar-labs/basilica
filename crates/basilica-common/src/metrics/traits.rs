@@ -96,29 +96,8 @@ pub trait BasilcaMetrics: Send + Sync {
         score: Option<f64>,
     );
 
-    /// Record mining operation
-    async fn record_mining_operation(
-        &self,
-        operation: &str,
-        miner_hotkey: &str,
-        success: bool,
-        duration: Duration,
-    );
-
-    /// Record validator operation
-    async fn record_validator_operation(
-        &self,
-        operation: &str,
-        validator_hotkey: &str,
-        success: bool,
-        duration: Duration,
-    );
-
     /// Record node health status
     async fn record_node_health(&self, node_id: &str, healthy: bool);
-
-    /// Record network consensus metrics
-    async fn record_consensus_metrics(&self, weights_set: bool, stake_amount: u64);
 }
 
 /// Timer for measuring operation duration
@@ -283,8 +262,6 @@ pub mod metric_names {
     pub const VERIFICATION_SUCCESS: &str = "basilca_verification_success_total";
 
     // Network metrics
-    pub const CONSENSUS_WEIGHT_SETS: &str = "basilca_consensus_weight_sets_total";
-    pub const NETWORK_STAKE: &str = "basilca_network_stake_amount";
     pub const PEER_CONNECTIONS: &str = "basilca_peer_connections_total";
 
     // Health metrics

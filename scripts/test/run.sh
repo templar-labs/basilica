@@ -38,7 +38,7 @@ run_parallel_tests() {
     local pids=()
     local failed=0
     
-    for crate in miner validator executor; do
+    for crate in basilica-verifier; do
         if crate_exists "$crate"; then
             run_crate_tests "$crate" &
             pids+=($!)
@@ -58,7 +58,7 @@ run_parallel_tests() {
 run_sequential_tests() {
     local failed=0
     
-    for crate in miner validator executor; do
+    for crate in basilica-verifier; do
         if crate_exists "$crate"; then
             if ! run_crate_tests "$crate"; then
                 ((failed++))
@@ -84,13 +84,13 @@ OPTIONS:
     -h, --help           Show this help message
 
 ARGUMENTS:
-    CRATE               Name of crate to test (miner, validator, executor)
+    CRATE               Name of crate to test (basilica-verifier)
     all                 Run all tests (default)
 
 EXAMPLES:
     $0                   # Run all tests sequentially
     $0 -p                # Run all tests in parallel
-    $0 miner             # Run only miner tests
+    $0 basilica-verifier # Run only verifier tests
     $0 -t integration    # Run only integration tests
     $0 -pn               # Run parallel without output capture
 EOF
@@ -165,7 +165,7 @@ main() {
                 failed=$?
             fi
             ;;
-        miner|validator|executor)
+        basilica-verifier)
             if crate_exists "$target"; then
                 run_crate_tests "$target" "$test_type"
                 failed=$?

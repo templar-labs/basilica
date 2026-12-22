@@ -5,6 +5,8 @@
 //! - Automatic token refresh
 //! - Support for both direct tokens and file-based authentication
 
+#[doc(hidden)]
+pub mod provider_error;
 pub mod refresh;
 pub mod simple_manager;
 pub mod token_store;

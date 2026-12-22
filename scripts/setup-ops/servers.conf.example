@@ -2,6 +2,5 @@
 # Edit this file to match your server setup
 
 # Format: role=user@host:port
-VALIDATOR=root@1.1.1.1:123456
-MINER=root@1.1.1.1:123456
-EXECUTOR=root@1.1.1.1:123456
+VERIFIER=root@1.1.1.1:123456
+NODE=root@1.1.1.1:123456

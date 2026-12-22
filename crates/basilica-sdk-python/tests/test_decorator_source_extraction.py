@@ -4,7 +4,7 @@ Tests for `@basilica.deployment` and `@basilica.distributed` source extraction.
 The decorators ship the wrapped function's source to a worker pod via a
 base64-encoded string. The extraction must include the module-level
 `import` statements that the function body relies on; otherwise the
-worker raises `NameError` at runtime (see one-covenant/basilica#477).
+worker raises `NameError` at runtime (see templar-labs/basilica#477).
 
 These tests pin the import-capture contract so a future refactor that
 drops the module-level scan does not regress silently.
@@ -125,7 +125,7 @@ class TestDistributedSourceCapturesModuleImports:
         Compile + exec the produced source with `__name__ == "__main__"`
         so the trailing call actually runs the body. Pre-fix this raised
         `NameError: name 'os' is not defined`. This is the canonical
-        bug from one-covenant/basilica#477.
+        bug from templar-labs/basilica#477.
         """
         source = _train_with_module_imports._extract_source()
         ns: dict = {"__name__": "__main__"}

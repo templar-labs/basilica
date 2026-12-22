@@ -37,7 +37,6 @@ Describe the tests you ran to verify your changes.
 
 - OS: 
 - Rust version: 
-- Bittensor version (if applicable): 
 
 ## Checklist
 

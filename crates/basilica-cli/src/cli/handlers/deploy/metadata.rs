@@ -1,9 +1,8 @@
 //! Handlers for public deployment metadata enrollment
 
 use crate::error::CliError;
-use crate::output::{print_error, print_info, print_success};
+use crate::output::{print_info, print_success};
 use crate::progress::{complete_spinner_and_clear, create_spinner};
-use basilica_sdk::error::ApiError;
 use basilica_sdk::BasilicaClient;
 
 /// Handle the enroll-metadata subcommand.
@@ -34,29 +33,25 @@ pub async fn handle_enroll_metadata(
         .await;
     complete_spinner_and_clear(spinner);
 
-    match result {
-        Ok(response) => {
-            if response.public_metadata {
-                print_success(&format!(
-                    "Public metadata enrollment enabled for '{}'",
-                    display
-                ));
-                println!("  Validators can now verify this deployment via:");
-                println!("  basilica deploy metadata {}", resolved.instance_name);
-            } else {
-                print_success(&format!(
-                    "Public metadata enrollment disabled for '{}'",
-                    display
-                ));
-            }
-            Ok(())
-        }
-        Err(ApiError::Conflict { message }) => {
-            print_error(&format!("Conflict: {}", message));
-            Ok(())
-        }
-        Err(e) => Err(CliError::Api(e)),
+    // Every non-2xx answer is an error, 409 Conflict included: nothing was
+    // written, so the command must exit non-zero (#4173). main prints the
+    // API message on stderr and exits 1.
+    let response = result.map_err(CliError::Api)?;
+
+    if response.public_metadata {
+        print_success(&format!(
+            "Public metadata enrollment enabled for '{}'",
+            display
+        ));
+        println!("  Anyone can now check what this deployment runs with:");
+        println!("  basilica deploy metadata {}", resolved.instance_name);
+    } else {
+        print_success(&format!(
+            "Public metadata enrollment disabled for '{}'",
+            display
+        ));
     }
+    Ok(())
 }
 
 /// Display current enrollment status.
@@ -75,7 +70,7 @@ async fn show_enrollment_status(
 
     if response.public_metadata {
         println!("Public Metadata: Enrolled");
-        println!("  Metadata is publicly visible for validator verification.");
+        println!("  Metadata is publicly visible, so anyone can check what this deployment runs.");
     } else {
         println!("Public Metadata: Not enrolled");
         println!("  Use --enable to opt-in to public metadata exposure.");
@@ -160,5 +155,134 @@ fn format_uptime(seconds: u64) -> String {
         format!("{}h {}m", hours, minutes)
     } else {
         format!("{}m", minutes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::handle_enroll_metadata;
+    use crate::cli::handlers::deploy::helpers::ResolvedDeployment;
+    use crate::error::CliError;
+    use crate::output::{render_error, RenderMode};
+    use basilica_sdk::error::ApiError;
+    use basilica_sdk::{BasilicaClient, ClientBuilder};
+    use serde_json::json;
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const CONFLICT_MESSAGE: &str = "deployment is being deleted; retry after the delete finishes";
+
+    fn client_for(server: &MockServer) -> BasilicaClient {
+        ClientBuilder::default()
+            .base_url(server.uri())
+            .with_tokens("test-token", "refresh-token")
+            .build()
+            .unwrap()
+    }
+
+    fn resolved() -> ResolvedDeployment {
+        ResolvedDeployment {
+            instance_name: "my-app".to_string(),
+            display_name: "my-app".to_string(),
+        }
+    }
+
+    async fn mount_enroll_answer(server: &MockServer, enabled: bool, answer: ResponseTemplate) {
+        Mock::given(method("POST"))
+            .and(path("/deployments/my-app/enroll-metadata"))
+            .and(body_json(json!({ "enabled": enabled })))
+            .respond_with(answer)
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    fn conflict_answer() -> ResponseTemplate {
+        ResponseTemplate::new(409).set_body_json(json!({
+            "error": {
+                "code": "BASILICA_API_CONFLICT",
+                "message": CONFLICT_MESSAGE,
+                "timestamp": "2026-12-15T00:00:00Z",
+                "retryable": false
+            }
+        }))
+    }
+
+    /// #4173: a 409 means nothing was written. Before the fix the handler
+    /// printed the conflict and returned `Ok(())`, so the process exited 0
+    /// and `unwrap_err` below panicked. Now the error reaches main, which
+    /// prints the API message on stderr and exits with `exit_code()`.
+    #[tokio::test]
+    async fn enroll_metadata_conflict_exits_non_zero_and_prints_the_message() {
+        for enabled in [true, false] {
+            let server = MockServer::start().await;
+            mount_enroll_answer(&server, enabled, conflict_answer()).await;
+            let client = client_for(&server);
+
+            let err = handle_enroll_metadata(&client, &resolved(), enabled, !enabled)
+                .await
+                .unwrap_err();
+
+            match &err {
+                CliError::Api(ApiError::Conflict { message }) => {
+                    assert_eq!(message.as_str(), CONFLICT_MESSAGE);
+                }
+                other => panic!("expected a conflict error, got {other:?}"),
+            }
+            assert_ne!(err.exit_code(), 0);
+
+            let mut human = Vec::new();
+            render_error(&err, RenderMode::Human, &mut human).unwrap();
+            let human = String::from_utf8(human).unwrap();
+            assert!(human.contains(CONFLICT_MESSAGE), "{human}");
+
+            let mut machine = Vec::new();
+            render_error(&err, RenderMode::Json, &mut machine).unwrap();
+            let machine: serde_json::Value = serde_json::from_slice(&machine).unwrap();
+            assert_eq!(machine["error"], "cli_error");
+            let rendered = machine["message"].as_str().unwrap();
+            assert!(rendered.contains(CONFLICT_MESSAGE), "{rendered}");
+        }
+    }
+
+    /// Any other non-2xx answer also fails the command (it already did;
+    /// this pins that the fix kept it so).
+    #[tokio::test]
+    async fn enroll_metadata_other_error_answers_exit_non_zero() {
+        for status in [400, 404, 500] {
+            let server = MockServer::start().await;
+            let answer = ResponseTemplate::new(status).set_body_json(json!({
+                "error": {
+                    "code": "BASILICA_API_ERROR",
+                    "message": "refused",
+                    "timestamp": "2026-12-15T00:00:00Z",
+                    "retryable": false
+                }
+            }));
+            mount_enroll_answer(&server, true, answer).await;
+            let client = client_for(&server);
+
+            let err = handle_enroll_metadata(&client, &resolved(), true, false)
+                .await
+                .unwrap_err();
+
+            assert!(matches!(err, CliError::Api(_)), "{status}: {err:?}");
+            assert_ne!(err.exit_code(), 0, "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn enroll_metadata_success_returns_ok() {
+        for enabled in [true, false] {
+            let server = MockServer::start().await;
+            let answer =
+                ResponseTemplate::new(200).set_body_json(json!({ "publicMetadata": enabled }));
+            mount_enroll_answer(&server, enabled, answer).await;
+            let client = client_for(&server);
+
+            handle_enroll_metadata(&client, &resolved(), enabled, !enabled)
+                .await
+                .unwrap();
+        }
     }
 }

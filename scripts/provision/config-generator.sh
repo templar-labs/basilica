@@ -1,5 +1,5 @@
 #!/bin/bash
-# Fixed configuration generator for Basilica services
+# Configuration generator for Basilica services
 
 set -e
 
@@ -33,12 +33,21 @@ generate_config() {
     
     log_info "Generating config from $(basename "$template_file")"
     
-    # Load environment variables
+    # Load template defaults first, then the environment file on top, so an
+    # environment only has to set what differs from the template
+    local defaults_file="$SCRIPT_DIR/environments/template.conf"
+    set -a
+    source "$defaults_file"
     source "$env_file"
-    
-    # Export all variables for envsubst
-    export $(grep -v '^#' "$env_file" | grep '=' | cut -d= -f1)
-    
+    set +a
+
+    # Certificates are bound to this address, so the TEST-NET-1 placeholder (or an
+    # unset/non-IP value) must never be rendered into a config
+    if ! python3 -c 'import ipaddress, sys; n = ipaddress.ip_network(sys.argv[1], strict=False); sys.exit(1 if n.subnet_of(ipaddress.ip_network("192.0.2.0/24")) else 0)' "${VERIFIER_EGRESS_IP:-}" 2>/dev/null; then
+        log_error "VERIFIER_EGRESS_IP must be a real IP address or CIDR range (not unset or in 192.0.2.0/24), got: ${VERIFIER_EGRESS_IP:-<unset>}"
+        return 1
+    fi
+
     # Use envsubst to replace variables
     envsubst < "$template_file" > "$output_file"
     
@@ -58,7 +67,7 @@ validate_toml() {
     
     # Skip validation if python3 or toml module not available
     if ! command -v python3 &> /dev/null; then
-        log_warn "Python3 not found, skipping TOML validation"
+        log_warning "Python3 not found, skipping TOML validation"
         return 0
     fi
     
@@ -93,22 +102,10 @@ generate_all_configs() {
     
     log_header "Generating configurations for $env environment"
     
-    # Generate executor config
+    # Generate verifier config
     generate_config \
-        "$TEMPLATE_DIR/executor.toml.template" \
-        "$CONFIG_OUTPUT_DIR/executor.toml" \
-        "$env_file" || return 1
-    
-    # Generate miner config
-    generate_config \
-        "$TEMPLATE_DIR/miner.toml.template" \
-        "$CONFIG_OUTPUT_DIR/miner.toml" \
-        "$env_file" || return 1
-    
-    # Generate validator config
-    generate_config \
-        "$TEMPLATE_DIR/validator.toml.template" \
-        "$CONFIG_OUTPUT_DIR/validator.toml" \
+        "$TEMPLATE_DIR/verifier.toml.template" \
+        "$CONFIG_OUTPUT_DIR/verifier.toml" \
         "$env_file" || return 1
     
     log_success "All configurations generated successfully"
@@ -123,22 +120,10 @@ main() {
         all)
             generate_all_configs "$@"
             ;;
-        executor)
+        verifier)
             generate_config \
-                "$TEMPLATE_DIR/executor.toml.template" \
-                "$CONFIG_OUTPUT_DIR/executor.toml" \
-                "$SCRIPT_DIR/environments/${1:-production}.conf"
-            ;;
-        miner)
-            generate_config \
-                "$TEMPLATE_DIR/miner.toml.template" \
-                "$CONFIG_OUTPUT_DIR/miner.toml" \
-                "$SCRIPT_DIR/environments/${1:-production}.conf"
-            ;;
-        validator)
-            generate_config \
-                "$TEMPLATE_DIR/validator.toml.template" \
-                "$CONFIG_OUTPUT_DIR/validator.toml" \
+                "$TEMPLATE_DIR/verifier.toml.template" \
+                "$CONFIG_OUTPUT_DIR/verifier.toml" \
                 "$SCRIPT_DIR/environments/${1:-production}.conf"
             ;;
         help|*)
@@ -149,9 +134,7 @@ Usage: config-generator.sh <command> [environment]
 
 Commands:
     all         Generate all service configurations
-    executor    Generate executor configuration only
-    miner       Generate miner configuration only
-    validator   Generate validator configuration only
+    verifier    Generate verifier configuration only
 
 Environment:
     production  Production environment (default)
@@ -160,8 +143,8 @@ Environment:
 
 Examples:
     config-generator.sh all production
-    config-generator.sh miner staging
-    config-generator.sh validator testnet
+    config-generator.sh verifier staging
+    config-generator.sh verifier testnet
 EOF
             ;;
     esac

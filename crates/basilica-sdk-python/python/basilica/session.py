@@ -59,8 +59,9 @@ class SessionUnavailableError(SessionServingError):
     """The session kept answering with a retryable 503 (a replica draining,
     or an engine fault being repaired) until the retry budget ran out.
 
-    ``error_type`` is the last refusal's type (``SessionDraining`` or
-    ``EngineFault``). A subclass of :class:`SessionServingError`, so code
+    ``error_type`` is the last refusal's type (``SessionDraining``,
+    ``EngineFault``, or on a keep session ``RevisionRolledBack`` or
+    ``WeightUpdateTimeout``). A subclass of :class:`SessionServingError`, so code
     that catches that keeps working.
     """
 
@@ -70,10 +71,22 @@ class SessionUnavailableError(SessionServingError):
 
 
 #: 503 refusals the session's consumer uses for conditions that clear on
-#: their own: a replica in its preStop drain, and a replica whose engine
-#: weights match no revision until it reloads an anchor. Generation is safe
-#: to resend (seeded, no side effects, an asserted revision is re-checked).
-RETRYABLE_503_TYPES = frozenset({"SessionDraining", "EngineFault"})
+#: their own: a replica in its preStop drain, a replica whose engine weights
+#: match no revision until it reloads an anchor, and on a keep session a
+#: request cut by a weight update (an engine fault, a backward move, a
+#: timeout; a cut carries no tokens). Generation is safe to resend (seeded,
+#: no side effects, an asserted ``revision`` or ``minRevision`` is
+#: re-checked).
+#: ``EngineStarting``: a keep session's restarted replica that has not yet
+#: read which weights its engine holds (consumer G2-M2); it says "retry".
+RETRYABLE_503_TYPES = frozenset(
+    {"SessionDraining", "EngineFault", "RevisionRolledBack", "WeightUpdateTimeout", "EngineStarting"}
+)
+
+#: ``revision_policy`` values: ``"straddle"`` (a keep session's default: a
+#: request may continue on newer revisions) or ``"exact"`` (one revision; a
+#: weight update waits for the request).
+REVISION_POLICIES = ("straddle", "exact")
 
 _log = logging.getLogger(__name__)
 
@@ -81,6 +94,11 @@ _log = logging.getLogger(__name__)
 class _Unreachable(Exception):
     """The session could not be reached (DNS, connect, reset, timeout),
     raised inside ``_post_json``; retried like a retryable 503."""
+
+
+class _SpansRequired(SessionServingError):
+    """400 ``RevisionSpansRequired``: a keep session refused a request
+    without ``return_revision_spans`` before admitting it."""
 
 
 class _Retryable(Exception):
@@ -113,6 +131,16 @@ def _retry_after(e: urllib.error.HTTPError) -> Optional[float]:
     if not math.isfinite(delay):
         return None
     return max(delay, 0.0)
+
+
+@dataclass(frozen=True)
+class RevisionSpan:
+    """Output tokens ``[start, end)`` of one choice were sampled by
+    ``revision``'s weights (``None``: the base model)."""
+
+    revision: Optional[str]
+    start: int
+    end: int
 
 
 @dataclass
@@ -155,6 +183,27 @@ class GenerateResult:
     #: That replica's acked state digest for ``served_revision``, when it
     #: has one (None between the steps of a multi-step activation).
     served_state_digest: Optional[str] = None
+    #: ``return_routing=True`` (a session with ``serving.routing``): per
+    #: choice, the routed experts as base64 ``.npy`` (rows, layers, experts),
+    #: one row per position from ``routing_start`` to the last sampled token,
+    #: which has none. Decode with ``basilica.routing.decode_routed_experts``;
+    #: assemble a multi-turn rollout with ``basilica.routing.RoutingAssembler``.
+    routed_experts: list = field(default_factory=list)
+    #: The position of the first row, and the sha256 of the prompt's ids
+    #: before it (little-endian u32), to check the rows line up.
+    routing_start: Optional[int] = None
+    routing_prefix_sha256: Optional[str] = None
+    #: Keep sessions (``serving.weightUpdate.mode: "keep"``): per choice, the
+    #: revisions that sampled its tokens, contiguous from 0 to
+    #: ``len(token_ids[i])`` in commit order (checked); empty when the
+    #: server sent none (drain sessions, older servers).
+    revision_spans: list = field(default_factory=list)
+    #: The distinct revisions of all spans, oldest first (``None``: the base
+    #: model); empty when the server sent none.
+    served_revisions: list = field(default_factory=list)
+    #: With ``return_serving_info`` on a keep session: total milliseconds
+    #: the request spent frozen in weight updates.
+    frozen_ms: Optional[int] = None
     #: The full response body for anything the shaped fields omit.
     raw: dict = field(default_factory=dict)
 
@@ -178,6 +227,85 @@ class ScoreResult:
     raw: dict = field(default_factory=dict)
 
 
+def _int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _keep_columns(
+    out: dict,
+    choices: list,
+    token_ids: list,
+    *,
+    asked: bool,
+    min_revision: Optional[str],
+    exact: bool,
+) -> tuple:
+    """``(revision_spans, served_revisions)`` of a response, checked (the
+    consumer's own span check, R4, as far as a client can see it). Any
+    violation raises :class:`SessionServingError`: tokens whose revision is
+    unknown must not reach a trainer."""
+    served = out.get("servedRevisions")
+    if served is None:
+        if asked:
+            raise SessionServingError(
+                "the session ignored the keep-mode fields (no servedRevisions in its "
+                "answer): it is not a keep session (serving.weightUpdate.mode \"keep\") "
+                "or its server predates them; on a drain session assert revision= instead"
+            )
+        if min_revision is not None:
+            raise SessionServingError(
+                "the session ignored the keep-mode fields (no servedRevisions in its "
+                "answer), so minRevision was not checked: its server predates minRevision "
+                "on drain sessions; assert revision= instead"
+            )
+        return [], []
+    if (
+        not isinstance(served, list)
+        or not all(r is None or isinstance(r, str) for r in served)
+        or len(set(served)) != len(served)
+    ):
+        raise SessionServingError(f"malformed servedRevisions: {served!r}")
+    if min_revision is not None and (
+        None in served or (min_revision in served and served[0] != min_revision)
+    ):
+        raise SessionServingError(
+            f"the session served revisions {served!r}, older than minRevision "
+            f"{min_revision!r}"
+        )
+    raw = [choice.get("revisionSpans") for choice in choices]
+    if not asked and not (choices and all(isinstance(r, list) for r in raw)):
+        return [], list(served)
+    columns = []
+    for i, spans in enumerate(raw):
+        def bad(why: str) -> SessionServingError:
+            return SessionServingError(f"revision spans of choice {i}: {why}: {spans!r}")
+
+        if not isinstance(spans, list):
+            raise bad("missing")
+        row, at, order = [], 0, 0
+        for span in spans:
+            if not isinstance(span, dict):
+                raise bad("a span is not an object")
+            rev, start, end = span.get("revision"), span.get("start"), span.get("end")
+            if not (rev is None or isinstance(rev, str)) or not _int(start) or not _int(end):
+                raise bad("a span is malformed")
+            if start != at or end <= start:
+                raise bad(f"not contiguous at {start}..{end} (expected start {at})")
+            if rev not in served:
+                raise bad(f"revision {rev!r} is not in servedRevisions")
+            if served.index(rev) < order:
+                raise bad("revisions out of commit order")
+            if exact and rev != out.get("servedRevision"):
+                raise bad("an exact request straddled revisions")
+            order, at = served.index(rev), end
+            row.append(RevisionSpan(rev, start, end))
+        ids = token_ids[i] if i < len(token_ids) else None
+        if isinstance(ids, list) and at != len(ids):
+            raise bad(f"spans cover {at} tokens, the choice has {len(ids)}")
+        columns.append(row)
+    return columns, list(served)
+
+
 def _is_flat_logprobs(value: Any) -> bool:
     return isinstance(value, list) and all(
         v is None or isinstance(v, (int, float)) for v in value
@@ -194,11 +322,25 @@ class RlSessionClient:
         token: str,
         *,
         publisher: Any = None,
+        telemetry: Any = None,
         api: Any = None,
         session_uid: Optional[str] = None,
         timeout: float = 1800.0,
         retry_budget_s: float = 300.0,
+        weight_update: Optional[dict] = None,
     ):
+        if weight_update is not None and not isinstance(weight_update, dict):
+            raise ValueError(
+                f"weight_update must be the session's serving.weightUpdate dict, "
+                f"got {type(weight_update).__name__}"
+            )
+        #: The session's ``serving.weightUpdate`` (``{"mode", "kv"}``) when
+        #: known (``client.rl.open_session(..., session_uid=...)`` reads it);
+        #: None: not known, treated as drain until the session says
+        #: otherwise (a keep session's ``RevisionSpansRequired``).
+        self.weight_update = dict(weight_update) if weight_update is not None else None
+        # A keep session refused a request without spans: it is keep.
+        self._keep_learned = False
         self._base = url.rstrip("/")
         self._token = token
         self._timeout = timeout
@@ -209,8 +351,22 @@ class RlSessionClient:
         self._publisher = publisher
         self._api = api
         self._session_uid = session_uid
+        if telemetry is not None and session_uid and telemetry.session_uid != session_uid:
+            raise ValueError("telemetry belongs to a different session")
+        self._telemetry = telemetry
+
+    def telemetry_snapshot(self) -> dict:
+        """Latest rollout metrics for the trainer's own log call, or an empty dict."""
+        return self._telemetry.snapshot() if self._telemetry is not None else {}
 
     # -- serving (T4 dialect) ---------------------------------------------
+
+    def _is_keep(self) -> bool:
+        mode = (self.weight_update or {}).get("mode")
+        return mode == "keep" or self._keep_learned
+
+    def _known_drain(self) -> bool:
+        return self.weight_update is not None and not self._is_keep()
 
     def generate(
         self,
@@ -226,6 +382,11 @@ class RlSessionClient:
         top_logprobs: Optional[int] = None,
         return_prompt_logprobs: bool = False,
         return_serving_info: bool = False,
+        return_routing: bool = False,
+        routing_start: Optional[int] = None,
+        min_revision: Optional[str] = None,
+        revision_policy: Optional[str] = None,
+        return_revision_spans: Optional[bool] = None,
         **extra: Any,
     ) -> GenerateResult:
         """Sample from the session (interface doc step 5).
@@ -240,16 +401,53 @@ class RlSessionClient:
         prefix computed once).
 
         Opt-in extras (each sent only when set): ``top_logprobs=k`` (0 to
-        20) fills ``top_logprob_ids`` / ``top_logprobs``;
+        the session's ``maxLogprobs``, 20 by default, at most 64) fills
+        ``top_logprob_ids`` / ``top_logprobs``;
         ``return_prompt_logprobs=True`` fills ``prompt_logprobs``, at the
         cost of a full prefill per prompt (the engine skips prefix-cache
         reads for it), so ask once per GRPO group rather than per sample;
         ``return_serving_info=True`` fills only ``logprobs_mode``,
         ``replica`` and ``served_state_digest``, which the other two also
-        fill.
+        fill. ``return_routing=True`` (one prompt of token ids, a session
+        created with ``serving.routing``) fills ``routed_experts``,
+        ``routing_start`` and ``routing_prefix_sha256``; ``routing_start=N``
+        asks for rows from position N (default: the first sampled token).
+
+        Keep sessions (``serving.weightUpdate.mode: "keep"``), where a weight
+        update does not wait for requests in flight: ``revision`` checks the
+        revision at admission only, and each choice's tokens may come from
+        several revisions, named by ``result.revision_spans`` (checked:
+        contiguous, covering every token, in commit order; a violation raises
+        :class:`SessionServingError`). ``return_revision_spans`` defaults to
+        what the session needs: sent on a keep session (which refuses
+        requests without it), omitted otherwise; a client that does not
+        know the mode learns it from the session's refusal and resends once.
+        ``min_revision=R`` refuses (:class:`StaleRevisionError`, nothing
+        sampled) unless the replica serves R or a later revision, on keep
+        and drain sessions alike (a drain session answers with the one
+        revision in ``served_revisions``; a server that ignores the field
+        raises :class:`SessionServingError` instead of returning unchecked
+        tokens).
+        ``revision_policy="exact"`` keeps the request on one revision (a
+        weight update waits for it); ``"straddle"`` is the keep default. A
+        drain session serves every request on one revision, so the policy is
+        not sent there. A request cut by a weight update (503
+        ``EngineFault``, ``RevisionRolledBack``, ``WeightUpdateTimeout``,
+        no tokens) is retried with the same fields like a draining replica.
         """
         if (token_ids is None) == (prompt is None):
             raise ValueError("pass exactly one of token_ids= or prompt=")
+        if revision_policy is not None and revision_policy not in REVISION_POLICIES:
+            raise ValueError(
+                f"revision_policy must be one of {REVISION_POLICIES}, got {revision_policy!r}"
+            )
+        if min_revision is not None and (not isinstance(min_revision, str) or not min_revision):
+            raise ValueError(f"min_revision must be a revision name, got {min_revision!r}")
+        if return_revision_spans is not None and not isinstance(return_revision_spans, bool):
+            raise ValueError(
+                f"return_revision_spans must be a bool or None, got {return_revision_spans!r}"
+            )
+        known_drain = self._known_drain()
         body: dict = {
             "n": n,
             "max_tokens": max_tokens,
@@ -274,9 +472,30 @@ class RlSessionClient:
             body["return_prompt_logprobs"] = True
         if return_serving_info:
             body["return_serving_info"] = True
+        if return_routing:
+            body["return_routing"] = True
+            if routing_start is not None:
+                body["routing_start"] = routing_start
+        elif routing_start is not None:
+            raise ValueError("routing_start needs return_routing=True")
+        if min_revision is not None:
+            body["minRevision"] = min_revision
+        if revision_policy is not None and not known_drain:
+            body["revisionPolicy"] = revision_policy
+        if return_revision_spans or (return_revision_spans is None and self._is_keep()):
+            body["return_revision_spans"] = True
         body.update(extra)
 
-        out = self._post_json("/v1/completions", body)
+        try:
+            out = self._post_json("/v1/completions", body)
+        except _SpansRequired:
+            if return_revision_spans is not None or body.get("return_revision_spans"):
+                raise
+            # Refused before admission: nothing was sampled or billed.
+            _log.info("the session updates weights in flight (keep): asking for revision spans")
+            self._keep_learned = True
+            body["return_revision_spans"] = True
+            out = self._post_json("/v1/completions", body)
         result = GenerateResult(
             served_revision=out.get("servedRevision"),
             raw=out,
@@ -303,6 +522,21 @@ class RlSessionClient:
         # passing ``prompt_logprobs`` straight through) stay in ``raw``.
         if choices and all(_is_flat_logprobs(p) for p in prompt_lps):
             result.prompt_logprobs = prompt_lps
+        routed = [choice.get("routed_experts") for choice in choices]
+        if choices and all(isinstance(r, str) for r in routed):
+            result.routed_experts = routed
+            result.routing_start = out.get("routingStart")
+            result.routing_prefix_sha256 = out.get("routingPrefixSha256")
+        result.revision_spans, result.served_revisions = _keep_columns(
+            out,
+            choices,
+            result.token_ids,
+            asked=bool(body.get("return_revision_spans")),
+            min_revision=body.get("minRevision"),
+            exact=body.get("revisionPolicy") == "exact",
+        )
+        frozen = out.get("frozenMs")
+        result.frozen_ms = frozen if _int(frozen) else None
         return result
 
     def score(
@@ -413,6 +647,8 @@ class RlSessionClient:
             # "When something fails, the reason says who acts").
             if err.get("type") == "StaleRevision" or e.code == 409:
                 raise StaleRevisionError(message) from e
+            if e.code == 400 and err.get("type") == "RevisionSpansRequired":
+                raise _SpansRequired(f"HTTP 400: {message}") from e
             if e.code == 503 and err.get("type") in RETRYABLE_503_TYPES:
                 raise _Retryable(err["type"], message, _retry_after(e)) from e
             raise SessionServingError(f"HTTP {e.code}: {message}") from e
@@ -463,6 +699,19 @@ class RlSessionClient:
         """Resume this parked session on the same lineage."""
         return self._need_api().resume_session(self._session_uid)
 
+    def wait_ready(self, **kwargs: Any) -> dict:
+        """Block until this rollout session reaches ``active`` and return its
+        session document. Accepts the same arguments as
+        :meth:`basilica.rl.RlNamespace.wait_session` (``timeout_s``, ``poll_s``,
+        ``on_progress``, ``fail_on_offering_unavailable_s``)."""
+        return self._need_api().wait_session(self._session_uid, **kwargs)
+
+    def parked_reason(self) -> Optional[str]:
+        """Why this session is parked: ``"idle"`` when the platform parked it
+        after its idle threshold (see ``idle_park_after_minutes`` on
+        ``create_session``), ``None`` while it runs or when you parked it."""
+        return self._need_api().get_session(self._session_uid).get("parkedReason")
+
     def publish(self, named_tensors, *, revision: str) -> dict:
         return self._need_publisher().publish(named_tensors, revision=revision)
 
@@ -486,11 +735,14 @@ class TrajectoryTurn:
     """One turn of a :class:`Trajectory`: the sampled tokens sit at
     ``token_range`` (start inclusive, end exclusive) in the turn's full
     sequence (its prompt followed by its completion), and
-    ``served_revision`` generated them."""
+    ``served_revision`` generated them (on a keep session: admitted them;
+    ``revision_spans`` then names the revision of every token, in positions
+    of the full sequence)."""
 
     turn: int
     token_range: tuple
     served_revision: Optional[str]
+    revision_spans: list = field(default_factory=list)
 
 
 class Trajectory:
@@ -506,6 +758,13 @@ class Trajectory:
       the trajectory, or keep what ``turns`` holds).
     - ``"allow_switch"``: no assertion; the switch is recorded and
       ``switches`` lists it.
+
+    On a keep session a turn may straddle a weight update. ``"strict"``
+    sends ``revision_policy="exact"`` on every turn, so each turn runs on
+    one revision, and raises :class:`StaleRevisionError` if a turn's spans
+    still name another (a client that learned the mode on that turn).
+    ``"allow_switch"`` records each turn's ``revision_spans``; ``switches``
+    compares the turns' admission revisions.
 
     Example::
 
@@ -558,6 +817,13 @@ class Trajectory:
                 )
             if want is not None:
                 kwargs["revision"] = want
+        if self.policy == "strict" and self._session._is_keep():
+            if kwargs.get("revision_policy") not in (None, "exact"):
+                raise ValueError(
+                    "a strict trajectory runs every turn on one revision: "
+                    f"revision_policy={kwargs['revision_policy']!r} conflicts"
+                )
+            kwargs["revision_policy"] = "exact"
         out = self._session.generate(token_ids=ids, n=1, **kwargs)
         if pinned and out.served_revision != self.pinned_revision:
             # Only reachable when the first turn ran on the base model,
@@ -566,8 +832,23 @@ class Trajectory:
                 f"trajectory pinned to {self.pinned_revision!r} but turn "
                 f"{len(self.turns)} was served by {out.served_revision!r}"
             )
+        spans = out.revision_spans[0] if out.revision_spans else []
+        if self.policy == "strict" and any(
+            span.revision != out.served_revision for span in spans
+        ):
+            raise StaleRevisionError(
+                f"turn {len(self.turns)} straddled revisions "
+                f"{[span.revision for span in spans]!r}; a strict trajectory needs one"
+            )
         completion = out.token_ids[0] if out.token_ids else None
         start = len(ids)
         end = start + len(completion or [])
-        self.turns.append(TrajectoryTurn(len(self.turns), (start, end), out.served_revision))
+        self.turns.append(
+            TrajectoryTurn(
+                len(self.turns),
+                (start, end),
+                out.served_revision,
+                [RevisionSpan(sp.revision, start + sp.start, start + sp.end) for sp in spans],
+            )
+        )
         return out

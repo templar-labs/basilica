@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Basilica BYOT (bring your own trainer): one-command staging demo.
 #
-#   curl -fsSL https://raw.githubusercontent.com/one-covenant/basilica/main/examples/byot/byot-demo.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot/byot-demo.sh | bash
 #
 # You keep the trainer. Basilica runs the rollout fleet. This script plays the
 # trainer's side of that contract from your laptop: it registers a model

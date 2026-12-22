@@ -127,9 +127,8 @@ cargo install cargo-watch cargo-edit cargo-audit || true
 echo -e "${GREEN}Dependencies installed successfully!${NC}"
 echo
 echo "Next steps:"
-echo "1. Generate validator key: just gen-key"
-echo "2. Build the project: just build"
-echo "3. Run tests: just test"
+echo "1. Build the project: just build"
+echo "2. Run tests: just test"
 
 # Check if reboot is needed
 if [[ -f /var/run/reboot-required ]]; then

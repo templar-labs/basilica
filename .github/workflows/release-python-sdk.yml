@@ -259,8 +259,8 @@ jobs:
 
             - [Python SDK Documentation](https://docs.basilica.ai/python-sdk)
             - [API Reference](https://docs.basilica.ai/api)
-            - [Examples](https://github.com/one-covenant/basilica/tree/main/crates/basilica-sdk-python/examples)
-            - [Changelog](https://github.com/one-covenant/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md)
+            - [Examples](https://github.com/templar-labs/basilica/tree/main/crates/basilica-sdk-python/examples)
+            - [Changelog](https://github.com/templar-labs/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md)
 
             ## PyPI Package
 
@@ -276,7 +276,7 @@ jobs:
 
             ## What's Changed
 
-            See [CHANGELOG.md](https://github.com/one-covenant/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md) for detailed changes.
+            See [CHANGELOG.md](https://github.com/templar-labs/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md) for detailed changes.
           files: dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

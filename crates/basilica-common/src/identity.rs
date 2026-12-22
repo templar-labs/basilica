@@ -1,10 +1,8 @@
 //! Identity types for Basilica
 //!
 //! This module defines the core identity types used throughout the system:
-//! - `Hotkey`: Bittensor hotkey in SS58 format (re-exported from bittensor crate)
-//! - `NodeId`: Unique identifier for compute nodes (from node_identity module)
-//! - `ValidatorUid`: Bittensor validator UID
-//! - `MinerUid`: Bittensor miner UID
+//! - `BourseProviderId`: the Basilica account that owns Bourse nodes
+//! - `NodeId`: UUID v4 assigned by the API to one registered machine
 //! - `JobId`: Unique identifier for computational jobs
 //!
 //! All types implement the standard traits needed for hashing, comparison,
@@ -17,101 +15,89 @@ use uuid::Uuid;
 // Import NodeId from node_identity module
 pub use crate::node_identity::NodeId;
 
-// Re-export Hotkey and AccountId from the bittensor crate as the canonical source
-pub use bittensor::AccountId;
-pub use bittensor::Hotkey;
+/// Longest accepted provider identifier, in bytes.
+pub const BOURSE_PROVIDER_ID_MAX_LEN: usize = 256;
 
-/// Bittensor validator unique identifier
+/// Error returned when a string is not a valid [`BourseProviderId`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BourseProviderIdError {
+    #[error("bourse provider id is empty")]
+    Empty,
+    #[error("bourse provider id is longer than {BOURSE_PROVIDER_ID_MAX_LEN} bytes")]
+    TooLong,
+    #[error("bourse provider id contains whitespace or control characters")]
+    InvalidCharacter,
+}
+
+/// Identity of a Bourse provider: the `user_id` of the Basilica account
+/// (an Auth0 subject or the owner of an API key) that registered nodes.
 ///
 /// # Implementation Notes
-/// - u16 as per Bittensor protocol specifications
-/// - Range typically 0-4095 depending on subnet configuration
-/// - Used in metagraph operations and weight setting
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ValidatorUid(u16);
+/// - Stored as the account's existing `user_id` string, so no mapping table exists
+/// - Never contains whitespace or control characters, so it is safe in logs and
+///   in line-oriented formats
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct BourseProviderId(String);
 
-impl ValidatorUid {
-    /// Create a new ValidatorUid
-    ///
-    /// # Arguments
-    /// * `uid` - The validator UID (0-4095 typically)
-    pub fn new(uid: u16) -> Self {
-        ValidatorUid(uid)
+impl BourseProviderId {
+    /// Create a provider id from an account `user_id`
+    pub fn new(user_id: impl Into<String>) -> Result<Self, BourseProviderIdError> {
+        let user_id = user_id.into();
+        if user_id.is_empty() {
+            return Err(BourseProviderIdError::Empty);
+        }
+        if user_id.len() > BOURSE_PROVIDER_ID_MAX_LEN {
+            return Err(BourseProviderIdError::TooLong);
+        }
+        if user_id.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(BourseProviderIdError::InvalidCharacter);
+        }
+        Ok(BourseProviderId(user_id))
     }
 
-    /// Get the inner u16 value
-    pub fn as_u16(&self) -> u16 {
-        self.0
+    /// Get the account `user_id` as a string slice
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 
-    /// Convert to u16
-    pub fn into_u16(self) -> u16 {
+    /// Convert to the owned account `user_id`
+    pub fn into_string(self) -> String {
         self.0
     }
 }
 
-impl fmt::Display for ValidatorUid {
+impl fmt::Display for BourseProviderId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
+        f.write_str(&self.0)
     }
 }
 
-impl From<u16> for ValidatorUid {
-    fn from(uid: u16) -> Self {
-        ValidatorUid(uid)
+impl AsRef<str> for BourseProviderId {
+    fn as_ref(&self) -> &str {
+        &self.0
     }
 }
 
-impl From<ValidatorUid> for u16 {
-    fn from(uid: ValidatorUid) -> u16 {
-        uid.0
+impl std::str::FromStr for BourseProviderId {
+    type Err = BourseProviderIdError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        BourseProviderId::new(s)
     }
 }
 
-/// Bittensor miner unique identifier
-///
-/// # Implementation Notes
-/// - u16 as per Bittensor protocol specifications
-/// - Range typically 0-4095 depending on subnet configuration
-/// - Used in metagraph operations and scoring
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct MinerUid(u16);
+impl TryFrom<String> for BourseProviderId {
+    type Error = BourseProviderIdError;
 
-impl MinerUid {
-    /// Create a new MinerUid
-    ///
-    /// # Arguments
-    /// * `uid` - The miner UID (0-4095 typically)
-    pub fn new(uid: u16) -> Self {
-        MinerUid(uid)
-    }
-
-    /// Get the inner u16 value
-    pub fn as_u16(&self) -> u16 {
-        self.0
-    }
-
-    /// Convert to u16
-    pub fn into_u16(self) -> u16 {
-        self.0
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        BourseProviderId::new(value)
     }
 }
 
-impl fmt::Display for MinerUid {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl From<u16> for MinerUid {
-    fn from(uid: u16) -> Self {
-        MinerUid(uid)
-    }
-}
-
-impl From<MinerUid> for u16 {
-    fn from(uid: MinerUid) -> u16 {
-        uid.0
+impl From<BourseProviderId> for String {
+    fn from(id: BourseProviderId) -> String {
+        id.0
     }
 }
 
@@ -120,7 +106,7 @@ impl From<MinerUid> for u16 {
 /// # Implementation Notes
 /// - Uses UUID v4 for global uniqueness
 /// - Generated when job is created
-/// - Used for tracking job state across nodes and miners
+/// - Used for tracking job state across nodes and providers
 /// - Persisted in verification logs and job databases
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct JobId(Uuid);
@@ -170,85 +156,52 @@ impl std::str::FromStr for JobId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::node_identity::NodeIdentity;
 
     #[test]
-    fn test_hotkey_creation_valid_addresses() {
-        // Test known valid SS58 addresses
-        let valid_hotkeys = vec![
-            "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
-            "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty",
-            "5DAAnrj7VHTznn2AWBemMuyBwZWs6FNFjdyVXUeYum3PTXFy",
-            "5HGjWAeFDfFCWPsjFQdVV2Msvz2XtMktvgocEZcCj68kUMaw",
-        ];
+    fn test_bourse_provider_id_accepts_account_ids() {
+        for id in ["auth0|65f0c0ffee", "user_123", "api-key-owner@example"] {
+            let parsed = BourseProviderId::new(id).unwrap();
+            assert_eq!(parsed.as_str(), id);
+            assert_eq!(parsed.to_string(), id);
+        }
+    }
 
-        for hotkey_str in valid_hotkeys {
-            let hotkey = Hotkey::new(hotkey_str.to_string());
-            assert!(
-                hotkey.is_ok(),
-                "Failed to create hotkey from valid SS58 address: {hotkey_str}"
-            );
-
-            // Verify round-trip conversion
-            let hotkey = hotkey.unwrap();
-            assert_eq!(hotkey.as_str(), hotkey_str);
-
-            // Verify it can be converted to AccountId (via bittensor)
-            assert!(
-                hotkey.to_account_id().is_ok(),
-                "Valid hotkey should convert to AccountId: {hotkey_str}"
+    #[test]
+    fn test_bourse_provider_id_rejects_bad_input() {
+        assert_eq!(BourseProviderId::new(""), Err(BourseProviderIdError::Empty));
+        assert_eq!(
+            BourseProviderId::new("a".repeat(BOURSE_PROVIDER_ID_MAX_LEN + 1)),
+            Err(BourseProviderIdError::TooLong)
+        );
+        for bad in ["has space", "tab\t", "new\nline", "nul\0"] {
+            assert_eq!(
+                BourseProviderId::new(bad),
+                Err(BourseProviderIdError::InvalidCharacter)
             );
         }
     }
 
     #[test]
-    fn test_hotkey_creation_invalid_addresses() {
-        // Test various invalid formats
-        let invalid_hotkeys = vec![
-            ("", "Empty hotkey should be rejected"),
-            ("invalid", "Too short address should be rejected"),
-            (
-                "not_an_address_at_all",
-                "Completely invalid format should be rejected",
-            ),
-        ];
-
-        for (invalid_hotkey, reason) in invalid_hotkeys {
-            let result = Hotkey::new(invalid_hotkey.to_string());
-            assert!(result.is_err(), "{reason}: {invalid_hotkey}");
-        }
+    fn test_bourse_provider_id_serde_is_a_plain_string() {
+        let id = BourseProviderId::new("auth0|abc").unwrap();
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, "\"auth0|abc\"");
+        assert_eq!(serde_json::from_str::<BourseProviderId>(&json).unwrap(), id);
+        assert!(serde_json::from_str::<BourseProviderId>("\"\"").is_err());
     }
 
     #[test]
     fn test_node_id() {
-        // NodeId from node_identity module requires a seed
-        let id1 = NodeId::new("test-seed-1").unwrap();
-        let id2 = NodeId::new("test-seed-2").unwrap();
-        // Different seeds produce different IDs
-        assert_ne!(id1.uuid, id2.uuid);
+        // Node ids are random UUID v4 values assigned by the API
+        let id1 = NodeId::generate();
+        let id2 = NodeId::generate();
+        assert_ne!(id1, id2);
+        assert_eq!(id1.uuid().get_version_num(), 4);
 
-        // Same seed produces same ID (deterministic)
-        let id3 = NodeId::new("test-seed-1").unwrap();
-        assert_eq!(id1.uuid, id3.uuid);
-    }
-
-    #[test]
-    fn test_validator_uid() {
-        let uid = ValidatorUid::new(42);
-        assert_eq!(uid.as_u16(), 42);
-        assert_eq!(uid.to_string(), "42");
-
-        let uid_from_u16: ValidatorUid = 100u16.into();
-        assert_eq!(uid_from_u16.as_u16(), 100);
-    }
-
-    #[test]
-    fn test_miner_uid() {
-        let uid = MinerUid::new(123);
-        assert_eq!(uid.as_u16(), 123);
-        assert_eq!(uid.to_string(), "123");
-
-        let uid_from_u16: MinerUid = 456u16.into();
-        assert_eq!(uid_from_u16.as_u16(), 456);
+        // The textual form round-trips
+        let parsed: NodeId = id1.to_string().parse().unwrap();
+        assert_eq!(parsed, id1);
     }
 
     #[test]
@@ -268,17 +221,5 @@ mod tests {
         let serialized = serde_json::to_string(&job_id).unwrap();
         let deserialized: JobId = serde_json::from_str(&serialized).unwrap();
         assert_eq!(job_id, deserialized);
-    }
-
-    #[test]
-    fn test_hotkey_account_id_conversion() {
-        // Test valid SS58 address
-        let valid_hotkey = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
-        let hotkey = Hotkey::new(valid_hotkey.to_string()).unwrap();
-
-        // Test conversion to AccountId and back (using bittensor types)
-        let account_id = hotkey.to_account_id().unwrap();
-        let converted_hotkey = Hotkey::from_account_id(&account_id);
-        assert_eq!(hotkey.as_str(), converted_hotkey.as_str());
     }
 }

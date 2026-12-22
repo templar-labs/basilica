@@ -28,8 +28,7 @@ jobs:
   changes:
     runs-on: blacksmith-32vcpu-ubuntu-2404
     outputs:
-      validator: ${{ steps.changes.outputs.validator }}
-      miner: ${{ steps.changes.outputs.miner }}
+      verifier: ${{ steps.changes.outputs.verifier }}
       basilica-cli: ${{ steps.changes.outputs.basilica-cli }}
       basilica-sdk-python: ${{ steps.changes.outputs.basilica-sdk-python }}
       workspace: ${{ steps.changes.outputs.workspace }}
@@ -47,8 +46,8 @@ jobs:
     runs-on: blacksmith-32vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Validator artifact staging contracts
-        run: python3 -m unittest discover -s scripts/validator -p 'test_*.py'
+      - name: Verifier artifact staging contracts
+        run: python3 -m unittest discover -s scripts/verifier -p 'test_*.py'
       - name: Install pinned Rust toolchain
         run: |
           rustup show
@@ -131,6 +130,22 @@ jobs:
           # Respect `all-features = false` in deny.toml; the action default
           # of `--all-features` would otherwise override it.
           arguments: ""
+      # [[bans.features]] in deny.toml sees only the default-feature graph, so
+      # this lockfile tripwire covers every feature combination (#3679).
+      - name: Forbid OpenSSL TLS crates in Cargo.lock (RUSTSEC-2026-0600 guard)
+        run: |
+          test -s Cargo.lock || { echo "::error::Cargo.lock missing or empty"; exit 1; }
+          rc=0
+          grep -E '^name = "(openssl|openssl-sys|hyper-openssl|tokio-openssl)"$' Cargo.lock || rc=$?
+          case "$rc" in
+            1) ;;
+            0)
+              echo "::error file=Cargo.lock::OpenSSL TLS crate resolved; kube-client openssl-tls may be enabled, invalidating the RUSTSEC-2026-0600 ignore (#3679)"
+              exit 1 ;;
+            *)
+              echo "::error file=Cargo.lock::grep failed (rc=$rc); cannot verify the lockfile"
+              exit 1 ;;
+          esac
 
   semgrep:
     name: Semgrep SAST
@@ -189,16 +204,15 @@ jobs:
           tool: nextest
       - name: Run clippy on complex packages
         run: |
-          cargo clippy --locked -p basilica-miner --all-targets --all-features -- -D warnings
-          cargo clippy --locked -p basilica-validator --all-targets --all-features -- -D warnings
+          cargo clippy --locked -p basilica-verifier --all-targets --all-features -- -D warnings
           cargo clippy --locked -p basilica-cli --all-targets --all-features -- -D warnings
           cargo clippy --locked -p basilica-sdk --all-targets --all-features -- -D warnings
 
-  # Build and test validator
-  build-validator:
+  # Build and test verifier
+  build-verifier:
     runs-on: blacksmith-32vcpu-ubuntu-2404
     needs: changes
-    if: needs.changes.outputs.validator == 'true' || needs.changes.outputs.workspace == 'true'
+    if: needs.changes.outputs.verifier == 'true' || needs.changes.outputs.workspace == 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install pinned Rust toolchain
@@ -238,106 +252,25 @@ jobs:
           tool: nextest
       - name: Setup Blacksmith Builder
         uses: useblacksmith/setup-docker-builder@ac083cc84672d01c60d5e8561d0a939b697de542 # v1
-      - name: Generate test key
+      - name: Build and test verifier
         run: |
-          chmod +x scripts/gen-key.sh
-          ./scripts/gen-key.sh
-      - name: Build and test validator
-        run: |
-          VALIDATOR_PUBLIC_KEY=$(cat public_key.hex)
-          export VALIDATOR_PUBLIC_KEY
-          cargo build --locked -p basilica-validator
-          cargo nextest run --locked -p basilica-validator --all-features --no-fail-fast
-          ./target/debug/basilica-validator --help
+          cargo build --locked -p basilica-verifier
+          cargo nextest run --locked -p basilica-verifier --all-features --no-fail-fast
+          ./target/debug/basilica-verifier --help
       - name: Clean up space before Docker build
         run: |
           docker system prune -af
           df -h
       - name: Test Docker build script
         run: |
-          chmod +x scripts/validator/build.sh
-          BITTENSOR_NETWORK=finney ./scripts/validator/build.sh --no-extract
+          chmod +x scripts/verifier/build.sh
+          ./scripts/verifier/build.sh --no-extract
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_IGNOREFILE: .trivyignore.yaml
         with:
-          image-ref: basilica/validator:latest
-          scanners: vuln
-          vuln-type: os,library
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: "1"
-
-  # Build and test miner
-  build-miner:
-    runs-on: blacksmith-32vcpu-ubuntu-2404
-    needs: changes
-    if: needs.changes.outputs.miner == 'true' || needs.changes.outputs.workspace == 'true'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install pinned Rust toolchain
-        run: rustup show
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        with:
-          shared-key: "shared-cache"
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install protoc
-        shell: bash
-        run: |
-          set -euo pipefail
-          PROTOC_VERSION=25.9
-          PROTOC_ZIP=protoc-${PROTOC_VERSION}-linux-x86_64.zip
-          DOWNLOAD_URL=https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/${PROTOC_ZIP}
-          for attempt in 1 2 3 4 5; do
-            if curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors -o /tmp/${PROTOC_ZIP} "${DOWNLOAD_URL}"; then
-              break
-            fi
-            if [ "${attempt}" = "5" ]; then
-              echo "ERROR: protoc download failed after 5 attempts" >&2
-              exit 1
-            fi
-            sleep $((attempt * 10))
-          done
-          sudo unzip -q -o /tmp/${PROTOC_ZIP} -d /usr/local
-          rm -f /tmp/${PROTOC_ZIP}
-          protoc --version
-      - name: Cache and install system dependencies
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
-        with:
-          packages: pkg-config libssl-dev xxd mold clang python3-dev
-          version: 1.0
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@76c2e6406e52637deed7160d77bded76bd83e06e # v2.87.14
-        with:
-          tool: nextest
-      - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@ac083cc84672d01c60d5e8561d0a939b697de542 # v1
-      - name: Generate test key
-        run: |
-          chmod +x scripts/gen-key.sh
-          ./scripts/gen-key.sh
-      - name: Build and test miner
-        run: |
-          VALIDATOR_PUBLIC_KEY=$(cat public_key.hex)
-          export VALIDATOR_PUBLIC_KEY
-          cargo build --locked -p basilica-miner
-          cargo nextest run --locked -p basilica-miner --lib --no-fail-fast
-          ./target/debug/basilica-miner --help
-      - name: Clean up space before Docker build
-        run: |
-          docker system prune -af
-          df -h
-      - name: Test Docker build script
-        run: |
-          chmod +x scripts/miner/build.sh
-          BITTENSOR_NETWORK=finney ./scripts/miner/build.sh --no-extract
-      - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_IGNOREFILE: .trivyignore.yaml
-        with:
-          image-ref: basilica/miner:latest
+          image-ref: basilica/verifier:latest
           scanners: vuln
           vuln-type: os,library
           severity: CRITICAL,HIGH
@@ -505,8 +438,7 @@ jobs:
       - security-audit
       - semgrep
       - secret-scan
-      - build-validator
-      - build-miner
+      - build-verifier
       - build-cli
       - test-python-sdk
     if: ${{ !cancelled() }}
@@ -515,10 +447,8 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           WORKSPACE_SELECTED: ${{ needs.changes.outputs.workspace }}
-          VALIDATOR_SELECTED: ${{ needs.changes.outputs.validator }}
-          VALIDATOR_RESULT: ${{ needs.build-validator.result }}
-          MINER_SELECTED: ${{ needs.changes.outputs.miner }}
-          MINER_RESULT: ${{ needs.build-miner.result }}
+          VERIFIER_SELECTED: ${{ needs.changes.outputs.verifier }}
+          VERIFIER_RESULT: ${{ needs.build-verifier.result }}
           CLI_SELECTED: ${{ needs.changes.outputs['basilica-cli'] }}
           CLI_RESULT: ${{ needs.build-cli.result }}
           PYTHON_SELECTED: ${{ needs.changes.outputs['basilica-sdk-python'] }}
@@ -573,13 +503,11 @@ jobs:
           require_success "secret-scan" "$SECRET_SCAN_RESULT"
 
           require_selector "workspace selector" "$WORKSPACE_SELECTED"
-          require_selector "validator selector" "$VALIDATOR_SELECTED"
-          require_selector "miner selector" "$MINER_SELECTED"
+          require_selector "verifier selector" "$VERIFIER_SELECTED"
           require_selector "CLI selector" "$CLI_SELECTED"
           require_selector "Python SDK selector" "$PYTHON_SELECTED"
 
-          require_lane_result "build-validator" "$VALIDATOR_SELECTED" "$VALIDATOR_RESULT"
-          require_lane_result "build-miner" "$MINER_SELECTED" "$MINER_RESULT"
+          require_lane_result "build-verifier" "$VERIFIER_SELECTED" "$VERIFIER_RESULT"
           require_lane_result "build-cli" "$CLI_SELECTED" "$CLI_RESULT"
           require_lane_result "test-python-sdk" "$PYTHON_SELECTED" "$PYTHON_RESULT"
 

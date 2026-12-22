@@ -40,6 +40,10 @@ pub struct JobPortSpec {
     pub protocol: String,
 }
 
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
 fn default_tcp() -> String {
     "TCP".to_string()
 }
@@ -141,15 +145,18 @@ pub struct CreateJobRequest {
     /// Resource requirements
     pub resources: JobResources,
 
-    /// TTL in seconds (0 = no TTL)
-    #[serde(default)]
+    /// Maximum run time in seconds. Optional: 0 leaves it out of the request
+    /// and the server applies its maximum (24 hours by default); a value
+    /// above that maximum is refused.
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub ttl_seconds: u32,
 
     /// Optional job name
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 
-    /// Optional namespace
+    /// Deprecated; leave as `None`. The server always runs a job in the
+    /// caller's own namespace and rejects any other value with 403.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub namespace: Option<String>,
 
@@ -249,4 +256,38 @@ pub struct SuspendJobResponse {
 pub struct ResumeJobResponse {
     /// The resumed job ID
     pub job_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(ttl_seconds: u32) -> serde_json::Value {
+        serde_json::to_value(CreateJobRequest {
+            image: "img".into(),
+            command: vec![],
+            args: vec![],
+            env: vec![],
+            resources: JobResources {
+                cpu: "1".into(),
+                memory: "1Gi".into(),
+                gpus: JobGpuRequirements {
+                    count: 0,
+                    model: vec![],
+                },
+            },
+            ttl_seconds,
+            name: None,
+            namespace: None,
+            ports: vec![],
+            storage: None,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn zero_ttl_is_omitted_so_the_server_applies_its_maximum() {
+        assert!(request(0).get("ttl_seconds").is_none());
+        assert_eq!(request(600)["ttl_seconds"], 600);
+    }
 }

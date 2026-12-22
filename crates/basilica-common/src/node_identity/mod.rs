@@ -7,7 +7,7 @@
 //! ```
 //! use basilica_common::node_identity::{NodeId, NodeIdentity};
 //!
-//! let id = NodeId::new("my-seed").unwrap();
+//! let id = NodeId::generate();
 //! println!("UUID: {}", id.uuid());
 //! ```
 

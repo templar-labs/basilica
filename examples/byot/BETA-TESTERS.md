@@ -15,10 +15,10 @@ access key). The scripts ask for these once and save them in
 
 ```bash
 # The contract end to end from your laptop (about 45 to 60 minutes, one A100)
-curl -fsSL https://raw.githubusercontent.com/one-covenant/basilica/main/examples/byot/byot-demo.sh | bash
+curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot/byot-demo.sh | bash
 
 # Real GRPO training on a rented trainer GPU (about 35 to 45 minutes, three A100s)
-curl -fsSL https://raw.githubusercontent.com/one-covenant/basilica/main/examples/byot/byot-train.sh | bash
+curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot/byot-train.sh | bash
 ```
 
 **Keep the machine awake.** On macOS both scripts hold a `caffeinate`
@@ -94,7 +94,7 @@ session is deleted; until your SDK has it, read usage before the delete.
 | You see | What it means | What to do |
 |---|---|---|
 | `ConnectionError: error sending request ... dns error` (or another connection error) | A network blip between you and the API | Nothing: the scripts retry, and SDKs after 0.36.7 retry reads and deletes for up to 2 minutes (`BASILICA_RETRY_BUDGET_S`). If it keeps failing, check your connection; the cleanup prints the exact command for anything it could not delete |
-| `ConnectionClosedError` or `InvalidPart` while uploading the anchor | The upload to your bucket dropped, or R2 refused a multipart completion | The scripts upload again; SDKs after 0.36.7 retry each part and restart the upload (`BASILICA_UPLOAD_RESTARTS`). On a slow or flaky uplink, use `byot-train.sh`, which uploads from a datacenter box |
+| `ConnectionClosedError` or `InvalidPart` while uploading the anchor | The upload to your bucket dropped, or R2 refused a multipart completion | The scripts upload again; SDKs after 0.36.7 retry each part and restart the upload (`BASILICA_UPLOAD_RESTARTS`); newer SDKs resume it where it stopped. On a slow or flaky uplink, use `byot-train.sh`, which uploads from a datacenter box |
 | Long wait at `2/7 starting a private rollout session` | Cold start: renting a GPU node (5 to 9 min), then a 3 min image pull | Watch the progress lines. Past about 20 minutes the provider is short on that GPU type: Ctrl-C (it cleans up) and re-run with another type, for example `BYOT_DEMO_GPU=A100` |
 | `GPU check: no 1x <GPU> offering is listed as available` | Nothing of that type can be rented right now | Nothing was created. Re-run with one of the types it lists, wait and retry, or set `BYOT_SKIP_GPU_CHECK=1` to start anyway |
 | `Bad request: Upstream provider request failed` when renting | The provider has no capacity for that offering at this moment; not a problem with your account | The launcher tries the next offerings. If all are refused, retry in a few minutes or pick another type it suggests (`BYOT_TRAIN_GPU=...`) |

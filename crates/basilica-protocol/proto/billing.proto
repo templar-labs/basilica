@@ -21,8 +21,9 @@ service BillingService {
     rpc IngestTelemetry(stream TelemetryData) returns (IngestResponse);
     rpc GetUsageReport(UsageReportRequest) returns (UsageReportResponse);
 
-    // Miner delivery aggregation
-    rpc GetMinerDelivery(GetMinerDeliveryRequest) returns (GetMinerDeliveryResponse);
+    // GetMinerDelivery and its messages (GetMinerDeliveryRequest, MinerDelivery,
+    // GetMinerDeliveryResponse) were removed in #4539; billing had already answered
+    // UNIMPLEMENTED. Do not reuse these names.
 
     // Rental status lookup (for credit exhaustion monitoring)
     rpc GetRentalStatus(GetRentalStatusRequest) returns (GetRentalStatusResponse);
@@ -74,18 +75,19 @@ message TrackRentalRequest {
         SecureCloudData secure = 21;
         OrchestratorCloudData orchestrator = 22;
         StorageCloudData storage = 23;
+        SandboxCloudData sandbox = 24;
     }
 }
 
-// Community cloud rental data (validator-based)
+// Community cloud rental data (Bourse provider nodes)
 message CommunityCloudData {
-    string node_id = 1;           // Miner node ID
-    string validator_id = 2;      // Validator hotkey
+    reserved 2, 5, 6; // Previously validator_id, miner_uid, miner_hotkey (chain identities, removed)
+    reserved "validator_id", "miner_uid", "miner_hotkey";
+    string node_id = 1;           // Bourse node ID (UUID assigned by the API)
     double base_price_per_gpu = 3; // Final price per GPU per hour (already includes markup)
     uint32 gpu_count = 4;          // Number of GPUs in this rental
-    uint32 miner_uid = 5;          // Bittensor miner UID for payment reconciliation
-    string miner_hotkey = 6;       // Bittensor miner hotkey for payment reconciliation
     double markup_percent = 7;
+    string bourse_provider_id = 8; // Owning Bourse provider (account user_id) for earnings
 }
 
 // Secure cloud rental data (direct provider API)
@@ -134,6 +136,27 @@ message StorageCloudData {
     uint32 size_gb = 5;                 // Volume size in GB
     double base_price_per_storage = 6;  // Price per GB per hour (already includes markup)
     string attached_rental_id = 7;      // Optional: rental ID when attached
+}
+
+// Sandbox cloud rental data (BasilicaSandbox on the sandbox cluster, metered mode).
+// Tracked by the billing-daemon sandbox watcher; the rental id is the
+// sandbox's `spec.billing.rentalId` and the user id is `spec.ownerUserId`.
+// TrackRental.start_time is required and is the sandbox's `status.readyAt`.
+// Uses additive pricing: total_cost = minutes / 60 × (cpu_cost + ram_cost).
+// Usage is metered per started minute: IngestTelemetry frames for a sandbox
+// rental carry custom_metrics["sandbox_minute_index"] = k (the minute starting
+// at start_time + k × 60 s), and billing stores each minute once under the
+// idempotency key "<rental_id>:<k>". The sending daemon sets the gRPC metadata
+// `x-billing-daemon-source: sandbox` so sandbox liveness is tracked separately.
+message SandboxCloudData {
+    string sandbox_id = 1;            // Sandbox id: "sb-" + 16 lowercase hex
+    string namespace = 2;             // Tenant namespace on the sandbox cluster ("u-...")
+    string profile = 3;               // Sandbox profile ("agent" or "rl")
+    double base_price_per_cpu = 4;    // Price per vCPU per hour (already includes markup)
+    uint32 cpu_count = 5;             // vCPUs, rounded up to whole cores
+    double base_price_per_ram = 6;    // Price per GiB RAM per hour (already includes markup)
+    uint32 ram_gb = 7;                // RAM in GiB, rounded up to whole GiB
+    double markup_percent = 8;        // Markup already applied to the prices above
 }
 
 message ResourceSpec {
@@ -212,6 +235,8 @@ message ActiveRental {
     google.protobuf.Timestamp start_time = 9;
     google.protobuf.Timestamp last_updated = 10;
     map<string, string> metadata = 11;
+    // When billing finalized the rental; unset while it is not terminal.
+    google.protobuf.Timestamp end_time = 12;
 
     // Cloud type specific data
     oneof cloud_type {
@@ -219,6 +244,7 @@ message ActiveRental {
         SecureCloudData secure = 21;
         OrchestratorCloudData orchestrator = 22;
         StorageCloudData storage = 23;
+        SandboxCloudData sandbox = 24;
     }
 }
 
@@ -238,6 +264,11 @@ message FinalizeRentalResponse {
     google.protobuf.Duration duration = 3;
     string charged_amount = 4; // Decimal string
     string refunded_amount = 5; // Decimal string
+    // The rental's stored terminal state after this call. It differs from the
+    // requested target when billing had already finalized the rental (for
+    // example FAILED_INSUFFICIENT_CREDITS before a customer stop); total_cost
+    // is then the stored cost of that earlier finalization.
+    RentalStatus final_status = 6;
 }
 
 // Telemetry Messages
@@ -248,6 +279,17 @@ message TelemetryData {
     google.protobuf.Timestamp timestamp = 3;
     ResourceUsage resource_usage = 4;
     map<string, double> custom_metrics = 5;
+    // Pods that held GPUs over the sender's window ending at `timestamp`
+    // (billing daemon, BYOT sessions). Absent: the rental is charged for one
+    // pod, as before. See docs/formal/byot/billing.
+    PodUsage pod_usage = 6;
+}
+
+// The integral of running pods over a window: pod_ms / window_ms is the mean
+// pod count. window_ms also bounds the time charged for this telemetry.
+message PodUsage {
+    uint64 pod_ms = 1;
+    uint64 window_ms = 2;
 }
 
 message ResourceUsage {
@@ -318,29 +360,6 @@ message ErrorDetail {
     map<string, string> metadata = 3;
 }
 
-// Miner Delivery Messages
-
-message GetMinerDeliveryRequest {
-    int64 since_epoch_seconds = 1;
-    int64 until_epoch_seconds = 2;
-    repeated string miner_hotkeys = 3;
-}
-
-message MinerDelivery {
-    string miner_hotkey = 1;
-    uint32 miner_uid = 2;
-    double total_hours = 3;
-    double revenue_usd = 4;
-    string gpu_category = 5;
-    reserved 6;
-    reserved 7, 8, 9, 10;
-    string node_id = 11;
-}
-
-message GetMinerDeliveryResponse {
-    repeated MinerDelivery deliveries = 1;
-}
-
 // Revenue Event Aggregation Messages (for incentive RU generation)
 
 message GetRevenueEventsRequest {
@@ -349,11 +368,12 @@ message GetRevenueEventsRequest {
 }
 
 message RevenueEvent {
-    string hotkey = 1;
-    uint32 miner_uid = 2;
+    reserved 1, 2; // Previously hotkey, miner_uid (chain identities, removed)
+    reserved "hotkey", "miner_uid";
     string node_id = 3;
     string gpu_category = 4;
     string ru_amount = 5; // Decimal string for precision
+    string bourse_provider_id = 6;
 }
 
 message GetRevenueEventsResponse {

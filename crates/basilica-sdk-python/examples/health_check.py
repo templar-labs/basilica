@@ -24,7 +24,6 @@ def main():
     print(f"Status: {response.status}")
     print(f"Version: {response.version}")
     print(f"Timestamp: {response.timestamp}")
-    print(f"Healthy validators: {response.healthy_validators}/{response.total_validators}")
 
 
 if __name__ == "__main__":

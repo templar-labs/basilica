@@ -75,7 +75,7 @@ def main():
     print("\n[Step 4] Waiting for rental to be ready...")
     try:
         ready_rental = wait_for_rental_ready(client, rental.rental_id, rental_type="secure_cloud")
-    except (TimeoutError, RuntimeError) as e:
+    except (TimeoutError, RuntimeError, PermissionError) as e:
         print(f"\nError: {e}")
         print("Attempting to stop the rental...")
         try:

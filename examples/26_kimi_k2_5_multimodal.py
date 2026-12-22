@@ -108,7 +108,7 @@ def deploy_kimi_k2_5() -> basilica.Deployment:
         instance_name="kimi-k2-5",
         # K2.5 requires vLLM nightly for KimiK25ForConditionalGeneration architecture
         # Custom image built from examples/docker/kimi-k2.5-vllm/Dockerfile
-        image="ghcr.io/one-covenant/kimi-k2.5-vllm:latest",
+        image="ghcr.io/templar-labs/kimi-k2.5-vllm:latest",
         replicas=1,
         port=8000,
         command=["vllm"],

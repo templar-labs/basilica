@@ -1,8 +1,8 @@
 # Public Deployment Metadata - CLI
 
-Expose non-sensitive deployment metadata publicly for validator verification.
+Expose non-sensitive deployment metadata publicly for external verification.
 
-This enables Bittensor subnet validators to verify what miners have deployed
+This enables external verifiers to check what is deployed
 without requiring authentication.
 
 ## Setup
@@ -34,7 +34,7 @@ Output:
 
 ```
 Public Metadata: Enrolled
-  Metadata is publicly visible for validator verification.
+  Metadata is publicly visible for external verification.
 ```
 
 ## 3. View Public Metadata (No Auth Required)

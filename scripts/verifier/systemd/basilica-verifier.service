@@ -1,0 +1,41 @@
+[Unit]
+Description=Basilica Verifier Service
+Documentation=https://github.com/templar-labs/basilica
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/basilica
+# Service tokens (BOURSE_DIRECTORY_TOKEN, BOURSE_LEDGER_TOKEN, BOURSE_VERIFIER_API_TOKEN)
+# live in this file, mode 0600, owned by the service user. Never in verifier.toml.
+EnvironmentFile=/etc/basilica/verifier.env
+Environment=RUST_LOG=debug
+ExecStart=/opt/basilica/basilica-verifier --config /opt/basilica/config/verifier.toml start
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=process
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=basilica-verifier
+
+# Security settings
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/basilica/data
+ReadWritePaths=/opt/basilica/logs
+# The SSH audit log of the provisioned layout, when the host has one
+ReadWritePaths=-/var/log/basilica
+ProtectHome=yes
+RemoveIPC=yes
+
+# Resource limits
+LimitNOFILE=65536
+LimitNPROC=4096
+
+[Install]
+WantedBy=multi-user.target

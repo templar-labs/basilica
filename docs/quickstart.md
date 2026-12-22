@@ -34,13 +34,15 @@ basilica login --device-code
 
 ## 3. Fund your account (if needed)
 
-Top up credits with TAO. The CLI will generate a deposit address for you:
+Buy credits with a card ($10 to $5,000 per purchase). The CLI opens a Stripe checkout page and waits for the payment:
 
 ```bash
-basilica fund
+basilica fund --usd 25
 basilica balance
 basilica fund list
 ```
+
+> **TAO deposits are no longer accepted.** Do not send TAO to a Basilica deposit address, including one issued earlier: it will not be credited automatically. Existing credits are not affected.
 
 ---
 

@@ -9,9 +9,8 @@ Scripts for setting up remote servers for Basilica development and testing.
 1. **Configure your servers** by editing `scripts/setup-ops/servers.conf`:
 ```bash
 # Edit the configuration file with your server details
-VALIDATOR=user@your-validator-host:port
-MINER=user@your-miner-host:port  
-EXECUTOR=user@your-executor-host:port
+VERIFIER=user@your-verifier-host:port
+NODE=user@your-node-host:port
 ```
 
 2. **Run the complete setup**:
@@ -21,18 +20,17 @@ EXECUTOR=user@your-executor-host:port
 ```
 
 This will:
-1. Setup all three servers (validator, miner, executor)
-2. Automatically distribute SSH keys between all machines
-3. Test cross-machine connectivity
+1. Setup both servers (verifier and node)
+2. Authorize the verifier's development key on the node
+3. Test verifier to node connectivity
 4. Verify everything is working
 
 ### Individual Setup (Advanced)
 
 ```bash
 # Setup individual servers
-./scripts/setup-ops/remote.sh validator user@host -p port
-./scripts/setup-ops/remote.sh miner user@host -p port
-./scripts/setup-ops/remote.sh executor user@host -p port
+./scripts/setup-ops/remote.sh verifier user@host -p port
+./scripts/setup-ops/remote.sh node user@host -p port
 
 # Then setup SSH connectivity
 ./scripts/setup-ops/setup-ssh.sh
@@ -48,7 +46,7 @@ This will:
 - ✅ Creates `/opt/basilica` workspace directory
 - ✅ Verifies all installations
 
-### Executor Specific
+### Node Specific
 - ✅ Installs NVIDIA Container Toolkit
 - ✅ Configures Docker for GPU access
 - ✅ Tests GPU availability
@@ -62,23 +60,23 @@ Complete automation - runs everything in sequence and tests connectivity.
 Sets up individual servers with all dependencies and generates SSH keys.
 
 ### `setup-ssh.sh`
-Automates SSH key distribution and tests cross-machine connectivity.
+Automates development SSH key distribution from the verifier to a node and tests connectivity.
 
 ## SSH Key Management
 
-The scripts automatically handle SSH key generation and distribution:
+The scripts automatically handle SSH key generation and distribution for development machines:
 
 1. Each server generates its own `~/.ssh/basilica` key pair
-2. `setup-ssh.sh` collects all public keys and distributes them to all machines
+2. `setup-ssh.sh` authorizes the verifier's public key on the node
 3. Connectivity testing ensures everything works properly
 
-No manual key copying required!
+This is for disposable development machines only. Real provider nodes never hold a verifier key: the verifier reaches them with short-lived certificates signed by its node user CA, installed through the setup line the API prints at node registration.
 
 ## Features
 
 - **Idempotent**: Safe to run multiple times
 - **Simple**: Minimal, maintainable code
-- **Role-aware**: Specific setup for executor GPU requirements
+- **Role-aware**: Specific setup for node GPU requirements
 - **Verified**: Comprehensive final verification step
 
 ## Configuration File
@@ -87,16 +85,14 @@ No manual key copying required!
 
 ```bash
 # Server configuration format: user@host:port
-VALIDATOR=root@validator-host:22
-MINER=root@miner-host:22  
-EXECUTOR=root@executor-host:22
+VERIFIER=root@verifier-host:22
+NODE=root@node-host:22
 ```
 
 ### Server Roles
 
-- **Validator**: Validates hardware attestations and manages consensus
-- **Miner**: Manages executor fleet and communicates with validators  
-- **Executor**: Provides GPU compute resources (requires NVIDIA Docker setup)
+- **Verifier**: Verifies provider nodes and operates rentals on them
+- **Node**: A GPU machine standing in for a provider node (requires NVIDIA Docker setup)
 
 ## Troubleshooting
 
@@ -119,7 +115,7 @@ chmod 600 ~/.ssh/basilica
 chmod 644 ~/.ssh/basilica.pub
 ```
 
-### NVIDIA Docker Issues (Executor only)
+### NVIDIA Docker Issues (Node only)
 ```bash
 # Test GPU access
 nvidia-smi

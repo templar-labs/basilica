@@ -73,7 +73,18 @@ for rental in usage["rentals"]:
     print(rental["rental_id"], rental["status"], rental["current_cost"])
 ```
 
-If the user needs deposit-address creation or deposit-history inspection, prefer the CLI skill because the public Python wrapper does not expose that flow cleanly.
+Buy credits with a card; the user pays at `checkout_url`. These methods need
+basilica-sdk 0.37.0 or newer; before that, use `basilica --json fund --usd <amount>`:
+
+```python
+purchase = client.create_card_purchase(25)  # US dollars, $10 to $5,000
+print(purchase["checkout_url"])
+print(client.get_card_purchase(purchase["id"])["status"])  # pending, completed, expired
+```
+
+If a create call fails or times out, check `list_card_purchases()` for a
+`pending` purchase for the same amount and use its `checkout_url` before
+creating another.
 
 ## High-Level Deploy
 
@@ -245,12 +256,9 @@ For big models, custom health checks are often the difference between "works" an
 
 The SDK deploy surface defaults to `public=True`.
 
-### 4. Deposit flows are incomplete in the Python wrapper
+### 4. Funding is by card only
 
-Use the CLI for:
-
-- deposit address creation
-- deposit history
+TAO deposits are no longer accepted. Never direct a user to send TAO to a deposit address, including one issued earlier: it will not be credited automatically.
 
 ### 5. Legacy `start_rental()` is stale
 
@@ -276,7 +284,7 @@ print(response.message)
 - use `BasilicaClient()` with env-driven auth
 - use `ttl_seconds` for any agent-created deployment
 - use secure-cloud APIs for machine rentals
-- use CLI for funding/deposit workflows
+- fund with `basilica fund --usd <amount>`, or `create_card_purchase()` on basilica-sdk 0.37.0 or newer; a person must pay at the checkout URL
 - use explicit health checks for anything bigger than a toy model
 
 ## File Pointers

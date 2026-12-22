@@ -22,8 +22,20 @@ pub struct CliConfig {
     /// Default image configuration
     pub image: ImageConfig,
 
-    /// Wallet configuration
-    pub wallet: WalletConfig,
+    /// Sandboxes (beta)
+    #[serde(default)]
+    pub sandbox: SandboxConfig,
+}
+
+/// Sandbox configuration (beta; the command is enabled by the
+/// `BASILICA_EXPERIMENTAL_SANDBOX` environment variable).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SandboxConfig {
+    /// Data-plane domain of this deployment's sandboxes, for example
+    /// `sandbox.example.com`. The CLI sends a sandbox token only to
+    /// `<sandbox id>.<domain>`. `BASILICA_SANDBOX_DOMAIN` overrides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
 }
 
 /// API configuration
@@ -92,25 +104,6 @@ impl Default for ImageConfig {
     }
 }
 
-/// Wallet configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WalletConfig {
-    /// Default wallet name
-    pub default_wallet: String,
-
-    /// Base wallet directory path (wallets are located at base_wallet_path/{wallet_name})
-    pub base_wallet_path: PathBuf,
-}
-
-impl Default for WalletConfig {
-    fn default() -> Self {
-        Self {
-            default_wallet: "default".to_string(),
-            base_wallet_path: PathBuf::from("~/.bittensor/wallets"),
-        }
-    }
-}
-
 /// Create auth configuration for OAuth flows with specific port
 /// This bridges the gap between constants and the auth module's requirements
 /// The port must be one of the registered callback ports
@@ -149,8 +142,46 @@ pub fn create_auth_config_with_port(port: u16) -> crate::auth::types::AuthConfig
             "keys:list".to_string(),      // List API keys
             "keys:revoke".to_string(),    // Revoke API keys
             "secure_cloud".to_string(),   // Secure cloud (GPU aggregator) operations
-        ],
-        additional_params: std::collections::HashMap::new(),
+        ]
+        .into_iter()
+        .chain(sandbox_login_scopes())
+        .chain(provider_login_scopes(
+            crate::cli::handlers::provider::provider_enabled(),
+        ))
+        .collect(),
+        // Always show the login page. Auth0 keeps its browser session after an
+        // Action refuses the user and after `basilica logout`, so without this a
+        // new login silently reuses that account: a refused user could never
+        // reach the page again, and nobody could switch accounts.
+        additional_params: std::collections::HashMap::from([(
+            "prompt".to_string(),
+            "login".to_string(),
+        )]),
+    }
+}
+
+/// Login scopes for the sandbox beta. Requested only while
+/// `BASILICA_EXPERIMENTAL_SANDBOX` is set, so ordinary logins are unchanged
+/// until the beta ends; a beta user logs in again with the flag set.
+fn sandbox_login_scopes() -> Vec<String> {
+    if crate::cli::handlers::sandbox::sandbox_enabled() {
+        vec!["sandboxes:read".to_string(), "sandboxes:write".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Login scopes for Bourse providers. The identity provider may not know them
+/// yet, and what it does with an unknown scope is not documented, so a login asks
+/// for them only while `BASILICA_EXPERIMENTAL_PROVIDER` is set.
+fn provider_login_scopes(enabled: bool) -> Vec<String> {
+    if enabled {
+        vec![
+            "bourse_provider:read".to_string(), // Read your Bourse provider records
+            "bourse_provider:write".to_string(), // Register nodes and manage the payout address
+        ]
+    } else {
+        Vec::new()
     }
 }
 
@@ -177,55 +208,12 @@ pub struct RegistrationCache {
 impl CliConfig {
     /// Load configuration using the common loader pattern
     pub fn load() -> Result<Self, CliError> {
-        let mut config = loader::load_config::<Self>().wrap_err("Failed to load config")?;
-        config.expand_paths();
-        Ok(config)
+        Ok(loader::load_config::<Self>().wrap_err("Failed to load config")?)
     }
 
     /// Load configuration from specific file using the common loader pattern
     pub fn load_from_file(path: &Path) -> Result<Self, CliError> {
-        let mut config =
-            loader::load_from_file::<Self>(path).wrap_err("Failed to load config from file")?;
-        config.expand_paths();
-        Ok(config)
-    }
-
-    /// Expand tilde (~) in path fields
-    fn expand_paths(&mut self) {
-        if let Some(path_str) = self.wallet.base_wallet_path.to_str() {
-            let expanded = shellexpand::tilde(path_str);
-            self.wallet.base_wallet_path = PathBuf::from(expanded.as_ref());
-        }
-    }
-
-    /// Compress paths by replacing home directory with tilde for serialization
-    fn compress_paths(&self) -> Self {
-        let home_dir = if let Ok(strategy) = choose_base_strategy() {
-            strategy.home_dir().to_path_buf()
-        } else {
-            return self.clone(); // If we can't get home dir, return as-is
-        };
-
-        let mut config = self.clone();
-
-        // Compress wallet path
-        config.wallet.base_wallet_path =
-            Self::compress_path(&config.wallet.base_wallet_path, &home_dir);
-
-        config
-    }
-
-    /// Helper function to compress a single path
-    fn compress_path(path: &Path, home_dir: &std::path::PathBuf) -> PathBuf {
-        if let Ok(relative_path) = path.strip_prefix(home_dir) {
-            // Path is under home directory, replace with tilde
-            let mut tilde_path = std::path::PathBuf::from("~");
-            tilde_path.push(relative_path);
-            tilde_path
-        } else {
-            // Path is not under home directory, keep as-is
-            path.to_path_buf()
-        }
+        Ok(loader::load_from_file::<Self>(path).wrap_err("Failed to load config from file")?)
     }
 
     /// Save configuration to specific path
@@ -239,11 +227,7 @@ impl CliConfig {
                 .map_err(|e| eyre!("Failed to create directory: {}", e))?;
         }
 
-        // Compress paths to use tilde notation before serialization
-        let compressed_config = self.compress_paths();
-
-        let content =
-            toml::to_string_pretty(&compressed_config).wrap_err("Failed to serialize config")?;
+        let content = toml::to_string_pretty(self).wrap_err("Failed to serialize config")?;
 
         tokio::fs::write(path, content)
             .await
@@ -257,13 +241,6 @@ impl CliConfig {
     pub fn to_map(&self) -> HashMap<String, String> {
         let mut map = HashMap::new();
 
-        // Get home directory for path compression
-        let home_dir = if let Ok(strategy) = choose_base_strategy() {
-            Some(strategy.home_dir().to_path_buf())
-        } else {
-            None
-        };
-
         map.insert("api.base_url".to_string(), self.api.base_url.clone());
 
         map.insert(
@@ -271,21 +248,9 @@ impl CliConfig {
             self.ssh.connection_timeout.to_string(),
         );
         map.insert("image.name".to_string(), self.image.name.clone());
-        map.insert(
-            "wallet.default_wallet".to_string(),
-            self.wallet.default_wallet.clone(),
-        );
-
-        // Compress wallet base path
-        let wallet_base_path = if let Some(ref home) = home_dir {
-            Self::compress_path(&self.wallet.base_wallet_path, home)
-        } else {
-            self.wallet.base_wallet_path.clone()
-        };
-        map.insert(
-            "wallet.base_wallet_path".to_string(),
-            wallet_base_path.to_string_lossy().to_string(),
-        );
+        if let Some(domain) = &self.sandbox.domain {
+            map.insert("sandbox.domain".to_string(), domain.clone());
+        }
 
         map
     }
@@ -378,6 +343,31 @@ impl CliCache {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_ordinary_login_does_not_depend_on_the_bourse_scopes() {
+        let config = create_auth_config_with_port(0);
+        assert!(config.scopes.iter().any(|s| s == "rentals:*"));
+        assert!(!config.scopes.iter().any(|s| s.contains("bourse")));
+        assert!(provider_login_scopes(false).is_empty());
+        assert_eq!(
+            provider_login_scopes(true),
+            ["bourse_provider:read", "bourse_provider:write"]
+        );
+    }
+
+    #[test]
+    fn browser_login_always_asks_for_the_login_page() {
+        let port = basilica_common::auth0_callback_ports()[0];
+        let mut flow = crate::auth::OAuthFlow::new(create_auth_config_with_port(port));
+        let url = url::Url::parse(&flow.build_auth_url().unwrap()).unwrap();
+        let prompts: Vec<_> = url
+            .query_pairs()
+            .filter(|(key, _)| key == "prompt")
+            .map(|(_, value)| value.into_owned())
+            .collect();
+        assert_eq!(prompts, ["login"]);
+    }
+
     #[tokio::test]
     async fn saved_toml_loads_through_the_common_config_loader() {
         let temp = tempfile::tempdir().unwrap();
@@ -385,7 +375,6 @@ mod tests {
         let mut config = CliConfig::default();
         config.api.base_url = "https://example.invalid/api".to_string();
         config.api.request_timeout = 123;
-        config.wallet.base_wallet_path = temp.path().join("wallets");
 
         config.save_to_path(&path).await.unwrap();
         let loaded = CliConfig::load_from_file(&path).unwrap();
@@ -394,10 +383,5 @@ mod tests {
         assert_eq!(loaded.api.request_timeout, config.api.request_timeout);
         assert_eq!(loaded.ssh.connection_timeout, config.ssh.connection_timeout);
         assert_eq!(loaded.image.name, config.image.name);
-        assert_eq!(loaded.wallet.default_wallet, config.wallet.default_wallet);
-        assert_eq!(
-            loaded.wallet.base_wallet_path,
-            config.wallet.base_wallet_path
-        );
     }
 }

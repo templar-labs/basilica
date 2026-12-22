@@ -36,7 +36,7 @@
 //! ```
 
 use crate::{
-    auth::TokenManager,
+    auth::{AuthError, TokenManager},
     error::{ApiError, ErrorResponse, Result},
     jobs::{
         CreateJobRequest, CreateJobResponse, DeleteJobResponse, JobLogsResponse, JobStatusResponse,
@@ -47,24 +47,23 @@ use crate::{
         CreateRlPolicyRequest, CreateRlPolicyResponse, CreateRlRevisionRequest,
         CreateRlSessionRequest, CreateRlSessionResponse, DeleteRlClusterResponse,
         DeleteRlJobResponse, DeleteRlPolicyResponse, DeleteRlSessionResponse,
-        ParkRlSessionResponse, RlClusterStatusResponse, RlJobStatusResponse, RlManifestRequest,
-        RlManifestResponse, RlPolicyResponse, RlRevisionResponse, RlSessionStatusResponse,
-        RlSessionUsageResponse, RlUsageListResponse, RotateRelayCredentialsRequest,
-        RotateRlCredentialsResponse, RotateRlPolicyCredentialsResponse,
+        ParkRlSessionResponse, RlAccessResponse, RlClusterStatusResponse, RlJobStatusResponse,
+        RlManifestRequest, RlManifestResponse, RlPolicyListResponse, RlPolicyResponse,
+        RlRevisionResponse, RlSessionListResponse, RlSessionStatusResponse, RlSessionUsageResponse,
+        RlUsageListResponse, RotateRelayCredentialsRequest, RotateRlCredentialsResponse,
+        RotateRlPolicyCredentialsResponse,
     },
     types::{
         ApiKeyInfo, ApiKeyResponse, ApiListRentalsResponse, BalanceResponse, CardPurchaseResponse,
         CardPurchaseSummary, CreateApiKeyRequest, CreateCardPurchaseRequest,
-        CreateDeploymentRequest, CreateDepositAccountResponse, CreateDistributedDeploymentRequest,
-        DeleteDeploymentResponse, DeleteShareTokenResponse, DeploymentEventsResponse,
-        DeploymentListResponse, DeploymentResponse, DepositAccountResponse, EnrollMetadataRequest,
-        EnrollMetadataResponse, HealthCheckResponse, HistoricalRentalsResponse,
-        ListAvailableNodesQuery, ListCardPurchasesResponse, ListDepositsQuery,
-        ListDepositsResponse, ListRentalsQuery, PublicDeploymentMetadataResponse,
-        RegenerateShareTokenResponse, RegisterSshKeyRequest, RentalResponse,
-        RentalStatusWithSshResponse, RentalUsageResponse, ScaleDeploymentRequest,
-        ScaleDistributedRequest, ShareTokenStatusResponse, SshKeyResponse, UsageHistoryResponse,
-        WaitOptions, WaitResult,
+        CreateDeploymentRequest, CreateDistributedDeploymentRequest, DeleteDeploymentResponse,
+        DeleteShareTokenResponse, DeploymentEventsResponse, DeploymentListResponse,
+        DeploymentResponse, EnrollMetadataRequest, EnrollMetadataResponse, HealthCheckResponse,
+        HistoricalRentalsResponse, ListAvailableNodesQuery, ListCardPurchasesResponse,
+        ListRentalsQuery, PublicDeploymentMetadataResponse, RegenerateShareTokenResponse,
+        RegisterSshKeyRequest, RentalResponse, RentalStatusWithSshResponse, RentalUsageResponse,
+        ScaleDeploymentRequest, ScaleDistributedRequest, ShareTokenStatusResponse, SshKeyResponse,
+        UsageHistoryResponse, WaitOptions, WaitResult,
     },
     StartRentalApiRequest,
 };
@@ -75,7 +74,7 @@ pub const DEFAULT_API_URL: &str = "https://api.basilica.ai";
 /// Default timeout in seconds for API requests
 pub const DEFAULT_TIMEOUT_SECS: u64 = 1200;
 use basilica_common::ApiKeyName;
-use basilica_validator::api::types::ListAvailableNodesResponse;
+use basilica_verifier::api::types::ListAvailableNodesResponse;
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
@@ -84,9 +83,31 @@ use std::time::Duration;
 /// HTTP client for interacting with the Basilica API
 #[derive(Debug)]
 pub struct BasilicaClient {
-    http_client: reqwest::Client,
-    base_url: String,
+    pub(crate) http_client: reqwest::Client,
+    pub(crate) base_url: String,
     token_manager: Arc<TokenManager>,
+}
+
+// Keep the public opaque-key request unchanged. U19 keys have one gateway
+// capability and should not inherit the human caller's control-plane scopes.
+fn inference_key_request(
+    name: &str,
+    trust_mode: crate::TrustMode,
+    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<serde_json::Value> {
+    ApiKeyName::new(name).map_err(|e| ApiError::InvalidRequest {
+        message: format!("Invalid API key name: {e}"),
+    })?;
+    let mut request = serde_json::json!({
+        "name": name,
+        "format": "signed_inference",
+        "trust_mode": trust_mode,
+        "scopes": [],
+    });
+    if let Some(expiry) = expires_at {
+        request["expires_at"] = serde_json::json!(expiry);
+    }
+    Ok(request)
 }
 
 impl BasilicaClient {
@@ -121,18 +142,98 @@ impl BasilicaClient {
         self.post("/rentals", &request).await
     }
 
-    /// Stop a rental
+    /// Stop a rental on the Bourse or a secure-cloud GPU rental, by ID or name.
+    ///
+    /// `Ok` means the rental is not running: it was stopped now, or the API answered
+    /// 404 and none of the account's active Bourse, GPU and CPU rentals is it
+    /// (already stopped, a retry after a lost response, or an ID that never
+    /// existed). Any other answer is an error, and so is a 404 that the three lists
+    /// do not confirm: the rental may still be running and billing. The lists need
+    /// the scopes `rentals:list` and `secure_cloud`. CPU rentals are stopped with
+    /// [`Self::stop_cpu_rental`].
     pub async fn stop_rental(&self, rental_id: &str) -> Result<()> {
         let path = format!("/rentals/{rental_id}");
-        self.delete_empty(&path).await?;
-        Ok(())
+        let response = self.delete_empty(&path).await?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        if status != StatusCode::NOT_FOUND {
+            let body = response.text().await.unwrap_or_default();
+            return Err(Self::classify_error_response(status, &body));
+        }
+        // A 404 alone proves nothing: a proxy, a wrong base URL and an API that
+        // does not stop this kind of rental here all answer it
+        match self.active_rental_kind(rental_id).await {
+            Ok(None) => Ok(()),
+            Ok(Some((kind, method))) => Err(ApiError::Conflict {
+                message: format!(
+                    "rental '{rental_id}' was not stopped: it is still an active {kind} rental; \
+                     use {method}"
+                ),
+            }),
+            Err(e) => Err(ApiError::Internal {
+                message: format!(
+                    "rental '{rental_id}' may still be running: the API did not find it to stop, \
+                     and listing the active rentals failed: {e}"
+                ),
+            }),
+        }
+    }
+
+    /// The kind of the caller's active rental with this ID or name, and the method
+    /// that stops that kind. Fails unless every kind could be listed.
+    async fn active_rental_kind(
+        &self,
+        id_or_name: &str,
+    ) -> Result<Option<(&'static str, &'static str)>> {
+        use basilica_verifier::rental::RentalState;
+        let is_it = |id: &str, name: &str| id == id_or_name || name == id_or_name;
+        let secure = |list: crate::types::ListSecureCloudRentalsResponse| {
+            list.rentals
+                .iter()
+                .any(|r| r.stopped_at.is_none() && is_it(&r.rental_id, &r.name))
+        };
+        // The API refuses a list without saying which scope it wants
+        let needs = |kind: &'static str, scope: &'static str| {
+            move |e| match e {
+                ApiError::Authorization { message } => ApiError::Authorization {
+                    message: format!(
+                        "{message} (listing {kind} rentals needs the scope '{scope}'; \
+                         use an API key or login that has it)"
+                    ),
+                },
+                e => e,
+            }
+        };
+        let bourse = self
+            .list_rentals(None)
+            .await
+            .map_err(needs("Bourse", "rentals:list"))?;
+        let bourse = bourse.rentals.iter().any(|r| {
+            !matches!(r.state, RentalState::Stopped | RentalState::Failed)
+                && is_it(&r.rental_id, &r.name)
+        });
+        let gpu = self.list_secure_cloud_rentals().await;
+        let gpu = secure(gpu.map_err(needs("GPU", "secure_cloud"))?);
+        let cpu = self.list_cpu_rentals().await;
+        let cpu = secure(cpu.map_err(needs("CPU", "secure_cloud"))?);
+        Ok(if cpu {
+            Some(("CPU", "stop_cpu_rental"))
+        } else if gpu {
+            Some(("GPU", "stop_secure_cloud_rental"))
+        } else if bourse {
+            Some(("Bourse", "stop_rental again"))
+        } else {
+            None
+        })
     }
 
     /// Restart a rental's container
     pub async fn restart_rental(
         &self,
         rental_id: &str,
-    ) -> Result<basilica_validator::rental::RentalRestartResponse> {
+    ) -> Result<basilica_verifier::rental::RentalRestartResponse> {
         let path = format!("/rentals/{rental_id}/restart");
         self.post(&path, &serde_json::json!({})).await
     }
@@ -235,6 +336,18 @@ impl BasilicaClient {
             name: name.to_string(),
             scopes: None, // Will inherit from JWT
         };
+        self.post("/api-keys", &request).await
+    }
+
+    /// Mint a signed inference credential using a human JWT.
+    /// A denied mint is returned to the caller without retrying as an opaque key.
+    pub async fn create_inference_key(
+        &self,
+        name: &str,
+        trust_mode: crate::TrustMode,
+        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<ApiKeyResponse> {
+        let request = inference_key_request(name, trust_mode, expires_at)?;
         self.post("/api-keys", &request).await
     }
 
@@ -440,22 +553,53 @@ impl BasilicaClient {
     /// Refuse to send LIVE storage credentials over cleartext transport
     /// (#1666 review). Loopback is exempt — local test harnesses (and the
     /// recorded-HTTP contract suite) legitimately run plain HTTP on
-    /// 127.0.0.1; any other `http://` target would broadcast key material.
+    /// 127.0.0.1 / localhost / [::1]; any other `http://` target (including
+    /// deceptive prefixes like `http://localhost.evil.com`, userinfo
+    /// `http://localhost@evil.com`, or uppercase `HTTP://`) is refused.
     fn require_tls_for_credentials(&self, what: &str) -> Result<()> {
-        let url = self.base_url.trim_start_matches("http://");
-        let is_http = self.base_url.starts_with("http://");
-        let is_loopback =
-            url.starts_with("127.") || url.starts_with("localhost") || url.starts_with("[::1]");
-        if is_http && !is_loopback {
-            return Err(ApiError::InvalidRequest {
+        let parsed = reqwest::Url::parse(&self.base_url).map_err(|_| ApiError::InvalidRequest {
+            message: format!(
+                "{what} sends storage credentials — refusing to do so \
+                 over cleartext http:// (base_url {:?}); use https://",
+                self.base_url
+            ),
+        })?;
+        match parsed.scheme() {
+            "https" => Ok(()),
+            "http" => {
+                let is_loopback = parsed.host_str().is_some_and(|host| {
+                    if host.eq_ignore_ascii_case("localhost") {
+                        return true;
+                    }
+                    if let Ok(v4) = host.parse::<std::net::Ipv4Addr>() {
+                        return v4.is_loopback();
+                    }
+                    if let Some(inner) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+                        if let Ok(v6) = inner.parse::<std::net::Ipv6Addr>() {
+                            return v6.is_loopback();
+                        }
+                    }
+                    false
+                });
+                if !is_loopback {
+                    return Err(ApiError::InvalidRequest {
+                        message: format!(
+                            "{what} sends storage credentials — refusing to do so \
+                             over cleartext http:// (base_url {:?}); use https://",
+                            self.base_url
+                        ),
+                    });
+                }
+                Ok(())
+            }
+            _ => Err(ApiError::InvalidRequest {
                 message: format!(
                     "{what} sends storage credentials — refusing to do so \
                      over cleartext http:// (base_url {:?}); use https://",
                     self.base_url
                 ),
-            });
+            }),
         }
-        Ok(())
     }
 
     /// Server revision grammar, mirrored client-side (#1666): 1-128 chars
@@ -491,8 +635,11 @@ impl BasilicaClient {
         request: CreateRlPolicyRequest,
     ) -> Result<CreateRlPolicyResponse> {
         Self::validate_rl_name(&request.name)?;
-        if request.storage.access_key_id.is_some() || request.storage.secret_access_key.is_some() {
-            self.require_tls_for_credentials("create_rl_policy with inline credentials")?;
+        if request.storage.access_key_id.is_some()
+            || request.storage.secret_access_key.is_some()
+            || request.storage.mode.as_deref() == Some("managed")
+        {
+            self.require_tls_for_credentials("create_rl_policy with storage credentials")?;
         }
         self.post("/rl/policies", &request).await
     }
@@ -501,6 +648,11 @@ impl BasilicaClient {
     pub async fn get_rl_policy(&self, name: &str) -> Result<RlPolicyResponse> {
         Self::validate_rl_name(name)?;
         self.get(&format!("/rl/policies/{}", name)).await
+    }
+
+    /// List every policy in the caller's namespace (`GET /rl/policies`).
+    pub async fn list_rl_policies(&self) -> Result<RlPolicyListResponse> {
+        self.get("/rl/policies").await
     }
 
     /// Delete a policy. The registry record goes; artifact bytes in the
@@ -576,6 +728,22 @@ impl BasilicaClient {
         self.get(&format!("/rl/rollout-sessions/{}", id)).await
     }
 
+    /// List live rollout sessions in the caller's namespace
+    /// (`GET /rl/rollout-sessions`), optionally filtered to one policy.
+    pub async fn list_rl_sessions(&self, policy: Option<&str>) -> Result<RlSessionListResponse> {
+        if let Some(p) = policy {
+            Self::validate_rl_name(p)?;
+        }
+        let url = format!("{}/rl/rollout-sessions", self.base_url);
+        let mut request = self.http_client.get(&url);
+        if let Some(policy) = policy {
+            request = request.query(&[("policy", policy)]);
+        }
+        let request = self.apply_auth(request).await?;
+        let response = request.send().await.map_err(ApiError::HttpClient)?;
+        self.handle_response(response).await
+    }
+
     /// Delete a session. The policy and every revision stay in the
     /// customer's bucket — a new session resumes the lineage.
     pub async fn delete_rl_session(&self, id: &str) -> Result<DeleteRlSessionResponse> {
@@ -592,6 +760,13 @@ impl BasilicaClient {
         Self::validate_rl_session_id(id)?;
         self.get(&format!("/rl/rollout-sessions/{}/usage", id))
             .await
+    }
+
+    /// The calling account's BYOT beta access (`GET /rl/access`, #3777).
+    /// Readable without a grant: check it before renting anything. Fails
+    /// with a 503 (never `granted`) when the platform cannot tell.
+    pub async fn get_rl_access(&self) -> Result<RlAccessResponse> {
+        self.get("/rl/access").await
     }
 
     /// Usage of every rollout session of the account, live and deleted,
@@ -659,47 +834,15 @@ impl BasilicaClient {
         self.post(&path, &serde_json::json!({})).await
     }
 
-    // ===== Payment Management =====
-
-    /// Get deposit account for the authenticated user
-    pub async fn get_deposit_account(&self) -> Result<DepositAccountResponse> {
-        self.get("/payments/deposit-account").await
-    }
-
-    /// Create a deposit account for the authenticated user
-    pub async fn create_deposit_account(&self) -> Result<CreateDepositAccountResponse> {
-        self.post("/payments/deposit-account", &serde_json::json!({}))
-            .await
-    }
-
-    /// List deposits for the authenticated user
-    pub async fn list_deposits(
-        &self,
-        limit: Option<u32>,
-        offset: Option<u32>,
-    ) -> Result<ListDepositsResponse> {
-        let query = ListDepositsQuery {
-            limit: limit.unwrap_or(50),
-            offset: offset.unwrap_or(0),
-        };
-
-        let url = format!("{}/payments/deposits", self.base_url);
-        let mut request = self.http_client.get(&url);
-        request = request.query(&query);
-
-        let request = self.apply_auth(request).await?;
-        let response = request.send().await.map_err(ApiError::HttpClient)?;
-        self.handle_response(response).await
-    }
-
     // ===== Card payments =====
 
     /// Create a card purchase for the authenticated user.
     ///
-    /// `idempotency_key` is sent as the required `Idempotency-Key` header;
-    /// retries with the same value collapse to a single purchase.
-    /// Callers should generate a fresh UUID per invocation unless they
-    /// intentionally want a retry to hit the same purchase.
+    /// `idempotency_key` is sent as the required `Idempotency-Key` header.
+    /// Generate a fresh UUID for every call. If a call fails or times out,
+    /// look for a pending purchase for the same amount with
+    /// [`Self::list_card_purchases`] and use its `checkout_url` instead of
+    /// resending the same key.
     pub async fn create_card_purchase(
         &self,
         request: &CreateCardPurchaseRequest,
@@ -1675,19 +1818,17 @@ impl BasilicaClient {
 
     /// Apply authentication to request
     /// Uses TokenManager for automatic token refresh
-    async fn apply_auth(&self, request: RequestBuilder) -> Result<RequestBuilder> {
-        let token =
-            self.token_manager
-                .get_access_token()
-                .await
-                .map_err(|e| ApiError::Internal {
-                    message: format!("Failed to get access token: {}", e),
-                })?;
+    pub(crate) async fn apply_auth(&self, request: RequestBuilder) -> Result<RequestBuilder> {
+        let token = self
+            .token_manager
+            .get_access_token()
+            .await
+            .map_err(access_token_error)?;
         Ok(request.header("Authorization", format!("Bearer {}", token)))
     }
 
     /// Generic GET request
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let url = format!("{}{}", self.base_url, path);
         let request = self.http_client.get(&url);
         let request = self.apply_auth(request).await?;
@@ -1705,7 +1846,11 @@ impl BasilicaClient {
     }
 
     /// Generic POST request
-    async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+    pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
         let url = format!("{}{}", self.base_url, path);
         let request = self.http_client.post(&url).json(body);
         let request = self.apply_auth(request).await?;
@@ -1715,7 +1860,7 @@ impl BasilicaClient {
     }
 
     /// Generic POST request without body
-    async fn post_empty<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(crate) async fn post_empty<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let url = format!("{}{}", self.base_url, path);
         let request = self.http_client.post(&url);
         let request = self.apply_auth(request).await?;
@@ -1724,8 +1869,36 @@ impl BasilicaClient {
         self.handle_response(response).await
     }
 
+    /// Generic PUT request
+    pub(crate) async fn put<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        let url = format!("{}{}", self.base_url, path);
+        let request = self.http_client.put(&url).json(body);
+        let request = self.apply_auth(request).await?;
+
+        let response = request.send().await.map_err(ApiError::HttpClient)?;
+        self.handle_response(response).await
+    }
+
+    /// Generic PATCH request
+    pub(crate) async fn patch<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        let url = format!("{}{}", self.base_url, path);
+        let request = self.http_client.patch(&url).json(body);
+        let request = self.apply_auth(request).await?;
+
+        let response = request.send().await.map_err(ApiError::HttpClient)?;
+        self.handle_response(response).await
+    }
+
     /// Generic DELETE request without body
-    async fn delete_empty(&self, path: &str) -> Result<Response> {
+    pub(crate) async fn delete_empty(&self, path: &str) -> Result<Response> {
         let url = format!("{}{}", self.base_url, path);
         let request = self.http_client.delete(&url);
         let request = self.apply_auth(request).await?;
@@ -1735,7 +1908,7 @@ impl BasilicaClient {
     }
 
     /// Generic DELETE request with typed response
-    async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(crate) async fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let url = format!("{}{}", self.base_url, path);
         let request = self.http_client.delete(&url);
         let request = self.apply_auth(request).await?;
@@ -1745,7 +1918,10 @@ impl BasilicaClient {
     }
 
     /// Handle successful response
-    async fn handle_response<T: DeserializeOwned>(&self, response: Response) -> Result<T> {
+    pub(crate) async fn handle_response<T: DeserializeOwned>(
+        &self,
+        response: Response,
+    ) -> Result<T> {
         if response.status().is_success() {
             response.json().await.map_err(ApiError::HttpClient)
         } else {
@@ -1753,67 +1929,85 @@ impl BasilicaClient {
         }
     }
 
+    /// Classify an HTTP error status and response body into a typed [`ApiError`].
+    pub fn classify_error_response(status: StatusCode, error_text: &str) -> ApiError {
+        if let Ok(error_response) = serde_json::from_str::<ErrorResponse>(error_text) {
+            match status {
+                StatusCode::UNAUTHORIZED => match error_response.error.code.as_str() {
+                    "BASILICA_API_AUTH_MISSING" => ApiError::MissingAuthentication {
+                        message: error_response.error.message,
+                    },
+                    _ => ApiError::Authentication {
+                        message: error_response.error.message,
+                    },
+                },
+                StatusCode::PAYMENT_REQUIRED => ApiError::InsufficientBalance {
+                    message: error_response.error.message,
+                },
+                StatusCode::FORBIDDEN => ApiError::Authorization {
+                    message: error_response.error.message,
+                },
+                StatusCode::TOO_MANY_REQUESTS => ApiError::RateLimitExceeded,
+                StatusCode::NOT_FOUND => ApiError::NotFound {
+                    resource: error_response.error.message,
+                },
+                StatusCode::BAD_REQUEST => ApiError::BadRequest {
+                    message: error_response.error.message,
+                },
+                StatusCode::CONFLICT => ApiError::Conflict {
+                    message: error_response.error.message,
+                },
+                StatusCode::GONE => ApiError::ApiResponse {
+                    status: status.as_u16(),
+                    message: error_response.error.message,
+                },
+                _ => ApiError::Internal {
+                    message: error_response.error.message,
+                },
+            }
+        } else {
+            match status {
+                StatusCode::UNAUTHORIZED => ApiError::Authentication {
+                    message: "Authentication failed".into(),
+                },
+                StatusCode::PAYMENT_REQUIRED => ApiError::InsufficientBalance {
+                    message: if error_text.is_empty() {
+                        "insufficient balance".into()
+                    } else {
+                        error_text.to_string()
+                    },
+                },
+                StatusCode::FORBIDDEN => ApiError::Authorization {
+                    message: "Access forbidden".into(),
+                },
+                StatusCode::TOO_MANY_REQUESTS => ApiError::RateLimitExceeded,
+                StatusCode::NOT_FOUND => ApiError::NotFound {
+                    resource: "Resource not found".into(),
+                },
+                StatusCode::BAD_REQUEST => ApiError::BadRequest {
+                    message: error_text.to_string(),
+                },
+                StatusCode::CONFLICT => ApiError::Conflict {
+                    message: error_text.to_string(),
+                },
+                _ => ApiError::Internal {
+                    message: format!("Request failed with status {status}: {error_text}"),
+                },
+            }
+        }
+    }
+
     /// Handle error response
     async fn handle_error_response<T>(&self, response: Response) -> Result<T> {
         let status = response.status();
         let error_text = response.text().await.unwrap_or_default();
-
-        // Try to parse error response
-        if let Ok(error_response) = serde_json::from_str::<ErrorResponse>(&error_text) {
-            match status {
-                StatusCode::UNAUTHORIZED => {
-                    // Distinguish between missing auth and expired/invalid auth based on error code
-                    match error_response.error.code.as_str() {
-                        "BASILICA_API_AUTH_MISSING" => Err(ApiError::MissingAuthentication {
-                            message: error_response.error.message,
-                        }),
-                        _ => Err(ApiError::Authentication {
-                            message: error_response.error.message,
-                        }),
-                    }
-                }
-                StatusCode::FORBIDDEN => Err(ApiError::Authorization {
-                    message: error_response.error.message,
-                }),
-                StatusCode::TOO_MANY_REQUESTS => Err(ApiError::RateLimitExceeded),
-                StatusCode::NOT_FOUND => Err(ApiError::NotFound {
-                    resource: error_response.error.message,
-                }),
-                StatusCode::BAD_REQUEST => Err(ApiError::BadRequest {
-                    message: error_response.error.message,
-                }),
-                StatusCode::CONFLICT => Err(ApiError::Conflict {
-                    message: error_response.error.message,
-                }),
-                _ => Err(ApiError::Internal {
-                    message: error_response.error.message,
-                }),
-            }
-        } else {
-            // Fallback if we can't parse the error
-            match status {
-                StatusCode::UNAUTHORIZED => Err(ApiError::Authentication {
-                    message: "Authentication failed".into(),
-                }),
-                StatusCode::FORBIDDEN => Err(ApiError::Authorization {
-                    message: "Access forbidden".into(),
-                }),
-                StatusCode::TOO_MANY_REQUESTS => Err(ApiError::RateLimitExceeded),
-                StatusCode::NOT_FOUND => Err(ApiError::NotFound {
-                    resource: "Resource not found".into(),
-                }),
-                StatusCode::BAD_REQUEST => Err(ApiError::BadRequest {
-                    message: error_text,
-                }),
-                StatusCode::CONFLICT => Err(ApiError::Conflict {
-                    message: error_text,
-                }),
-                _ => Err(ApiError::Internal {
-                    message: format!("Request failed with status {status}: {error_text}"),
-                }),
-            }
-        }
+        Err(Self::classify_error_response(status, &error_text))
     }
+}
+
+/// Map a non-success API response to an [`ApiError`].
+pub(crate) fn api_error_from_status(status: StatusCode, error_text: String) -> ApiError {
+    BasilicaClient::classify_error_response(status, &error_text)
 }
 
 /// Format human-readable phase message for progress output
@@ -1952,6 +2146,19 @@ impl ClientBuilder {
     }
 }
 
+/// A login the server no longer accepts is an authentication problem the user
+/// can fix; every other token failure keeps its existing error.
+fn access_token_error(error: AuthError) -> ApiError {
+    match error {
+        AuthError::AuthorizationDenied(message) | AuthError::InvalidToken(message) => {
+            ApiError::Authentication { message }
+        }
+        error => ApiError::Internal {
+            message: format!("Failed to get access token: {}", error),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1959,6 +2166,171 @@ mod tests {
     use serde_json::json;
     use wiremock::matchers::{body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn gone_keeps_its_status_and_message() {
+        let body = r#"{"error":{"code":"BASILICA_API_GONE","message":"This route has been removed.","timestamp":"2026-12-20T08:00:00Z","retryable":false}}"#;
+        let error = BasilicaClient::classify_error_response(StatusCode::GONE, body);
+        assert!(!error.is_retryable());
+        assert!(matches!(
+            error,
+            ApiError::ApiResponse { status: 410, message } if message == "This route has been removed."
+        ));
+    }
+
+    #[test]
+    fn inference_key_request_is_signed_and_does_not_inherit_control_plane_scopes() {
+        assert_eq!(
+            inference_key_request("research-01", crate::TrustMode::Key, None).unwrap(),
+            json!({"name": "research-01", "format": "signed_inference", "trust_mode": "key", "scopes": []})
+        );
+        for name in ["", "two words", "bad/name", &"x".repeat(101)] {
+            assert!(inference_key_request(name, crate::TrustMode::Key, None).is_err());
+        }
+        let expiry = "2030-01-02T03:04:05Z".parse().unwrap();
+        let request =
+            inference_key_request("short", crate::TrustMode::Account, Some(expiry)).unwrap();
+        assert_eq!(request["expires_at"], "2030-01-02T03:04:05Z");
+        assert_eq!(request["trust_mode"], "account");
+        let ordinary = CreateApiKeyRequest {
+            name: "research-01".into(),
+            scopes: None,
+        };
+        assert_eq!(json!(ordinary), json!({"name": "research-01"}));
+    }
+
+    /// What the rental lists answer, by path, when the account has no rentals
+    const LISTS: [&str; 3] = [
+        "/rentals",
+        "/v2/secure-cloud/rentals",
+        "/v2/secure-cloud/cpu-rentals",
+    ];
+
+    fn coded_error(code: &str) -> String {
+        json!({"error": {"code": code, "message": "m", "timestamp": "2026-01-01T00:00:00Z",
+            "retryable": false}})
+        .to_string()
+    }
+
+    /// One rental, with the fields of both list item types
+    fn listed(id: &str, name: &str, state: &str, stopped_at: Option<&str>) -> serde_json::Value {
+        json!({"rentals": [{
+            "rental_id": id, "name": name, "node_id": "n", "container_id": "c", "state": state,
+            "created_at": "2026-01-01T00:00:00Z", "miner_id": "p", "container_image": "i",
+            "gpu_specs": [], "has_ssh": false, "provider": "cyan", "gpu_type": "h100",
+            "gpu_count": 0, "instance_type": "t", "status": "running", "hourly_cost": 1.0,
+            "stopped_at": stopped_at,
+        }], "total_count": 1})
+    }
+
+    /// `stop_rental("rental-1")` against an API that answers the DELETE with
+    /// `status` and `body`, and the list at `path` with `list` (the others empty)
+    async fn stop_against(
+        status: u16,
+        body: &str,
+        path_of_list: &str,
+        list: ResponseTemplate,
+    ) -> Result<()> {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/rentals/rental-1"))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        for each in LISTS {
+            let answer = if each == path_of_list {
+                list.clone()
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({"rentals": [], "total_count": 0}))
+            };
+            Mock::given(method("GET"))
+                .and(path(each))
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+        }
+        let client = ClientBuilder::default()
+            .base_url(server.uri())
+            .with_api_key("test-token")
+            .build()
+            .unwrap();
+        client.stop_rental("rental-1").await
+    }
+
+    #[tokio::test]
+    async fn stop_rental_does_not_hide_a_refused_or_failed_stop() {
+        let none =
+            || ResponseTemplate::new(200).set_body_json(json!({"rentals": [], "total_count": 0}));
+        assert!(stop_against(204, "", "", none()).await.is_ok());
+        for (status, code) in [
+            (400, "BASILICA_API_BAD_REQUEST"),
+            (403, "BASILICA_API_AUTHORIZATION_ERROR"),
+            (409, "BASILICA_API_CONFLICT"),
+            (500, "BASILICA_API_INTERNAL_ERROR"),
+            (502, "BASILICA_API_NOT_FOUND"),
+            (503, "BASILICA_API_BOURSE_UNAVAILABLE"),
+        ] {
+            assert!(
+                stop_against(status, &coded_error(code), "", none())
+                    .await
+                    .is_err(),
+                "{status}"
+            );
+        }
+    }
+
+    /// A 404 is confirmed against the lists whatever its body: an older API, and
+    /// a proxy, send none
+    #[tokio::test]
+    async fn stop_rental_believes_a_404_only_when_no_active_rental_is_listed() {
+        for body in [String::new(), coded_error("BASILICA_API_NOT_FOUND")] {
+            for list in LISTS {
+                let answer = |value| ResponseTemplate::new(200).set_body_json(value);
+                let stop = |answer| stop_against(404, &body, list, answer);
+
+                // Gone, or another rental, or this one in a finished state
+                let stopped_at = Some("2026-01-02T00:00:00Z");
+                for value in [
+                    json!({"rentals": [], "total_count": 0}),
+                    listed("rental-2", "other", "Active", None),
+                    listed("rental-1", "box", "Stopped", stopped_at),
+                ] {
+                    let result = stop(answer(value.clone())).await;
+                    assert!(result.is_ok(), "{list} {value}: {result:?}");
+                }
+
+                // Still there, by id and by name
+                for value in [
+                    listed("rental-1", "box", "Active", None),
+                    listed("id-1", "rental-1", "Provisioning", None),
+                ] {
+                    let error = stop(answer(value)).await.unwrap_err().to_string();
+                    assert!(error.contains("still an active"), "{list}: {error}");
+                }
+
+                // Unknown: the list cannot be read
+                for refusal in [
+                    ResponseTemplate::new(403),
+                    ResponseTemplate::new(404),
+                    ResponseTemplate::new(500),
+                    ResponseTemplate::new(200).set_body_string("<html></html>"),
+                ] {
+                    let error = stop(refusal).await.unwrap_err().to_string();
+                    assert!(error.contains("may still be running"), "{list}: {error}");
+                }
+
+                // A key with only `rentals:*`: the error names what is missing
+                let scope = if list == "/rentals" {
+                    "'rentals:list'"
+                } else {
+                    "'secure_cloud'"
+                };
+                let error = stop(ResponseTemplate::new(403)).await.unwrap_err();
+                assert!(error.to_string().contains(scope), "{list}: {error}");
+            }
+        }
+    }
 
     #[tokio::test]
     async fn test_health_check() {
@@ -2023,6 +2395,7 @@ mod tests {
             },
             update_format: "pulse-bf16-v1".into(),
             storage: RlPolicyStorage {
+                mode: None,
                 backend: "r2".into(),
                 bucket: "b".into(),
                 endpoint: "https://e.example".into(),
@@ -2031,6 +2404,7 @@ mod tests {
                 credentials_secret: None,
                 access_key_id: Some("AK".into()),
                 secret_access_key: Some("SK".into()),
+                direct_fetch: None,
             },
             extra: Default::default(),
         };
@@ -2170,6 +2544,52 @@ mod tests {
         assert!(matches!(
             result.unwrap_err(),
             ApiError::MissingAuthentication { .. }
+        ));
+    }
+
+    #[test]
+    fn refused_refresh_is_an_authentication_error_and_network_failure_is_not() {
+        for error in [
+            AuthError::AuthorizationDenied("verify your email".to_string()),
+            AuthError::InvalidToken("verify your email".to_string()),
+        ] {
+            let error = access_token_error(error);
+            assert!(matches!(error, ApiError::Authentication { .. }));
+            assert_eq!(error.to_string(), "Authentication error: verify your email");
+        }
+
+        let error = access_token_error(AuthError::NetworkError("offline".to_string()));
+        assert!(matches!(
+            error,
+            ApiError::Internal { message }
+                if message == "Failed to get access token: Network error: offline"
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_call_with_a_refused_login_is_an_authentication_error() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+                "error": "access_denied",
+                "error_description": "Verify, then run 'basilica login' again",
+            })))
+            .mount(&server)
+            .await;
+        let expired = format!("h.{}.s", URL_SAFE_NO_PAD.encode(r#"{"iat":1,"exp":2}"#));
+        let tokens = TokenManager::new_direct(expired, "refresh-token".to_string())
+            .with_token_endpoint(format!("{}/token", server.uri()));
+        let client =
+            BasilicaClient::new(server.uri(), Duration::from_secs(5), Arc::new(tokens)).unwrap();
+
+        let error = client.health_check().await.unwrap_err();
+        assert!(matches!(
+            error,
+            ApiError::Authentication { message }
+                if message == "Verify, then run 'basilica login' again"
         ));
     }
 

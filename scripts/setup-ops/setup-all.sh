@@ -11,9 +11,8 @@ CONFIG_FILE="${1:-$SCRIPT_DIR/servers.conf}"
 if [[ ! -f "$CONFIG_FILE" ]]; then
     echo "Error: Configuration file not found: $CONFIG_FILE"
     echo "Create $CONFIG_FILE with your server details:"
-    echo "VALIDATOR=user@host:port"
-    echo "MINER=user@host:port"
-    echo "EXECUTOR=user@host:port"
+    echo "VERIFIER=user@host:port"
+    echo "NODE=user@host:port"
     exit 1
 fi
 
@@ -36,29 +35,29 @@ echo ""
 echo "Step 1: Setting up all servers..."
 echo ""
 
-echo "Setting up validator ($VALIDATOR)..."
-"$SCRIPT_DIR/remote.sh" validator $(parse_server "$VALIDATOR")
+echo "Setting up verifier ($VERIFIER)..."
+"$SCRIPT_DIR/remote.sh" verifier $(parse_server "$VERIFIER")
 
-echo ""
-echo "Setting up miner ($MINER)..."
-"$SCRIPT_DIR/remote.sh" miner $(parse_server "$MINER")
+if [[ -n "${NODE:-}" ]]; then
+    echo ""
+    echo "Setting up node ($NODE)..."
+    "$SCRIPT_DIR/remote.sh" node $(parse_server "$NODE")
 
-echo ""
-echo "Setting up executor ($EXECUTOR)..."
-"$SCRIPT_DIR/remote.sh" executor $(parse_server "$EXECUTOR")
-
-echo ""
-echo "Step 2: Setting up SSH connectivity..."
-"$SCRIPT_DIR/setup-ssh.sh" "$CONFIG_FILE"
+    echo ""
+    echo "Step 2: Setting up SSH connectivity..."
+    "$SCRIPT_DIR/setup-ssh.sh" "$CONFIG_FILE"
+else
+    echo ""
+    echo "No NODE configured: skipping node setup and SSH connectivity"
+fi
 
 echo ""
 echo "=== All Setup Complete ==="
-echo "✅ All three servers configured"
-echo "✅ SSH keys distributed"
-echo "✅ Cross-machine connectivity working"
+echo "✅ Both servers configured"
+echo "✅ Development SSH key distributed"
+echo "✅ Verifier to node connectivity working"
 echo "✅ Ready for Basilica development!"
 echo ""
 echo "Server details:"
-echo "  Validator: $VALIDATOR"
-echo "  Miner:     $MINER"
-echo "  Executor:  $EXECUTOR"
+echo "  Verifier: $VERIFIER"
+echo "  Node:     $NODE"

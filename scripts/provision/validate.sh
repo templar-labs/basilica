@@ -23,9 +23,9 @@ USAGE:
 
 COMMANDS:
     all         Complete end-to-end validation workflow
-    network     Network connectivity and discovery validation
+    network     Network connectivity validation
     services    Service health and functionality validation
-    workflow    End-to-end business workflow validation
+    workflow    Node directory sync and node SSH CA validation
     security    Security configuration validation
     performance Basic performance validation
 
@@ -44,12 +44,10 @@ EXAMPLES:
     validate.sh all --report             # Generate validation report
 
 VALIDATION COVERAGE:
-    - Network connectivity between all services
+    - Network connectivity of the verifier host (including the Basilica API)
     - Service health and API responsiveness
-    - SSH validation workflow (validator → executor)
-    - GPU attestation and verification process
-    - Miner fleet management and discovery
-    - End-to-end rental workflow simulation
+    - Node directory sync from the API
+    - Node SSH CA custody and token handling
     - Security configuration compliance
     - Performance baseline validation
 EOF
@@ -99,7 +97,11 @@ load_env_config() {
         log_error "Environment config not found: $env_file"
         exit 1
     fi
+    # Template defaults first, then the environment on top of them
+    set -a
+    source "$SCRIPT_DIR/environments/template.conf"
     source "$env_file"
+    set +a
 }
 
 # Validation helper functions
@@ -178,44 +180,15 @@ cmd_network() {
     log_header "Network Connectivity Validation"
     load_env_config
     
-    # SSH connectivity tests
-    run_test "ssh_validator_to_miner" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -i ~/.ssh/basilica $MINER_HOST -p $MINER_PORT echo Success'" \
-        "SSH connection from validator to miner"
-    
-    run_test "ssh_validator_to_executor" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -i ~/.ssh/basilica $EXECUTOR_HOST -p $EXECUTOR_PORT echo Success'" \
-        "SSH connection from validator to executor"
-    
-    run_test "ssh_miner_to_executor" \
-        "ssh -p $MINER_PORT $MINER_USER@$MINER_HOST 'ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -i ~/.ssh/basilica $EXECUTOR_HOST -p $EXECUTOR_PORT echo Success'" \
-        "SSH connection from miner to executor"
-    
     # Service endpoint connectivity
-    run_test "validator_api_port" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'timeout 10 bash -c \"</dev/tcp/localhost/${VALIDATOR_API_PORT:-8080}\"'" \
-        "Validator API port accessibility"
+    run_test "verifier_api_port" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'timeout 10 bash -c \"</dev/tcp/localhost/${VERIFIER_API_PORT:-8080}\"'" \
+        "Verifier API port accessibility"
     
-    run_test "miner_grpc_port" \
-        "ssh -p $MINER_PORT $MINER_USER@$MINER_HOST 'timeout 10 bash -c \"</dev/tcp/localhost/${MINER_GRPC_PORT:-8092}\"'" \
-        "Miner gRPC port accessibility"
-    
-    run_test "executor_grpc_port" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'timeout 10 bash -c \"</dev/tcp/localhost/${EXECUTOR_GRPC_PORT:-50051}\"'" \
-        "Executor gRPC port accessibility"
-    
-    # Inter-service connectivity
-    run_test "validator_to_miner_grpc" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'timeout 10 bash -c \"</dev/tcp/$MINER_HOST/${MINER_GRPC_PORT:-8092}\"'" \
-        "Validator to miner gRPC connectivity"
-    
-    run_test "validator_to_executor_grpc" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'timeout 10 bash -c \"</dev/tcp/$EXECUTOR_HOST/${EXECUTOR_GRPC_PORT:-50051}\"'" \
-        "Validator to executor gRPC connectivity"
-    
-    run_test "miner_to_executor_grpc" \
-        "ssh -p $MINER_PORT $MINER_USER@$MINER_HOST 'timeout 10 bash -c \"</dev/tcp/$EXECUTOR_HOST/${EXECUTOR_GRPC_PORT:-50051}\"'" \
-        "Miner to executor gRPC connectivity"
+    # The verifier pulls the node directory from the API
+    run_test "verifier_to_api" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'curl -s -o /dev/null --max-time 10 ${BASILICA_API_ENDPOINT}/health'" \
+        "Verifier host can reach the Basilica API"
 }
 
 # Command: Service validation
@@ -224,61 +197,29 @@ cmd_services() {
     load_env_config
     
     # Service binary existence
-    run_test "validator_binary_exists" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'test -f /usr/local/bin/validator && test -x /usr/local/bin/validator'" \
-        "Validator binary exists and is executable"
-    
-    run_test "miner_binary_exists" \
-        "ssh -p $MINER_PORT $MINER_USER@$MINER_HOST 'test -f /usr/local/bin/miner && test -x /usr/local/bin/miner'" \
-        "Miner binary exists and is executable"
-    
-    run_test "executor_binary_exists" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'test -f /usr/local/bin/executor && test -x /usr/local/bin/executor'" \
-        "Executor binary exists and is executable"
-    
-    run_test "gpu_attestor_binary_exists" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'test -f /usr/local/bin/gpu-attestor && test -x /usr/local/bin/gpu-attestor'" \
-        "GPU-attestor binary exists and is executable"
+    run_test "verifier_binary_exists" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'test -f /opt/basilica/bin/basilica-verifier && test -x /opt/basilica/bin/basilica-verifier'" \
+        "Verifier binary exists and is executable"
     
     # Configuration files
-    run_test "validator_config_exists" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'test -f /etc/basilica/validator.toml'" \
-        "Validator configuration file exists"
-    
-    run_test "miner_config_exists" \
-        "ssh -p $MINER_PORT $MINER_USER@$MINER_HOST 'test -f /etc/basilica/miner.toml'" \
-        "Miner configuration file exists"
-    
-    run_test "executor_config_exists" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'test -f /etc/basilica/executor.toml'" \
-        "Executor configuration file exists"
+    run_test "verifier_config_exists" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'test -f /etc/basilica/verifier.toml'" \
+        "Verifier configuration file exists"
     
     # Systemd services
-    run_test "validator_service_enabled" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'systemctl is-enabled basilica-validator'" \
-        "Validator systemd service is enabled"
-    
-    run_test "miner_service_enabled" \
-        "ssh -p $MINER_PORT $MINER_USER@$MINER_HOST 'systemctl is-enabled basilica-miner'" \
-        "Miner systemd service is enabled"
-    
-    run_test "executor_service_enabled" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'systemctl is-enabled basilica-executor'" \
-        "Executor systemd service is enabled"
+    run_test "verifier_service_enabled" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'systemctl is-enabled basilica-verifier'" \
+        "Verifier systemd service is enabled"
     
     # Service health (if running)
-    run_test "validator_service_healthy" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'curl -sf http://localhost:${VALIDATOR_API_PORT:-8080}/health'" \
-        "Validator service health endpoint responds"
+    run_test "verifier_service_healthy" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'curl -sf http://localhost:${VERIFIER_API_PORT:-8080}/health'" \
+        "Verifier service health endpoint responds"
     
     # Database connectivity
-    run_test "validator_database_accessible" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'test -f /var/lib/basilica/validator/validator.db'" \
-        "Validator database file exists"
-    
-    run_test "miner_database_accessible" \
-        "ssh -p $MINER_PORT $MINER_USER@$MINER_HOST 'test -f /var/lib/basilica/miner/miner.db'" \
-        "Miner database file exists"
+    run_test "verifier_database_accessible" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'test -f /opt/basilica/data/verifier.db'" \
+        "Verifier database file exists"
 }
 
 # Command: Security validation
@@ -286,72 +227,64 @@ cmd_security() {
     log_header "Security Configuration Validation"
     load_env_config
     
-    # SSH key security
-    run_test "ssh_keys_secure_permissions" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'stat -c \"%a\" ~/.ssh/basilica | grep -q \"^600$\"'" \
-        "SSH private keys have secure permissions (600)"
+    # Node SSH CA custody: owner read only, never readable by others
+    run_test "node_ca_key_permissions" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'stat -c \"%a\" /opt/basilica/data/ssh/node_ca | grep -q \"^400$\"'" \
+        "Node SSH CA key is mode 0400"
     
-    run_test "ssh_directory_secure" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'stat -c \"%a\" ~/.ssh | grep -q \"^700$\"'" \
-        "SSH directory has secure permissions (700)"
+    # Tokens come from the environment, never from the configuration file
+    local token_check='! grep -Eqi "token *= *\"[^\"]+\"" /etc/basilica/verifier.toml'
+    run_test "config_has_no_tokens" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST '$token_check'" \
+        "Configuration file holds no token values"
+    
+    run_test "token_env_file_secure" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'test ! -e /etc/basilica/verifier.env || stat -c \"%a\" /etc/basilica/verifier.env | grep -q \"^600$\"'" \
+        "Token environment file is mode 0600"
     
     # Configuration file security
     run_test "config_files_secure" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'find /etc/basilica -name \"*.toml\" -exec stat -c \"%a\" {} \\; | grep -q \"^640$\"'" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'find /etc/basilica -name \"*.toml\" -exec stat -c \"%a\" {} \\; | grep -q \"^640$\"'" \
         "Configuration files have secure permissions (640)"
     
     # Firewall configuration
     run_test "firewall_enabled" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'ufw status | grep -q \"Status: active\"'" \
-        "UFW firewall is enabled on validator"
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'ufw status | grep -q \"Status: active\"'" \
+        "UFW firewall is enabled on the verifier"
     
     # Service user security
     run_test "basilica_user_exists" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'id basilica'" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'id basilica'" \
         "Basilica system user exists"
     
     run_test "basilica_user_no_shell" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'getent passwd basilica | grep -q \"/bin/false\"'" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'getent passwd basilica | grep -q \"/bin/false\"'" \
         "Basilica user has no shell access"
 }
 
 # Command: Workflow validation
 cmd_workflow() {
-    log_header "End-to-End Workflow Validation"
+    log_header "Node Directory and CA Validation"
     load_env_config
     
-    # GPU attestation workflow
-    run_test "gpu_attestor_can_run" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST '/usr/local/bin/gpu-attestor --executor-id test-validation --output /tmp/validation-test --help'" \
-        "GPU-attestor can execute and show help"
+    # The verifier applied at least one directory snapshot and the last sync did not fail
+    run_test "directory_snapshot_applied" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'sqlite3 -readonly /opt/basilica/data/verifier.db \"SELECT COUNT(*) FROM directory_sync WHERE id = 1\" | grep -q \"^1$\"'" \
+        "Verifier has applied a node directory snapshot"
     
-    # Test basic attestation (if GPU available)
-    run_test "gpu_attestation_basic" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'timeout 60 /usr/local/bin/gpu-attestor --executor-id validation-$(date +%s) --output /tmp/validation-attestation --skip-pow --skip-network-benchmark'" \
-        "Basic GPU attestation can complete"
+    run_test "directory_sync_no_error" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'sqlite3 -readonly /opt/basilica/data/verifier.db \"SELECT COUNT(*) FROM directory_sync WHERE id = 1 AND last_error IS NULL\" | grep -q \"^1$\"'" \
+        "Last node directory sync reported no error"
     
-    # SSH validation workflow simulation
-    run_test "ssh_validation_workflow" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=no -i ~/.ssh/basilica $EXECUTOR_HOST -p $EXECUTOR_PORT \"echo Validation workflow success\"'" \
-        "SSH validation workflow can execute"
+    # The CA public line operators install on nodes can be served
+    run_test "node_ca_present" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'test -f /opt/basilica/data/ssh/node_ca'" \
+        "Node SSH CA key exists"
     
     # Service discovery validation
     run_test "service_discovery_config" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'test -f /etc/basilica/basilica_discovery.conf'" \
-        "Service discovery configuration is deployed"
-    
-    # Network topology validation
-    run_test "network_topology_validator_miner" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'ping -c 1 -W 5 $MINER_HOST'" \
-        "Validator can ping miner host"
-    
-    run_test "network_topology_validator_executor" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'ping -c 1 -W 5 $EXECUTOR_HOST'" \
-        "Validator can ping executor host"
-    
-    run_test "network_topology_miner_executor" \
-        "ssh -p $MINER_PORT $MINER_USER@$MINER_HOST 'ping -c 1 -W 5 $EXECUTOR_HOST'" \
-        "Miner can ping executor host"
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'test -f /etc/basilica/basilica_discovery.conf'" \
+        "Endpoint description is deployed"
 }
 
 # Command: Performance validation
@@ -360,30 +293,22 @@ cmd_performance() {
     load_env_config
     
     # Basic performance tests
-    run_test "validator_response_time" \
-        "ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'timeout 10 time curl -sf http://localhost:${VALIDATOR_API_PORT:-8080}/health'" \
-        "Validator API responds within timeout"
-    
-    run_test "ssh_connection_speed" \
-        "timeout 30 ssh -p $VALIDATOR_PORT $VALIDATOR_USER@$VALIDATOR_HOST 'ssh -o ConnectTimeout=5 -i ~/.ssh/basilica $EXECUTOR_HOST -p $EXECUTOR_PORT hostname'" \
-        "SSH connections complete within reasonable time"
+    run_test "verifier_response_time" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'timeout 10 curl -sf http://localhost:${VERIFIER_API_PORT:-8080}/health'" \
+        "Verifier API responds within timeout"
     
     # System resource checks
-    run_test "executor_gpu_available" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'nvidia-smi --query-gpu=name --format=csv,noheader,nounits'" \
-        "GPU is available on executor"
+    run_test "verifier_docker_functional" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'docker info'" \
+        "Docker is functional on the verifier host"
     
-    run_test "executor_docker_functional" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'docker info'" \
-        "Docker is functional on executor"
-    
-    run_test "executor_disk_space" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'df / | awk \"NR==2 {if(\\$4 > 10000000) exit 0; else exit 1}\"'" \
-        "Executor has sufficient disk space (>10GB)"
+    run_test "verifier_disk_space" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'df / | awk \"NR==2 {if(\\\$4 > 10000000) exit 0; else exit 1}\"'" \
+        "Verifier host has sufficient disk space (>10GB)"
     
     # Memory and CPU checks
     run_test "system_memory_adequate" \
-        "ssh -p $EXECUTOR_PORT $EXECUTOR_USER@$EXECUTOR_HOST 'free -m | awk \"NR==2 {if(\\$2 > 4000) exit 0; else exit 1}\"'" \
+        "ssh -p $VERIFIER_PORT $VERIFIER_USER@$VERIFIER_HOST 'free -m | awk \"NR==2 {if(\\\$2 > 4000) exit 0; else exit 1}\"'" \
         "System has adequate memory (>4GB)"
 }
 
@@ -424,9 +349,7 @@ generate_validation_report() {
 
 ## Environment Configuration
 
-- **Validator**: $VALIDATOR_USER@$VALIDATOR_HOST:$VALIDATOR_PORT
-- **Miner**: $MINER_USER@$MINER_HOST:$MINER_PORT
-- **Executor**: $EXECUTOR_USER@$EXECUTOR_HOST:$EXECUTOR_PORT
+- **Verifier**: $VERIFIER_USER@$VERIFIER_HOST:$VERIFIER_PORT
 
 ## Test Results
 
@@ -456,7 +379,7 @@ Based on the failed tests, consider the following actions:
 
 1. **Network Issues**: Check firewall configurations and network connectivity
 2. **Service Issues**: Verify service configurations and restart if necessary
-3. **SSH Issues**: Regenerate and redistribute SSH keys if needed
+3. **Directory Issues**: Check the directory token and the API allowlist for the verifier
 4. **Performance Issues**: Check system resources and optimize configurations
 
 For detailed troubleshooting, review the validation log: $VALIDATION_LOG

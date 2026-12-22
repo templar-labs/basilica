@@ -1,6 +1,6 @@
 #!/bin/bash
 # Basilica Service Configuration Generator
-# Generates production-ready configurations for validator and miner
+# Generates production-ready configurations for the verifier
 
 set -e
 
@@ -19,26 +19,26 @@ COMMANDS:
     generate    Generate configurations for all services
     deploy      Deploy configurations to servers
     validate    Validate generated configurations
-    keys        Generate and distribute cryptographic keys
+    keys        Create the node SSH CA on the verifier host
 
 OPTIONS:
     -e, --env ENV       Environment (production, staging, development)
-    -s, --service SVC   Specific service (validator, miner)
+    -s, --service SVC   Specific service (verifier)
     -o, --output DIR    Output directory for configurations
     -n, --dry-run       Show generated configs without writing
     -h, --help          Show this help message
 
 EXAMPLES:
     configure.sh generate --env production       # Generate all configs
-    configure.sh generate --service validator    # Generate validator config only
+    configure.sh generate --service verifier     # Generate verifier config only
     configure.sh deploy --env production         # Deploy configs to servers
-    configure.sh keys --env production           # Generate and distribute keys
+    configure.sh keys --env production           # Create the node SSH CA
     configure.sh validate                        # Validate all configurations
 
 CONFIGURATION FEATURES:
     - Environment-specific settings (dev/staging/production)
     - Automatic service discovery configuration
-    - Cryptographic key management
+    - Node SSH CA management
     - Network topology optimization
     - Security hardening settings
     - Monitoring and logging setup
@@ -71,6 +71,12 @@ parse_args() {
                 DRY_RUN=true
                 shift
                 ;;
+            --check-secrets)
+                # Generated files never hold secrets: the verifier reads its
+                # tokens from BOURSE_* variables and refuses to start without
+                # them. Accepted for the documented invocation.
+                shift
+                ;;
             -h|--help)
                 print_usage
                 exit 0
@@ -89,187 +95,43 @@ load_env_config() {
         log_error "Environment config not found: $env_file"
         exit 1
     fi
+    # Template defaults first, then the environment on top of them
+    set -a
+    source "$SCRIPT_DIR/environments/template.conf"
     source "$env_file"
+    set +a
 }
 
-# Generate validator configuration
-generate_validator_config() {
-    log_info "Generating validator configuration"
-    
-    local config_file="$OUTPUT_DIR/validator.toml"
-    mkdir -p "$OUTPUT_DIR"
-    
-    cat > "$config_file" << EOF
-# Basilica Validator Configuration
-# Generated on $(date) for environment: $ENVIRONMENT
-
-[database]
-url = "sqlite:/var/lib/basilica/validator/validator.db"
-max_connections = 10
-min_connections = 1
-run_migrations = true
-
-[database.connect_timeout]
-secs = 30
-nanos = 0
-
-[database.max_lifetime]
-secs = 3600
-nanos = 0
-
-[server]
-host = "0.0.0.0"
-port = 8080
-max_connections = 1000
-tls_enabled = ${VALIDATOR_TLS_ENABLED:-false}
-
-[server.request_timeout]
-secs = 30
-nanos = 0
-
-[bittensor]
-wallet_name = "${VALIDATOR_WALLET_NAME:-validator}"
-hotkey_name = "${VALIDATOR_HOTKEY_NAME:-default}"
-network = "${BITTENSOR_NETWORK:-finney}"
-netuid = ${BITTENSOR_NETUID:-39}
-chain_endpoint = "${BITTENSOR_ENDPOINT:-wss://entrypoint-finney.opentensor.ai:443}"
-weight_interval_secs = 300
-
-[verification]
-max_concurrent_verifications = ${VALIDATOR_MAX_CONCURRENT:-50}
-min_score_threshold = ${VALIDATOR_MIN_SCORE:-0.1}
-min_stake_threshold = ${VALIDATOR_MIN_STAKE:-1000.0}
-max_miners_per_round = ${VALIDATOR_MAX_MINERS:-20}
-netuid = ${BITTENSOR_NETUID:-39}
-
-[verification.verification_interval]
-secs = ${VALIDATOR_VERIFY_INTERVAL:-600}
-nanos = 0
-
-[verification.challenge_timeout]
-secs = ${VALIDATOR_CHALLENGE_TIMEOUT:-120}
-nanos = 0
-
-[verification.min_verification_interval]
-secs = ${VALIDATOR_MIN_VERIFY_INTERVAL:-1800}
-nanos = 0
-
-[api]
-max_body_size = 1048576
-bind_address = "0.0.0.0:8080"
-
-[storage]
-data_dir = "/var/lib/basilica/validator"
-
-[logging]
-level = "${LOG_LEVEL:-info}"
-format = "${LOG_FORMAT:-json}"
-stdout = true
-
-[metrics]
-enabled = true
-
-[metrics.prometheus]
-host = "0.0.0.0"
-port = 9090
-path = "/metrics"
-
-# SSH validation settings
-[ssh]
-private_key_path = "/etc/basilica/keys/validator_ssh"
-timeout_seconds = 30
-max_concurrent_sessions = 10
-
-# Network discovery
-[discovery]
-miner_endpoints = [
-    "${MINER_HOST}:${MINER_GRPC_PORT:-8092}",
-]
-executor_endpoints = [
-    "${EXECUTOR_HOST}:${EXECUTOR_GRPC_PORT:-50051}",
-]
-EOF
-
-    if [[ "$DRY_RUN" == "true" ]]; then
-        log_info "[DRY-RUN] Would write validator config to: $config_file"
-        cat "$config_file"
-    else
-        log_success "Generated validator config: $config_file"
+# The verifier refuses to start unless every certificate source address is an
+# IP or CIDR, and the TEST-NET-1 range is only ever a placeholder.
+check_egress_ip() {
+    if [[ -z "${VERIFIER_EGRESS_IP:-}" ]]; then
+        return 1
     fi
+    # A range wider than /24 (IPv4) or /48 (IPv6) would let the certificate be
+    # used from addresses the operator does not control
+    python3 -c 'import ipaddress, sys; n = ipaddress.ip_network(sys.argv[1], strict=False); sys.exit(1 if n.subnet_of(ipaddress.ip_network("192.0.2.0/24")) or n.prefixlen < (24 if n.version == 4 else 48) else 0)' "$VERIFIER_EGRESS_IP" 2>/dev/null
 }
 
-# Generate miner configuration
-generate_miner_config() {
-    log_info "Generating miner configuration"
-    
-    local config_file="$OUTPUT_DIR/miner.toml"
+# Generate verifier configuration from the shared template
+generate_verifier_config() {
+    log_info "Generating verifier configuration"
+
+    local config_file="$OUTPUT_DIR/verifier.toml"
     mkdir -p "$OUTPUT_DIR"
-    
-    cat > "$config_file" << EOF
-# Basilica Miner Configuration
-# Generated on $(date) for environment: $ENVIRONMENT
 
-[bittensor]
-wallet_name = "${MINER_WALLET_NAME:-miner}"
-hotkey_name = "${MINER_HOTKEY_NAME:-default}"
-network = "${BITTENSOR_NETWORK:-finney}"
-netuid = ${BITTENSOR_NETUID:-39}
-chain_endpoint = "${BITTENSOR_ENDPOINT:-wss://entrypoint-finney.opentensor.ai:443}"
-weight_interval_secs = 300
-uid = 0  # Auto-discovered from chain
-axon_port = ${MINER_AXON_PORT:-8091}
-external_ip = "${MINER_EXTERNAL_IP:-${MINER_HOST}}"
-max_weight_uids = 256
+    if ! check_egress_ip; then
+        log_error "VERIFIER_EGRESS_IP must be a real IP address or a CIDR range of /24 (IPv4) or /48 (IPv6) or narrower (not unset or in 192.0.2.0/24), got: ${VERIFIER_EGRESS_IP:-<unset>}"
+        exit 1
+    fi
 
-[database]
-url = "sqlite:/var/lib/basilica/miner/miner.db"
-max_connections = 10
-min_connections = 1
-run_migrations = true
-
-[server]
-host = "0.0.0.0"
-port = ${MINER_GRPC_PORT:-8092}
-max_connections = 1000
-tls_enabled = ${MINER_TLS_ENABLED:-false}
-
-[executor_management]
-# Static executor configuration
-executors = [
-    { id = "executor-1", grpc_address = "${EXECUTOR_HOST}:${EXECUTOR_GRPC_PORT:-50051}", name = "GPU Machine 1" },
-]
-health_check_interval = { secs = 60 }
-health_check_timeout = { secs = 10 }
-max_retry_attempts = 3
-auto_recovery = true
-
-[security]
-allowed_validators = []  # Empty = allow all
-verify_signatures = true
-
-[logging]
-level = "${LOG_LEVEL:-info}"
-format = "${LOG_FORMAT:-json}"
-
-[metrics]
-enabled = true
-port = 9090
-
-# Network discovery
-[discovery]
-validator_endpoints = [
-    "${VALIDATOR_HOST}:${VALIDATOR_API_PORT:-8080}",
-]
-executor_endpoints = [
-    "${EXECUTOR_HOST}:${EXECUTOR_GRPC_PORT:-50051}",
-]
-EOF
+    envsubst < "$SCRIPT_DIR/templates/verifier.toml.template" > "$config_file"
 
     if [[ "$DRY_RUN" == "true" ]]; then
-        log_info "[DRY-RUN] Would write miner config to: $config_file"
+        log_info "[DRY-RUN] Would write verifier config to: $config_file"
         cat "$config_file"
     else
-        log_success "Generated miner config: $config_file"
+        log_success "Generated verifier config: $config_file"
     fi
 }
 
@@ -280,93 +142,8 @@ generate_systemd_services() {
     local services_dir="$OUTPUT_DIR/systemd"
     mkdir -p "$services_dir"
     
-    # Validator service
-    cat > "$services_dir/basilica-validator.service" << 'EOF'
-[Unit]
-Description=Basilica Validator Service
-Documentation=https://github.com/spacejar/basilica
-After=network-online.target
-Wants=network-online.target
-RequiresMountsFor=/var/lib/basilica
-
-[Service]
-Type=simple
-User=basilica
-Group=basilica
-WorkingDirectory=/var/lib/basilica/validator
-Environment=RUST_LOG=info
-Environment=RUST_BACKTRACE=1
-ExecStart=/usr/local/bin/validator start --config /etc/basilica/validator.toml
-ExecReload=/bin/kill -HUP $MAINPID
-Restart=always
-RestartSec=10
-TimeoutStartSec=60
-TimeoutStopSec=30
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=basilica-validator
-
-# Security settings
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=yes
-ReadWritePaths=/var/lib/basilica /var/log/basilica
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictRealtime=yes
-RestrictNamespaces=yes
-LimitNOFILE=65536
-LimitNPROC=4096
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-    # Miner service
-    cat > "$services_dir/basilica-miner.service" << 'EOF'
-[Unit]
-Description=Basilica Miner Service
-Documentation=https://github.com/spacejar/basilica
-After=network-online.target
-Wants=network-online.target
-RequiresMountsFor=/var/lib/basilica
-
-[Service]
-Type=simple
-User=basilica
-Group=basilica
-WorkingDirectory=/var/lib/basilica/miner
-Environment=RUST_LOG=info
-Environment=RUST_BACKTRACE=1
-ExecStart=/usr/local/bin/miner --config /etc/basilica/miner.toml
-ExecReload=/bin/kill -HUP $MAINPID
-Restart=always
-RestartSec=10
-TimeoutStartSec=60
-TimeoutStopSec=30
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=basilica-miner
-
-# Security settings
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=yes
-ReadWritePaths=/var/lib/basilica /var/log/basilica
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictRealtime=yes
-RestrictNamespaces=yes
-LimitNOFILE=65536
-LimitNPROC=4096
-
-[Install]
-WantedBy=multi-user.target
-EOF
+    # Single source: the unit under configs/systemd is what gets deployed
+    cp "$SCRIPT_DIR/configs/systemd/basilica-verifier.service" "$services_dir/basilica-verifier.service"
 
     log_success "Generated systemd services in: $services_dir"
 }
@@ -378,11 +155,8 @@ cmd_generate() {
 
     if [[ -n "$SERVICE" ]]; then
         case "$SERVICE" in
-            validator)
-                generate_validator_config
-                ;;
-            miner)
-                generate_miner_config
+            verifier)
+                generate_verifier_config
                 ;;
             *)
                 log_error "Unknown service: $SERVICE"
@@ -390,8 +164,7 @@ cmd_generate() {
                 ;;
         esac
     else
-        generate_validator_config
-        generate_miner_config
+        generate_verifier_config
         generate_systemd_services
     fi
 
@@ -408,19 +181,12 @@ cmd_deploy() {
         return
     fi
     
-    # Deploy validator config
-    log_info "Deploying validator configuration"
-    scp -P "$VALIDATOR_PORT" "$OUTPUT_DIR/validator.toml" \
-        "$VALIDATOR_USER@$VALIDATOR_HOST:/tmp/validator.toml"
-    ssh -p "$VALIDATOR_PORT" "$VALIDATOR_USER@$VALIDATOR_HOST" \
-        "sudo mv /tmp/validator.toml /etc/basilica/validator.toml && sudo chown root:basilica /etc/basilica/validator.toml && sudo chmod 640 /etc/basilica/validator.toml"
-    
-    # Deploy miner config
-    log_info "Deploying miner configuration"
-    scp -P "$MINER_PORT" "$OUTPUT_DIR/miner.toml" \
-        "$MINER_USER@$MINER_HOST:/tmp/miner.toml"
-    ssh -p "$MINER_PORT" "$MINER_USER@$MINER_HOST" \
-        "sudo mv /tmp/miner.toml /etc/basilica/miner.toml && sudo chown root:basilica /etc/basilica/miner.toml && sudo chmod 640 /etc/basilica/miner.toml"
+    # Deploy verifier config
+    log_info "Deploying verifier configuration"
+    scp -P "$VERIFIER_PORT" "$OUTPUT_DIR/verifier.toml" \
+        "$VERIFIER_USER@$VERIFIER_HOST:/tmp/verifier.toml"
+    ssh -p "$VERIFIER_PORT" "$VERIFIER_USER@$VERIFIER_HOST" \
+        "sudo mv /tmp/verifier.toml /etc/basilica/verifier.toml && sudo chown root:basilica /etc/basilica/verifier.toml && sudo chmod 640 /etc/basilica/verifier.toml"
 
     # Deploy systemd services
     if [[ -d "$OUTPUT_DIR/systemd" ]]; then
@@ -431,15 +197,13 @@ cmd_deploy() {
             local target_host target_port target_user
             
             case "$service_name" in
-                basilica-validator.service)
-                    target_host="$VALIDATOR_HOST"
-                    target_port="$VALIDATOR_PORT"
-                    target_user="$VALIDATOR_USER"
+                basilica-verifier.service)
+                    target_host="$VERIFIER_HOST"
+                    target_port="$VERIFIER_PORT"
+                    target_user="$VERIFIER_USER"
                     ;;
-                basilica-miner.service)
-                    target_host="$MINER_HOST"
-                    target_port="$MINER_PORT"
-                    target_user="$MINER_USER"
+                *)
+                    continue
                     ;;
             esac
             
@@ -460,7 +224,7 @@ cmd_validate() {
     local errors=0
 
     # Validate config files exist
-    for config in validator.toml miner.toml; do
+    for config in verifier.toml; do
         if [[ ! -f "$OUTPUT_DIR/$config" ]]; then
             log_error "Missing configuration file: $config"
             ((errors++))
@@ -470,7 +234,7 @@ cmd_validate() {
     done
 
     # Validate environment variables are set
-    local required_vars=("VALIDATOR_HOST" "MINER_HOST")
+    local required_vars=("VERIFIER_HOST" "VERIFIER_EGRESS_IP" "BASILICA_API_ENDPOINT")
     for var in "${required_vars[@]}"; do
         if [[ -z "${!var}" ]]; then
             log_error "Missing required environment variable: $var"
@@ -480,6 +244,11 @@ cmd_validate() {
         fi
     done
 
+    if [[ -n "${VERIFIER_EGRESS_IP:-}" ]] && ! check_egress_ip; then
+        log_error "VERIFIER_EGRESS_IP must be a real IP address or CIDR range, got: $VERIFIER_EGRESS_IP"
+        ((errors++))
+    fi
+
     if [[ $errors -eq 0 ]]; then
         log_success "All configuration validations passed"
     else
@@ -488,32 +257,24 @@ cmd_validate() {
     fi
 }
 
-# Command: Generate and distribute cryptographic keys
+# Command: Create the node SSH CA on the verifier host
 cmd_keys() {
-    log_header "Managing Cryptographic Keys"
+    log_header "Managing the Node SSH CA"
     load_env_config
-    
-    # Generate validator P256 keys if not exists
-    local keys_dir="$OUTPUT_DIR/keys"
-    mkdir -p "$keys_dir"
-    
-    if [[ ! -f "$keys_dir/validator_private.pem" ]]; then
-        log_info "Generating P256 key pair for validator"
-        "$BASILICA_ROOT/scripts/gen-key.sh" "$keys_dir/validator"
-        log_success "Generated validator P256 keys"
+
+    local ca_key="/opt/basilica/data/ssh/node_ca"
+
+    if [[ "$DRY_RUN" == "true" ]]; then
+        log_info "[DRY-RUN] Would run: basilica-verifier ssh-ca init --key-file $ca_key on $VERIFIER_HOST"
+        return
     fi
-    
-    # Generate SSH keys for each service
-    for service in validator miner; do
-        local ssh_key="$keys_dir/${service}_ssh"
-        if [[ ! -f "$ssh_key" ]]; then
-            log_info "Generating SSH key for $service"
-            ssh-keygen -t ed25519 -f "$ssh_key" -N "" -C "basilica-$service"
-            log_success "Generated SSH key for $service"
-        fi
-    done
-    
-    log_success "Key generation completed"
+
+    # `ssh-ca init` is the only way a CA is created and refuses to overwrite one
+    log_info "Creating the node SSH CA on $VERIFIER_HOST"
+    ssh -p "$VERIFIER_PORT" "$VERIFIER_USER@$VERIFIER_HOST" \
+        "sudo install -d -m 0750 -o basilica -g basilica /opt/basilica/data && sudo install -d -m 0700 -o basilica -g basilica $(dirname "$ca_key") && sudo -u basilica basilica-verifier ssh-ca init --key-file $ca_key"
+
+    log_success "Node SSH CA created. Back the key up offline; it is never copied to nodes or Veritas."
 }
 
 # Main function

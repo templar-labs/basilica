@@ -105,7 +105,7 @@ impl AsRef<str> for ApiKeyName {
 /// GPU category for network-wide GPU classification and scoring
 ///
 /// This enum represents the GPU models that are officially supported and scored
-/// by the Basilica validator network. Any GPU that doesn't match one of these
+/// by the Basilica network. Any GPU that doesn't match one of these
 /// categories is classified as "Other" for general compute purposes.
 ///
 /// Serializes as a plain string (e.g., `"A100"`, `"RTX6000"`).
@@ -176,7 +176,7 @@ impl<'de> Deserialize<'de> for GpuCategory {
 impl GpuCategory {
     /// Get the list of supported GPU model names as strings
     ///
-    /// Returns the GPU models that the validator network officially supports
+    /// Returns the GPU models that the network officially supports
     /// for scoring and pricing. Use this list when querying external pricing APIs
     /// to ensure you're only fetching prices for GPUs the network can handle.
     ///
@@ -367,7 +367,7 @@ mod gpu_category_serde_tests {
 
 /// Compute category for marketplace differentiation
 ///
-/// Distinguishes between datacenter providers (The Citadel) and miner-provided GPUs (The Bourse).
+/// Distinguishes between datacenter providers (The Citadel) and provider-owned GPUs (The Bourse).
 /// Used for routing compute requests to appropriate infrastructure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -375,8 +375,8 @@ pub enum ComputeCategory {
     /// The Citadel - Datacenter providers (aggregator service)
     /// Examples: Verda, Hyperstack, Lambda Labs, HydraHost
     SecureCloud,
-    /// The Bourse - Miner-provided GPUs (validator-mediated)
-    /// Bittensor subnet miners providing compute resources
+    /// The Bourse - Provider-owned GPUs (verifier-mediated)
+    /// Bourse providers registering their own machines
     CommunityCloud,
 }
 
@@ -393,7 +393,7 @@ impl ComputeCategory {
     pub fn description(&self) -> &'static str {
         match self {
             ComputeCategory::SecureCloud => "The Citadel - Datacenter providers",
-            ComputeCategory::CommunityCloud => "The Bourse - Miner-provided GPUs",
+            ComputeCategory::CommunityCloud => "The Bourse - Provider-owned GPUs",
         }
     }
 }
@@ -754,7 +754,7 @@ mod tests {
         );
         assert_eq!(
             ComputeCategory::CommunityCloud.description(),
-            "The Bourse - Miner-provided GPUs"
+            "The Bourse - Provider-owned GPUs"
         );
     }
 }

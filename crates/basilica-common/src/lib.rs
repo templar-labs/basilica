@@ -4,7 +4,7 @@
 //! This crate provides the fundamental building blocks that all other Basilica crates depend on.
 //!
 //! ## Key Features
-//! - Identity types (Hotkey, NodeId, ValidatorUid, MinerUid)
+//! - Identity types (BourseProviderId, NodeId, JobId)
 //! - Comprehensive error handling with BasilicaError trait
 //! - Cryptographic utilities for hashing and signature verification
 //! - Shared persistence abstractions and repository patterns
@@ -18,12 +18,15 @@
 //! - Memory safety and security by design
 //! - Trait-based abstractions for dependency injection
 
+pub mod accelerator;
 pub mod auth_constants;
+pub mod bourse;
 pub mod compute;
 pub mod config;
-pub mod convert;
 pub mod crypto;
 pub mod distributed;
+#[cfg(feature = "dst")]
+pub mod dst;
 pub mod error;
 pub mod identity;
 pub mod journal;
@@ -40,6 +43,10 @@ pub mod utils;
 pub mod validation;
 
 // Re-export commonly used types at the crate root for convenience
+pub use accelerator::{
+    canonical_accelerator_model, normalize_accelerator_model, AcceleratorVendor, MixedVendorError,
+    ACCELERATOR_VENDOR_LABEL, CANONICAL_ACCELERATOR_MODELS,
+};
 pub use auth_constants::*;
 pub use config::*;
 pub use crypto::*;

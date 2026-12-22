@@ -8,7 +8,7 @@ use basilica_common::types::ComputeCategory;
 use basilica_common::types::{GpuCategory, GpuOffering};
 use basilica_sdk::types::{ListAvailableNodesQuery, ListRentalsQuery, RentalState};
 use basilica_sdk::{ApiError, BasilicaClient};
-use basilica_validator::api::types::AvailableNode;
+use basilica_verifier::api::types::AvailableNode;
 use color_eyre::eyre::{eyre, Result};
 use color_eyre::Help;
 use console::{style, Term};
@@ -19,9 +19,9 @@ use std::str::FromStr;
 use std::time::Duration;
 use tracing::warn;
 
-/// Timeout for community cloud (validator) API requests.
-/// The validator can be slower due to network hops through the Bittensor network.
-pub const VALIDATOR_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Timeout for community cloud (Bourse) API requests.
+/// Community nodes can be slower: requests pass through the verifier to the node.
+pub const COMMUNITY_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Create a default query for listing active rentals (no filters).
 pub fn active_rentals_query() -> Option<ListRentalsQuery> {
@@ -32,17 +32,17 @@ pub fn active_rentals_query() -> Option<ListRentalsQuery> {
     })
 }
 
-/// Wrap a community cloud (validator) request with timeout.
+/// Wrap a community cloud (Bourse) request with timeout.
 /// Returns ApiError::Timeout on timeout with a warning logged.
-pub async fn with_validator_timeout<T>(
+pub async fn with_community_timeout<T>(
     future: impl std::future::Future<Output = Result<T, ApiError>>,
 ) -> Result<T, ApiError> {
-    match tokio::time::timeout(VALIDATOR_REQUEST_TIMEOUT, future).await {
+    match tokio::time::timeout(COMMUNITY_REQUEST_TIMEOUT, future).await {
         Ok(result) => result,
         Err(_) => {
             warn!(
-                "Validator request timed out after {} seconds",
-                VALIDATOR_REQUEST_TIMEOUT.as_secs()
+                "Community request timed out after {} seconds",
+                COMMUNITY_REQUEST_TIMEOUT.as_secs()
             );
             Err(ApiError::Timeout)
         }
@@ -284,7 +284,7 @@ pub async fn resolve_target_rental_unified(
             // Fetch both types in parallel with timeout for community cloud
             let community_future = api_client.list_rentals(active_rentals_query());
             let (community_result, secure_result, cpu_result) = tokio::join!(
-                with_validator_timeout(community_future),
+                with_community_timeout(community_future),
                 api_client.list_secure_cloud_rentals(),
                 api_client.list_cpu_rentals()
             );
@@ -635,7 +635,7 @@ pub async fn resolve_offering_unified(
             let community_future = api_client.list_available_nodes(Some(community_query));
             let (secure, community, cpu) = tokio::join!(
                 api_client.list_secure_cloud_gpus_filtered(&gpu_price_query),
-                with_validator_timeout(community_future),
+                with_community_timeout(community_future),
                 api_client.list_cpu_offerings()
             );
             (secure, community, cpu)
@@ -1008,7 +1008,7 @@ pub async fn resolve_rental_by_identifier(
     let community_future = api_client.list_rentals(active_rentals_query());
 
     let (community_result, secure_result, cpu_result) = tokio::join!(
-        with_validator_timeout(community_future),
+        with_community_timeout(community_future),
         api_client.list_secure_cloud_rentals(),
         api_client.list_cpu_rentals()
     );
@@ -1114,7 +1114,7 @@ pub async fn resolve_rental_with_ssh(
         let community_future = api_client.list_rentals(active_rentals_query());
 
         let (community_result, secure_result, cpu_result) = tokio::join!(
-            with_validator_timeout(community_future),
+            with_community_timeout(community_future),
             api_client.list_secure_cloud_rentals(),
             api_client.list_cpu_rentals()
         );

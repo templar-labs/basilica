@@ -1,21 +1,18 @@
-//! Core NodeId implementation with UUID + HUID support
+//! Core NodeId implementation
 //!
-//! This module provides the main NodeId struct that combines:
-//! - UUID v4 for guaranteed uniqueness
-//! - HUID (Human-Unique Identifier) for user-friendly interaction
-//!
-//! The HUID format is: adjective-noun-4hex (e.g., "swift-falcon-a3f2")
+//! A `NodeId` identifies one machine a Bourse provider registered. The API
+//! assigns it as a random UUID v4 when the node is added; nothing derives it
+//! from the node's address, so a retired and re-added machine is a new node.
 
 use anyhow::Result;
-use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::time::SystemTime;
 use uuid::Uuid;
 
 use crate::node_identity::NodeIdentity;
 
 /// Main node identifier using UUID only
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct NodeId {
     /// UUID v4 for guaranteed uniqueness
     pub uuid: Uuid,
@@ -24,24 +21,23 @@ pub struct NodeId {
 }
 
 impl NodeId {
-    /// Creates a new NodeId with a seeded RNG for deterministic generation
-    ///
-    /// # Arguments
-    /// * `seed` - String seed to use for RNG generation
-    pub fn new(seed: &str) -> Result<Self> {
-        // Create seeded RNG from the seed string
-        let mut rng = StdRng::seed_from_u64(Self::hash_seed_to_u64(seed));
+    /// Generates a new random UUID v4 node id
+    pub fn generate() -> Self {
+        Self::from_uuid(Uuid::new_v4())
+    }
 
-        // Generate UUID using seeded RNG
-        let uuid = Self::generate_uuid_with_rng(&mut rng);
-
-        // Set nanosecond value to zero for consistent timestamps
+    /// Wraps an existing UUID (for example one assigned by the API)
+    pub fn from_uuid(uuid: Uuid) -> Self {
+        // Truncate to whole seconds for consistent timestamps
         let now = SystemTime::now();
-        let duration_since_epoch = now.duration_since(SystemTime::UNIX_EPOCH).unwrap();
-        let created_at =
-            SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(duration_since_epoch.as_secs());
-
-        Ok(Self { uuid, created_at })
+        let secs = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        Self {
+            uuid,
+            created_at: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs),
+        }
     }
 
     /// Creates a NodeId from existing UUID value
@@ -55,26 +51,14 @@ impl NodeId {
         Ok(Self { uuid, created_at })
     }
 
-    /// Generates a UUID using the provided RNG
-    fn generate_uuid_with_rng(rng: &mut StdRng) -> Uuid {
-        let mut bytes = [0u8; 16];
-        rng.fill(&mut bytes);
-
-        // Set version (4) and variant bits according to RFC 4122
-        bytes[6] = (bytes[6] & 0x0f) | 0x40; // Version 4
-        bytes[8] = (bytes[8] & 0x3f) | 0x80; // Variant 10
-
-        Uuid::from_bytes(bytes)
+    /// The node's UUID
+    pub fn as_uuid(&self) -> &Uuid {
+        &self.uuid
     }
 
-    /// Hashes a seed string to a u64 for RNG seeding
-    fn hash_seed_to_u64(seed: &str) -> u64 {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-
-        let mut hasher = DefaultHasher::new();
-        seed.hash(&mut hasher);
-        hasher.finish()
+    /// Consumes the id and returns its UUID
+    pub fn into_uuid(self) -> Uuid {
+        self.uuid
     }
 }
 
@@ -101,10 +85,10 @@ impl NodeIdentity for NodeId {
     }
 }
 
-// Implement Display to return UUID
+// Implement Display to return the canonical lowercase hyphenated UUID
 impl std::fmt::Display for NodeId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.uuid)
+        write!(f, "{}", self.uuid.hyphenated())
     }
 }
 
@@ -117,6 +101,19 @@ impl PartialEq for NodeId {
 
 impl Eq for NodeId {}
 
+// Order by the canonical string form, the order the earnings allocation uses
+impl PartialOrd for NodeId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for NodeId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.uuid.as_bytes().cmp(other.uuid.as_bytes())
+    }
+}
+
 // Implement Hash based on UUID
 impl std::hash::Hash for NodeId {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
@@ -124,21 +121,36 @@ impl std::hash::Hash for NodeId {
     }
 }
 
-// Implement FromStr to allow parsing from strings
+impl From<Uuid> for NodeId {
+    fn from(uuid: Uuid) -> Self {
+        NodeId::from_uuid(uuid)
+    }
+}
+
+impl From<NodeId> for Uuid {
+    fn from(id: NodeId) -> Uuid {
+        id.uuid
+    }
+}
+
+// Implement FromStr: only a UUID is accepted, never a seed
 impl std::str::FromStr for NodeId {
-    type Err = anyhow::Error;
+    type Err = uuid::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // Try to parse as UUID first
-        if let Ok(uuid) = Uuid::parse_str(s) {
-            return Ok(NodeId {
-                uuid,
-                created_at: SystemTime::now(),
-            });
-        }
+        Uuid::parse_str(s).map(NodeId::from_uuid)
+    }
+}
 
-        // Otherwise, treat the string as a seed to generate a new NodeId
-        NodeId::new(s)
+impl Serialize for NodeId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&self.uuid.hyphenated())
+    }
+}
+
+impl<'de> Deserialize<'de> for NodeId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Uuid::deserialize(deserializer).map(NodeId::from_uuid)
     }
 }
 
@@ -148,91 +160,48 @@ mod tests {
 
     #[test]
     fn test_node_id_creation() {
-        let seed = "test-seed-123";
-        let id = NodeId::new(seed).expect("Should create NodeId");
+        let id = NodeId::generate();
 
-        // Verify UUID is populated
-        assert!(!id.uuid().to_string().is_empty());
-
-        // Verify creation time is recent
+        assert_eq!(id.uuid().get_version_num(), 4);
         let elapsed = SystemTime::now()
             .duration_since(id.created_at())
             .expect("Time should not go backwards");
-        assert!(elapsed.as_secs() < 1); // Should be created within the last second
+        assert!(elapsed.as_secs() < 2);
     }
 
     #[test]
     fn test_node_id_uniqueness() {
-        let seed1 = "test-seed-123";
-        let seed2 = "test-seed-456";
-        let id1 = NodeId::new(seed1).expect("Should create first NodeId");
-        let id2 = NodeId::new(seed2).expect("Should create second NodeId");
-
-        // UUIDs should be different for different seeds
-        assert_ne!(id1.uuid(), id2.uuid());
-    }
-
-    #[test]
-    fn test_node_id_with_seed() {
-        let seed = "test-seed-123";
-
-        // Create two NodeIds with the same seed
-        let id1 = NodeId::new(seed).expect("Should create first seeded NodeId");
-        let id2 = NodeId::new(seed).expect("Should create second seeded NodeId");
-
-        // With the same seed, they should be identical
-        assert_eq!(id1.uuid(), id2.uuid());
-        assert_eq!(id1, id2);
-    }
-
-    #[test]
-    fn seeded_node_ids_match_the_persisted_rand_08_values() {
-        // Validator registration derives stable node IDs from host strings.
-        // These UUIDs were produced by the original rand 0.8.6 implementation;
-        // changing them would make existing hosts appear as new nodes.
-        for (host, expected) in [
-            ("host-1", "fc74bc88-7010-4acb-ab1f-986dd150c9ee"),
-            ("miner.example.com", "cd73c438-a633-4099-b29d-8030d4b22410"),
-            ("192.0.2.10", "21aa8340-7d3b-4efc-a19e-5272ffa60bb3"),
-        ] {
-            assert_eq!(NodeId::new(host).unwrap().uuid.to_string(), expected);
-        }
-    }
-
-    #[test]
-    fn test_node_id_with_different_seeds() {
-        let seed1 = "test-seed-123";
-        let seed2 = "test-seed-456";
-
-        // Create NodeIds with different seeds
-        let id1 = NodeId::new(seed1).expect("Should create first seeded NodeId");
-        let id2 = NodeId::new(seed2).expect("Should create second seeded NodeId");
-
-        // With different seeds, they should be different
+        let id1 = NodeId::generate();
+        let id2 = NodeId::generate();
         assert_ne!(id1.uuid(), id2.uuid());
         assert_ne!(id1, id2);
     }
 
     #[test]
-    fn test_seeded_generation() {
-        let seed1 = "test-seed-abc";
-        let seed2 = "test-seed-xyz";
+    fn test_from_str_accepts_only_uuids() {
+        let id = NodeId::generate();
+        let parsed: NodeId = id.to_string().parse().unwrap();
+        assert_eq!(parsed, id);
 
-        // Create one with first seed
-        let seeded_id1 = NodeId::new(seed1).expect("Should create first seeded NodeId");
+        // Seeds and host names are no longer valid node ids
+        assert!("test-seed-123".parse::<NodeId>().is_err());
+        assert!("192.0.2.10".parse::<NodeId>().is_err());
+        assert!("".parse::<NodeId>().is_err());
+    }
 
-        // Create one with second seed
-        let seeded_id2 = NodeId::new(seed2).expect("Should create second seeded NodeId");
-
-        // They should be different for different seeds
-        assert_ne!(seeded_id1.uuid(), seeded_id2.uuid());
-        assert_ne!(seeded_id1, seeded_id2);
+    #[test]
+    fn test_serde_roundtrip_is_the_hyphenated_uuid() {
+        let uuid = Uuid::parse_str("fc74bc88-7010-4acb-ab1f-986dd150c9ee").unwrap();
+        let id = NodeId::from_uuid(uuid);
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, "\"fc74bc88-7010-4acb-ab1f-986dd150c9ee\"");
+        assert_eq!(serde_json::from_str::<NodeId>(&json).unwrap(), id);
+        assert!(serde_json::from_str::<NodeId>("\"not-a-uuid\"").is_err());
     }
 
     #[test]
     fn test_node_id_matching() {
-        let seed = "test-seed-123";
-        let id = NodeId::new(seed).expect("Should create NodeId");
+        let id = NodeId::generate();
 
         // Test UUID prefix matching
         let uuid_str = id.uuid().to_string();
@@ -245,8 +214,7 @@ mod tests {
 
     #[test]
     fn test_node_id_display() {
-        let seed = "test-seed-123";
-        let id = NodeId::new(seed).expect("Should create NodeId");
+        let id = NodeId::generate();
 
         // Test full_display format
         let display = id.full_display();
@@ -270,39 +238,31 @@ mod tests {
     }
 
     #[test]
-    fn test_equality() {
-        let seed = "test-seed-123";
-        let id1 = NodeId::new(seed).unwrap();
-        let id2 = NodeId::new(seed).unwrap();
-
-        // Same UUID = equal
-        assert_eq!(id1, id2);
-
-        // Different UUIDs = not equal
-        let id3 = NodeId::new("test-seed-456").unwrap();
-        assert_ne!(id1, id3);
+    fn test_ordering_matches_the_canonical_string() {
+        let mut ids: Vec<NodeId> = (0..32).map(|_| NodeId::generate()).collect();
+        let mut by_string = ids.clone();
+        ids.sort();
+        by_string.sort_by_key(|id| id.to_string());
+        assert_eq!(ids, by_string);
     }
 
     #[test]
     fn test_hash() {
         use std::collections::HashSet;
 
-        let seed1 = "test-seed-123";
-        let seed2 = "test-seed-456";
-        let id1 = NodeId::new(seed1).unwrap();
-        let id2 = NodeId::new(seed2).unwrap();
+        let id1 = NodeId::generate();
+        let id2 = NodeId::generate();
 
         let mut set = HashSet::new();
-        set.insert(id1.clone());
-        set.insert(id2.clone());
+        set.insert(id1);
+        set.insert(id2);
 
-        // Both should be in the set
         assert!(set.contains(&id1));
         assert!(set.contains(&id2));
         assert_eq!(set.len(), 2);
 
         // Adding the same ID again shouldn't increase the size
-        set.insert(id1.clone());
+        set.insert(id1);
         assert_eq!(set.len(), 2);
     }
 }

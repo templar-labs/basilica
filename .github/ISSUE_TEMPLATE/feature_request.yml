@@ -39,9 +39,9 @@ body:
       label: Component
       description: Which component would this feature affect?
       options:
-        - Validator
-        - Miner
-        - Executor
+        - Verifier
+        - CLI or SDK
+        - Provider setup (nodes, setup line)
         - Common
         - Protocol
         - Multiple Components

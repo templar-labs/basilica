@@ -1,4 +1,4 @@
-# Basilica Justfile - Public repo (miner, validator, cli, sdk)
+# Basilica Justfile - Public repo (verifier, cli, sdk)
 # Run `just --list` to see all available commands
 
 # Install development tools
@@ -98,39 +98,24 @@ docker-build-all TAG="latest":
     #!/usr/bin/env bash
     TAG="{{TAG}}" ./scripts/build-images.sh
 
-# Build miner Docker image
-docker-build-miner TAG="latest":
+# Build verifier Docker image
+docker-build-verifier TAG="latest":
     #!/usr/bin/env bash
     set -euo pipefail
-    chmod +x scripts/miner/build.sh
+    chmod +x scripts/verifier/build.sh
     CLEAN_TAG="{{TAG}}"
     if [[ "$CLEAN_TAG" == TAG=* ]]; then CLEAN_TAG="${CLEAN_TAG#TAG=}"; fi
-    ./scripts/miner/build.sh --image-name basilica/miner --image-tag "$CLEAN_TAG"
-
-# Build validator Docker image
-docker-build-validator TAG="latest":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    chmod +x scripts/validator/build.sh
-    CLEAN_TAG="{{TAG}}"
-    if [[ "$CLEAN_TAG" == TAG=* ]]; then CLEAN_TAG="${CLEAN_TAG#TAG=}"; fi
-    BITTENSOR_NETWORK=finney ./scripts/validator/build.sh --image-name basilica/validator --image-tag "$CLEAN_TAG"
+    ./scripts/verifier/build.sh --image-name basilica/verifier --image-tag "$CLEAN_TAG"
 
 # =============================================================================
 # DEPLOYMENT COMMANDS
 # =============================================================================
 
-# Deploy miner to remote server
-deploy-miner HOST PORT="22":
+# Deploy verifier to remote server
+deploy-verifier HOST PORT="22":
     #!/usr/bin/env bash
-    chmod +x scripts/miner/deploy.sh
-    ./scripts/miner/deploy.sh {{HOST}} {{PORT}}
-
-# Deploy validator to remote server
-deploy-validator HOST PORT="22":
-    #!/usr/bin/env bash
-    chmod +x scripts/validator/deploy.sh
-    ./scripts/validator/deploy.sh {{HOST}} {{PORT}}
+    chmod +x scripts/verifier/deploy.sh
+    ./scripts/verifier/deploy.sh {{HOST}} {{PORT}}
 
 # Set docker compose command (use v2 by default)
 docker_compose := "docker compose"
@@ -139,7 +124,7 @@ docker_compose := "docker compose"
 docker-compose-build:
     docker compose -f docker/docker-compose.yml build
 
-# Start miner with GPU support
+# Start services with GPU support
 docker-up:
     docker compose -f docker/docker-compose.yml up -d
 
@@ -196,172 +181,6 @@ docs:
 # Open documentation
 docs-open:
     cargo doc --workspace --no-deps --document-private-items --open
-
-# =============================================================================
-# SUBTENSOR (LOCAL DEVELOPMENT)
-# =============================================================================
-
-# Start local Subtensor (Alice/Bob) + Envoy WSS
-local-subtensor-up:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    ./scripts/subtensor-local/start.sh
-
-# Stop local Subtensor
-local-subtensor-down:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    docker compose -f scripts/subtensor-local/docker-compose.yml down -v
-
-# Start local Validator against local Subtensor
-local-validator-up:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Detect external IP
-    EXTERNAL_IP=$(curl -s https://api.ipify.org || curl -s https://ifconfig.me || echo "127.0.0.1")
-    echo "Detected external IP: $EXTERNAL_IP"
-
-    # Ensure build directory exists
-    mkdir -p build
-
-    # Always regenerate validator.local.toml with current external IP
-    echo "Creating config/validator.local.toml for local validator..."
-    {
-        printf '[database]\n'
-        printf 'url = "sqlite:/app/data/validator.db?mode=rwc"\n'
-        printf 'max_connections = 10\n'
-        printf 'run_migrations = true\n\n'
-        printf '[server]\n'
-        printf 'host = "0.0.0.0"\n'
-        printf 'port = 8080\n'
-        printf 'advertised_host = "%s"\n' "$EXTERNAL_IP"
-        printf 'advertised_port = 8080\n'
-        printf 'advertised_tls = false\n'
-        printf 'max_connections = 1000\n'
-        printf 'request_timeout = { secs = 30 }\n\n'
-        printf '[bittensor]\n'
-        printf 'wallet_name = "Alice"\n'
-        printf 'hotkey_name = "default"\n'
-        printf 'network = "local"\n'
-        printf 'netuid = 2\n'
-        printf 'chain_endpoint = "wss://host.docker.internal:9944"\n'
-        printf 'weight_interval_secs = 300\n'
-        printf 'axon_port = 8080\n'
-        printf 'external_ip = "%s"\n\n' "$EXTERNAL_IP"
-        printf '[metrics]\n'
-        printf 'enabled = true\n\n'
-        printf '[logging]\n'
-        printf 'level = "debug"\n'
-        printf 'format = "json"\n'
-        printf 'output = "./validator.log"\n'
-        printf '\n[emission]\n'
-        printf '# forced_burn_percentage = 0.0\n'
-        printf 'burn_uid = 0\n'
-        printf 'weight_set_interval_blocks = 360\n'
-    } > config/validator.local.toml
-    # Run validator container
-    docker compose -f scripts/validator/compose.local.yml up -d
-
-local-validator-down:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    docker compose -f scripts/validator/compose.local.yml down -v
-
-# Start local Miner against local Subtensor (uses Alice/M1 hotkey)
-local-miner-up:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Detect external IP
-    EXTERNAL_IP=$(curl -s https://api.ipify.org || curl -s https://ifconfig.me || echo "127.0.0.1")
-    echo "Detected external IP: $EXTERNAL_IP"
-
-    # Always regenerate miner.local.toml with current external IP
-    echo "Creating config/miner.local.toml for local miner..."
-    {
-        printf '[database]\n'
-        printf 'url = "sqlite:/app/data/miner.db?mode=rwc"\n'
-        printf 'max_connections = 10\n'
-        printf 'run_migrations = true\n\n'
-        printf '[bittensor]\n'
-        printf 'wallet_name = "Alice"\n'
-        printf 'hotkey_name = "M1"\n'
-        printf 'network = "local"\n'
-        printf 'netuid = 2\n'
-        printf 'chain_endpoint = "wss://host.docker.internal:9944"\n'
-        printf 'weight_interval_secs = 300\n'
-        printf 'axon_port = 8091\n'
-        printf 'external_ip = "%s"\n' "$EXTERNAL_IP"
-        printf 'skip_registration = false\n\n'
-        printf '[validator_comms]\n'
-        printf 'host = "0.0.0.0"\n'
-        printf 'port = 8080\n\n'
-        printf '[node_management]\n'
-        printf 'nodes = []\n\n'
-        printf '[ssh_session]\n'
-        printf 'miner_node_key_path = "/root/.ssh/id_rsa"\n'
-        printf 'default_node_username = "root"\n\n'
-        printf '[security]\n'
-        printf 'verify_signatures = false\n\n'
-        printf '[metrics]\n'
-        printf 'enabled = true\n\n'
-        printf '[metrics.prometheus]\n'
-        printf 'host = "0.0.0.0"\n'
-        printf 'port = 9090\n\n'
-        printf '[validator_assignment]\n'
-        printf 'strategy = "fixed_assignment"\n'
-        printf 'validator_hotkey = "5DJBmrfyRqe6eUUHLaWSho3Wgr5i8gDTWKxxWEmXvFhHvWTM"\n'
-    } > config/miner.local.toml
-    # Run miner container
-    docker compose -f scripts/miner/compose.local.yml up -d
-
-local-miner-down:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    docker compose -f scripts/miner/compose.local.yml down -v
-
-# Start local dev environment (subtensor + validator + miner)
-local-dev-up:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "Starting local Subtensor (Alice/Bob + Envoy WSS)..."
-    just local-subtensor-up
-    echo "Waiting for WS/WSS to settle..."
-    sleep 5
-    echo "Starting local Validator (Alice/default)..."
-    just local-validator-up
-    echo "Waiting for Validator to initialize..."
-    sleep 3
-    echo "Starting local Miner (Alice/M1)..."
-    just local-miner-up
-    echo "Local dev is up:"
-    echo "  - Subtensor: wss://localhost:9944"
-    echo "  - Validator: port 8080"
-    echo "  - Miner: port 8091"
-
-local-dev-down:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    echo "Stopping local Miner..."
-    just local-miner-down || true
-    echo "Stopping local Validator..."
-    just local-validator-down || true
-    echo "Stopping local Subtensor..."
-    docker compose -f scripts/subtensor-local/docker-compose.yml down -v || true
-    echo "Local dev is down."
-
-# =============================================================================
-# LOCALNET COMMANDS
-# =============================================================================
-
-# Start local Subtensor network with all Basilica services
-localnet:
-    #!/usr/bin/env bash
-    cd scripts/localnet && ./setup.sh
-
-# Restart localnet services (rebuilds containers)
-localnet-restart:
-    #!/usr/bin/env bash
-    cd scripts/localnet && ./restart.sh
 
 # =============================================================================
 # PYTHON SDK

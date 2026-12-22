@@ -266,8 +266,12 @@ pub struct HealthCheckResponse {
     pub version: String,
     #[pyo3(get)]
     pub timestamp: String,
+    /// Deprecated: validators no longer exist (#4539). Kept for compatibility;
+    /// do not rely on its value.
     #[pyo3(get)]
     pub healthy_validators: usize,
+    /// Deprecated: validators no longer exist (#4539). Kept for compatibility;
+    /// do not rely on its value.
     #[pyo3(get)]
     pub total_validators: usize,
 }
@@ -1838,6 +1842,7 @@ impl From<StartCpuRentalRequest> for SdkStartSecureCloudRentalRequest {
             name: req.name,
             offering_id: req.offering_id,
             ssh_public_key_id: req.ssh_public_key_id,
+            min_cuda_major: None,
         }
     }
 }
@@ -2142,6 +2147,7 @@ impl From<StartSecureCloudRentalRequest> for SdkStartSecureCloudRentalRequest {
             name: req.name,
             offering_id: req.offering_id,
             ssh_public_key_id: req.ssh_public_key_id,
+            min_cuda_major: None,
         }
     }
 }

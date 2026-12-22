@@ -32,20 +32,8 @@ pub const INSTANCE_LABEL: &str = "instance";
 /// Environment label key (dev, staging, production)
 pub const ENVIRONMENT_LABEL: &str = "environment";
 
-/// Hotkey label key for Bittensor operations
-pub const HOTKEY_LABEL: &str = "hotkey";
-
-/// Netuid label key for Bittensor subnet identification
-pub const NETUID_LABEL: &str = "netuid";
-
 /// Node ID label key
 pub const NODE_ID_LABEL: &str = "node_id";
-
-/// Validator UID label key
-pub const VALIDATOR_UID_LABEL: &str = "validator_uid";
-
-/// Miner UID label key
-pub const MINER_UID_LABEL: &str = "miner_uid";
 
 /// Task type label key
 pub const TASK_TYPE_LABEL: &str = "task_type";
@@ -56,8 +44,7 @@ pub const GPU_TYPE_LABEL: &str = "gpu_type";
 /// Common label values
 pub mod values {
     // Component values
-    pub const COMPONENT_VALIDATOR: &str = "validator";
-    pub const COMPONENT_MINER: &str = "miner";
+    pub const COMPONENT_VERIFIER: &str = "verifier";
     pub const COMPONENT_NODE: &str = "node";
     pub const COMPONENT_COMMON: &str = "common";
 
@@ -75,14 +62,11 @@ pub mod values {
     pub const OPERATION_QUERY: &str = "query";
     pub const OPERATION_VERIFICATION: &str = "verification";
     pub const OPERATION_CHALLENGE: &str = "challenge";
-    pub const OPERATION_MINING: &str = "mining";
-    pub const OPERATION_WEIGHT_SETTING: &str = "weight_setting";
 
     // Service values
     pub const SERVICE_GRPC: &str = "grpc";
     pub const SERVICE_HTTP: &str = "http";
     pub const SERVICE_DATABASE: &str = "database";
-    pub const SERVICE_BITTENSOR: &str = "bittensor";
 
     // Error type values
     pub const ERROR_NETWORK: &str = "network";
@@ -139,21 +123,6 @@ pub fn create_status_labels<'a>(
     ]
 }
 
-/// Helper function to create Bittensor-specific labels
-pub fn create_bittensor_labels(
-    component: &str,
-    operation: &str,
-    hotkey: &str,
-    netuid: u16,
-) -> Vec<(String, String)> {
-    vec![
-        (COMPONENT_LABEL.to_string(), component.to_string()),
-        (OPERATION_LABEL.to_string(), operation.to_string()),
-        (HOTKEY_LABEL.to_string(), hotkey.to_string()),
-        (NETUID_LABEL.to_string(), netuid.to_string()),
-    ]
-}
-
 /// Helper function to create node-specific labels
 pub fn create_node_labels<'a>(
     node_id: &'a str,
@@ -174,33 +143,17 @@ mod tests {
 
     #[test]
     fn test_label_creation() {
-        let component_labels = create_component_labels(values::COMPONENT_VALIDATOR);
+        let component_labels = create_component_labels(values::COMPONENT_VERIFIER);
         assert_eq!(component_labels.len(), 1);
         assert_eq!(
             component_labels[0],
-            (COMPONENT_LABEL, values::COMPONENT_VALIDATOR)
+            (COMPONENT_LABEL, values::COMPONENT_VERIFIER)
         );
 
         let operation_labels =
-            create_operation_labels(values::COMPONENT_VALIDATOR, values::OPERATION_VERIFICATION);
+            create_operation_labels(values::COMPONENT_VERIFIER, values::OPERATION_VERIFICATION);
         assert_eq!(operation_labels.len(), 2);
-        assert!(operation_labels.contains(&(COMPONENT_LABEL, values::COMPONENT_VALIDATOR)));
+        assert!(operation_labels.contains(&(COMPONENT_LABEL, values::COMPONENT_VERIFIER)));
         assert!(operation_labels.contains(&(OPERATION_LABEL, values::OPERATION_VERIFICATION)));
-    }
-
-    #[test]
-    fn test_bittensor_labels() {
-        let labels = create_bittensor_labels(
-            values::COMPONENT_VALIDATOR,
-            values::OPERATION_VERIFICATION,
-            "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
-            1,
-        );
-        assert_eq!(labels.len(), 4);
-        assert!(labels.contains(&(
-            COMPONENT_LABEL.to_string(),
-            values::COMPONENT_VALIDATOR.to_string()
-        )));
-        assert!(labels.contains(&(NETUID_LABEL.to_string(), "1".to_string())));
     }
 }

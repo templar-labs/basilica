@@ -4,7 +4,7 @@ use crate::error::{CliError, DeployError};
 use crate::output::{print_info, print_success};
 use crate::progress::{complete_spinner_and_clear, create_spinner};
 use basilica_sdk::types::{DeploymentResponse, DeploymentSummary};
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use color_eyre::eyre::eyre;
 use console::{style, Term};
 use dialoguer::{theme::ColorfulTheme, Select};
@@ -210,9 +210,9 @@ pub fn print_deployment_success(deployment: &DeploymentResponse) {
 
     println!();
     println!("Commands:");
-    println!("  View status:  basilica summon status {}", label);
-    println!("  View logs:    basilica summon logs {}", label);
-    println!("  Delete:       basilica summon delete {}", label);
+    println!("  View status:  tplr summon status {}", label);
+    println!("  View logs:    tplr summon logs {}", label);
+    println!("  Delete:       tplr summon delete {}", label);
 }
 
 /// Print share token information with security warning.
@@ -614,7 +614,7 @@ fn truncate(s: &str, max_len: usize) -> String {
 /// API request paths still use `instance_name`; `display_name` is for output only.
 pub async fn resolve_deployment_name(
     name: Option<String>,
-    client: &BasilicaClient,
+    client: &TemplarClient,
 ) -> Result<ResolvedDeployment, CliError> {
     let spinner = create_spinner("Fetching summons...");
     let response = client.list_deployments().await.map_err(CliError::Api)?;
@@ -646,7 +646,7 @@ pub async fn resolve_deployment_name(
 
     if response.deployments.is_empty() {
         return Err(CliError::Internal(eyre!(
-            "No summons found. Create one with 'basilica summon <source>'"
+            "No summons found. Create one with 'tplr summon <source>'"
         )));
     }
 

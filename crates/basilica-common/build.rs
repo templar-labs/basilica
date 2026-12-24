@@ -9,11 +9,17 @@ use std::fs;
 use std::path::Path;
 
 fn main() {
-    // Tell Cargo to rerun this build script if these environment variables change
-    println!("cargo:rerun-if-env-changed=BASILICA_AUTH0_DOMAIN");
-    println!("cargo:rerun-if-env-changed=BASILICA_AUTH0_CLIENT_ID");
-    println!("cargo:rerun-if-env-changed=BASILICA_AUTH0_AUDIENCE");
-    println!("cargo:rerun-if-env-changed=BASILICA_AUTH0_ISSUER");
+    // Tell Cargo to rerun this build script if these environment variables
+    // change, under either name (`TPLR_*` wins over `BASILICA_*`).
+    for name in [
+        "AUTH0_DOMAIN",
+        "AUTH0_CLIENT_ID",
+        "AUTH0_AUDIENCE",
+        "AUTH0_ISSUER",
+    ] {
+        println!("cargo:rerun-if-env-changed=TPLR_{name}");
+        println!("cargo:rerun-if-env-changed=BASILICA_{name}");
+    }
 
     // Try to load .env file (searches current dir and parents).
     // If found, tell Cargo to rebuild when it changes.
@@ -36,8 +42,9 @@ fn main() {
     content.push_str("// Generated compile-time constants\n\n");
 
     for (name, default_value) in &defaults {
-        let env_var_name = format!("BASILICA_{}", name);
-        let value = env::var(&env_var_name).unwrap_or_else(|_| default_value.to_string());
+        let value = env::var(format!("TPLR_{name}"))
+            .or_else(|_| env::var(format!("BASILICA_{name}")))
+            .unwrap_or_else(|_| default_value.to_string());
 
         content.push_str(&format!("pub const {}: &str = \"{}\";\n", name, value));
     }

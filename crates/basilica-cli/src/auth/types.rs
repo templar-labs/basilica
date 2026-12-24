@@ -84,7 +84,7 @@ pub enum AuthError {
     Timeout,
 
     /// User is not logged in / no tokens found
-    #[error("User not logged in. Run 'basilica login' to authenticate")]
+    #[error("User not logged in. Run 'tplr login' to authenticate")]
     UserNotLoggedIn,
 
     /// Generic IO error
@@ -116,13 +116,13 @@ pub(super) fn sign_in_error(code: &str, description: Option<&str>) -> AuthError 
     if is_refusal(code) {
         return AuthError::AuthorizationDenied(description.unwrap_or_else(|| {
             "The login server refused this sign-in. If the browser page gave a reason, \
-             fix that first, then run 'basilica login' again."
+             fix that first, then run 'tplr login' again."
                 .to_string()
         }));
     }
     let code = printable_provider_text(code);
     AuthError::InvalidResponse(match description {
         Some(text) => format!("Sign-in failed ({code}): {text}"),
-        None => format!("Sign-in failed ({code}). Run 'basilica login' to try again."),
+        None => format!("Sign-in failed ({code}). Run 'tplr login' to try again."),
     })
 }

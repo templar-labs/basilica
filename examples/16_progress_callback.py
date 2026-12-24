@@ -6,10 +6,10 @@ This example demonstrates how to use custom progress callbacks to monitor
 deployment status, useful for building custom UIs or logging systems.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 16_progress_callback.py
 """
-from basilica import BasilicaClient, DeploymentStatus
+from tplr import TemplarClient, DeploymentStatus
 
 
 def custom_progress(status: DeploymentStatus) -> None:
@@ -46,7 +46,7 @@ def custom_progress(status: DeploymentStatus) -> None:
 
 
 def main():
-    client = BasilicaClient()
+    client = TemplarClient()
 
     print("=== Deployment with Custom Progress Callback ===\n")
 

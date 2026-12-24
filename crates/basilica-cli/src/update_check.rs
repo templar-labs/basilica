@@ -1,4 +1,4 @@
-//! Background update checker for the Basilica CLI
+//! Background update checker for the Templar CLI
 //!
 //! Checks for new versions once per day and displays a notification if available.
 //! Inspired by Deno's upgrade notification system.
@@ -53,14 +53,14 @@ pub fn check_cache_and_show_notification() {
                 // Show the notification
                 eprintln!(
                     "{} {} → {}",
-                    style("A new version of Basilica is available:").yellow(),
+                    style("A new version of Templar is available:").yellow(),
                     style(current_version).cyan(),
                     style(latest_version).green().bold()
                 );
                 eprintln!(
                     "{} {}",
                     style("Run").dim(),
-                    style("basilica upgrade").cyan().bold()
+                    style("tplr upgrade").cyan().bold()
                 );
                 eprintln!(); // Empty line for spacing
 
@@ -77,7 +77,7 @@ pub fn check_cache_and_show_notification() {
 }
 
 /// Check for updates and display a notification if a new version is available.
-/// This runs at most once per day and respects the BASILICA_NO_UPDATE_CHECK env var.
+/// This runs at most once per day and respects the TPLR_NO_UPDATE_CHECK (or legacy BASILICA_NO_UPDATE_CHECK) env var.
 pub fn check_and_notify_update() {
     // Skip if update checks are disabled
     if !should_check_for_updates() {
@@ -141,7 +141,7 @@ fn perform_update_check(cache_path: PathBuf) {
 /// Get the path to the update check cache file
 fn get_cache_path() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let strategy = choose_base_strategy()?;
-    let cache_dir = strategy.cache_dir().join("basilica");
+    let cache_dir = strategy.cache_dir().join(basilica_sdk::paths::DIR_NAME);
 
     // Ensure directory exists
     fs::create_dir_all(&cache_dir)?;

@@ -11,7 +11,7 @@ use std::pin::Pin;
 /// Longest provider text shown to the user, in characters.
 const MAX_PROVIDER_TEXT_CHARS: usize = 400;
 
-const LOGIN_COMMAND: &str = "basilica login";
+const LOGIN_COMMAND: &str = "tplr login";
 
 /// Whether an answer only means that the server cannot answer right now, so that
 /// nothing in its body may be read as a verdict on the user.

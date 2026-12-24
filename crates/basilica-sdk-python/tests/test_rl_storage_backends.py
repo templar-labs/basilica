@@ -7,8 +7,8 @@ torch (botocore is needed for its Config).
 import json
 
 import pytest
-from basilica.publisher import PolicyStorage, RlPolicyHandle
-from basilica.rl import RlNamespace
+from tplr.publisher import PolicyStorage, RlPolicyHandle
+from tplr.rl import RlNamespace
 
 
 class _PolicyCore:
@@ -45,7 +45,7 @@ def _client_kwargs(monkeypatch, storage):
             captured["kwargs"] = kwargs
             return object()
 
-    monkeypatch.setattr("basilica.publisher._boto3", lambda: _FakeBoto3())
+    monkeypatch.setattr("tplr.publisher._boto3", lambda: _FakeBoto3())
     handle = RlPolicyHandle(_PolicyCore(), "p", storage=storage)
     handle._s3_client()
     assert captured["args"] == ("s3",)

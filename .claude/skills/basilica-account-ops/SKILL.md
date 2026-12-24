@@ -1,43 +1,43 @@
 ---
 name: basilica-account-ops
-description: Use when the user wants to log into Basilica, create API tokens, check balance, buy credits with a card, or inspect payment history.
+description: Use when the user wants to log into Templar, create API tokens, check balance, buy credits with a card, or inspect payment history.
 ---
 
-# Basilica Account Ops
+# Templar Account Ops
 
-Use this skill for the account-level Basilica operator surface:
+Use this skill for the account-level Templar operator surface:
 
 - CLI install and login
 - device-code auth for remote/headless shells
 - API token creation/revocation
 - checking credit balance
 - buying credits with a card
-- reviewing payment history
+- reviewing card payment history
 
 ## Canonical CLI Setup
 
 Install the CLI:
 
 ```bash
-curl -sSL https://basilica.ai/install.sh | bash
+curl -sSL https://tplr.ai/install.sh | bash
 ```
 
 Authenticate:
 
 ```bash
-basilica login
+tplr login
 ```
 
 For headless terminals:
 
 ```bash
-basilica login --device-code
+tplr login --device-code
 ```
 
 Log out:
 
 ```bash
-basilica logout
+tplr logout
 ```
 
 ## API Tokens
@@ -47,25 +47,25 @@ Use tokens for SDK/programmatic work, CI, and scripts.
 Create:
 
 ```bash
-basilica tokens create my-agent-token
+tplr tokens create my-agent-token
 ```
 
 List:
 
 ```bash
-basilica tokens list
+tplr tokens list
 ```
 
 Revoke:
 
 ```bash
-basilica tokens revoke my-agent-token --yes
+tplr tokens revoke my-agent-token --yes
 ```
 
 Export for SDK usage:
 
 ```bash
-export BASILICA_API_TOKEN="basilica_..."
+export TPLR_API_TOKEN="basilica_..."
 ```
 
 ## Balance And Funding
@@ -73,19 +73,19 @@ export BASILICA_API_TOKEN="basilica_..."
 Check current balance:
 
 ```bash
-basilica balance
+tplr balance
 ```
 
 Buy credits with a card:
 
 ```bash
-basilica fund --usd 25
+tplr fund --usd 25
 ```
 
 List card payments:
 
 ```bash
-basilica fund list --limit 100 --offset 0
+tplr fund list --limit 100 --offset 0
 ```
 
 ## Funding Flow Agents Should Follow
@@ -93,36 +93,36 @@ basilica fund list --limit 100 --offset 0
 If the user says "top up", "fund" or "add credits", the operational flow is:
 
 1. agree on the amount with the user
-2. run `basilica --json fund --usd <amount>` and give the user its `checkout_url`
+2. run `tplr --json fund --usd <amount>` and give the user its `checkout_url`
 3. the user pays on that page; never enter card details for them
-4. use `basilica fund list` to confirm the payment completed
-5. use `basilica balance` to confirm credits updated
+4. use `tplr fund list` to confirm the payment completed
+5. use `tplr balance` to confirm credits updated
 
 Important details:
 
 - card purchases are whole US dollars from $10 to $5,000
-- without `--json`, `basilica fund --usd <amount>` opens the browser and waits for the payment
+- without `--json`, `tplr fund --usd <amount>` opens the browser and waits for the payment
 
-TAO deposits are no longer accepted. If the user asks what address to send TAO to, tell
+Crypto deposits are no longer accepted. If the user asks what address to send crypto to, tell
 them not to send any, including to an address they were given before: it will
 not be credited automatically. Point them to card funding.
 
-There is no separate `top-up` command. `basilica fund` is the top-up entrypoint.
+There is no separate `top-up` command. `tplr fund` is the top-up entrypoint.
 
 ## What To Prefer
 
-- Prefer `basilica login` for CLI work.
+- Prefer `tplr login` for CLI work.
 - Prefer API tokens only when the task needs SDK calls or automation.
-- Use `client.create_card_purchase(...)` when a Python script needs to start a card purchase. It needs basilica-sdk 0.37.0 or newer; before that, use `basilica --json fund --usd <amount>`.
+- Use `client.create_card_purchase(...)` when a Python script needs to start a card purchase. It needs tplr-sdk 0.37.0 or newer; before that, use `tplr --json fund --usd <amount>`.
 
 ## Safe Read-Only Commands
 
 These are safe to run without creating billable resources:
 
 ```bash
-basilica balance
-basilica fund list --limit 20 --offset 0
-basilica tokens list
+tplr balance
+tplr fund list --limit 20 --offset 0
+tplr tokens list
 ```
 
 ## Common Agent Responses
@@ -130,33 +130,33 @@ basilica tokens list
 ### Check Whether The User Is Ready To Spend
 
 ```bash
-basilica balance
+tplr balance
 ```
 
-If the balance is too low for rentals or deploys, direct the user to:
+If the balance is too low for rentals or deploys, direct the user to buy credits:
 
 ```bash
-basilica fund --usd 25
+tplr fund --usd 25
 ```
 
 ### Prepare A Script Environment
 
 ```bash
-basilica tokens create my-script-token
-export BASILICA_API_TOKEN="basilica_..."
+tplr tokens create my-script-token
+export TPLR_API_TOKEN="basilica_..."
 ```
 
 ### Rotate A Leaked Or Old Token
 
 ```bash
-basilica tokens list
-basilica tokens revoke old-token-name --yes
-basilica tokens create replacement-token
+tplr tokens list
+tplr tokens revoke old-token-name --yes
+tplr tokens create replacement-token
 ```
 
 ## Caveats
 
-- The Python `BasilicaClient` exposes `get_balance()`, `list_usage_history()`, `create_card_purchase()`, `get_card_purchase()` and `list_card_purchases()`. The card methods need basilica-sdk 0.37.0 or newer.
+- The Python `TemplarClient` exposes `get_balance()`, `list_usage_history()`, `create_card_purchase()`, `get_card_purchase()` and `list_card_purchases()`. The card methods need tplr-sdk 0.37.0 or newer.
 - If the user asks for billing/spend analysis, combine CLI balance checks with SDK usage-history access.
 
 ## File Pointers
@@ -169,5 +169,5 @@ basilica tokens create replacement-token
 
 ## TODOs
 
-- add a repo-local example that shows `basilica fund list` output
+- add a repo-local example that shows `tplr fund list` output
 - document whether future CLI releases expose spend history or per-resource usage directly

@@ -3,12 +3,12 @@
 Persistent storage - Data survives container restarts.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 02_with_storage.py
 """
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 deployment = client.deploy(
     name="counter",

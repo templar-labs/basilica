@@ -1,4 +1,4 @@
-//! `basilica train ...` handlers (SDK arch § 10).
+//! `tplr train ...` handlers (SDK arch § 10).
 //!
 //! Each subcommand maps 1:1 onto the basilica-sdk Rust client method
 //! shipped in this same PR (`create_distributed_deployment`,
@@ -87,7 +87,7 @@ pub async fn handle_train(cmd: TrainCommand, config: &CliConfig) -> Result<(), C
 
 #[allow(clippy::too_many_arguments)]
 async fn handle_up(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     name: String,
     command: String,
     world_size: WorldSizeTriple,
@@ -109,8 +109,8 @@ async fn handle_up(
     if command.trim().is_empty() {
         return Err(CliError::Internal(eyre!(
             "--command must not be empty (BYO-launcher mode is required \
-             for `basilica train up`; for source-shipping use the Python \
-             SDK or @basilica.distributed)"
+             for `tplr train up`; for source-shipping use the Python \
+             SDK or @tplr.distributed)"
         )));
     }
 
@@ -233,7 +233,7 @@ async fn handle_up(
             "Distributed UD '{}' admitted (state={}, namespace={})",
             response.instance_name, response.state, response.namespace
         ));
-        print_info("Use `basilica train ps` or `basilica train logs` to follow progress.");
+        print_info("Use `tplr train ps` or `tplr train logs` to follow progress.");
     }
     Ok(())
 }
@@ -246,7 +246,7 @@ async fn handle_up(
 /// Phase 6 follow-up: add the server-side filter and remove the cap.
 const TRAIN_LS_FILTER_CAP: usize = 50;
 
-async fn handle_ls(client: &basilica_sdk::BasilicaClient, json: bool) -> Result<(), CliError> {
+async fn handle_ls(client: &basilica_sdk::TemplarClient, json: bool) -> Result<(), CliError> {
     let response = client.list_deployments().await.map_err(map_sdk_err)?;
 
     if response.deployments.len() > TRAIN_LS_FILTER_CAP {
@@ -312,13 +312,13 @@ async fn handle_ls(client: &basilica_sdk::BasilicaClient, json: bool) -> Result<
     Ok(())
 }
 
-async fn handle_ps(client: &basilica_sdk::BasilicaClient, json: bool) -> Result<(), CliError> {
+async fn handle_ps(client: &basilica_sdk::TemplarClient, json: bool) -> Result<(), CliError> {
     // Same surface as `ls` for Phase 5b.
     handle_ls(client, json).await
 }
 
 async fn handle_scale(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     name: &str,
     target: u32,
     json: bool,
@@ -342,7 +342,7 @@ async fn handle_scale(
 }
 
 async fn handle_logs(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     name: &str,
     follow: bool,
     tail: Option<u32>,
@@ -364,7 +364,7 @@ async fn handle_logs(
 }
 
 async fn handle_events(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     name: &str,
     json: bool,
 ) -> Result<(), CliError> {
@@ -389,14 +389,14 @@ async fn handle_events(
 }
 
 async fn handle_bench(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     name: &str,
     json: bool,
 ) -> Result<(), CliError> {
     // Phase 5b gap: the operator populates `status.distributed.bench`
     // on the CR (architecture doc § 11.1, PR #389) but the basilica-api
     // gateway's `DeploymentResponse` does not yet typed-expose it.
-    // `basilica train bench` returns a non-zero exit code so users
+    // `tplr train bench` returns a non-zero exit code so users
     // notice -- placeholder JSON with `bench: null` would fail silently
     // in scripts. The Python facade (`training.bench`) has the same
     // limitation today; both clear once a Phase 6 backend follow-up
@@ -405,7 +405,7 @@ async fn handle_bench(
     let note = "status.distributed.bench is populated on the K8s CR by the \
                 operator (PR #389) but is not yet exposed via the basilica-api \
                 gateway's DeploymentResponse. Phase 6 backend follow-up will \
-                surface it; until then `basilica train bench` is unavailable. \
+                surface it; until then `tplr train bench` is unavailable. \
                 Cluster operators can read the value directly via \
                 `kubectl get userdeployment <ud>-deployment -n <ns> -o \
                 jsonpath='{.status.distributed.bench}'`.";
@@ -432,7 +432,7 @@ async fn handle_bench(
 }
 
 async fn handle_down(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     name: &str,
     json: bool,
 ) -> Result<(), CliError> {

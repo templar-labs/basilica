@@ -11,15 +11,15 @@ This example demonstrates deploying an SGLang inference server with:
 SGLang provides an OpenAI-compatible API at /v1/chat/completions.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 07_sglang_model.py
 """
-import basilica
+import tplr
 
-compile_cache = basilica.Volume.from_name("sglang-cache", create_if_missing=True)
+compile_cache = tplr.Volume.from_name("sglang-cache", create_if_missing=True)
 
 
-@basilica.deployment(
+@tplr.deployment(
     name="sglang-qwen",
     image="lmsysorg/sglang:latest",
     port=30000,

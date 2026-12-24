@@ -1,5 +1,14 @@
 name: Release Python SDK
 
+# Publishes two PyPI projects at the same version, in this order:
+#   1. tplr-sdk     - the SDK (maturin wheels + sdist; import `tplr`, plus the
+#                     deprecated `basilica` import alias).
+#   2. basilica-sdk - transition metapackage (crates/basilica-sdk-python/compat):
+#                     no modules, depends on tplr-sdk==<version>. Published only
+#                     after tplr-sdk, so its pin always resolves.
+# Both use PyPI trusted publishing from this workflow and the `pypi`
+# environment; each PyPI project needs its own trusted-publisher entry.
+
 on:
   push:
     tags:
@@ -43,6 +52,15 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "Releasing Python SDK version: $VERSION"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.version.outputs.tag }}
+
+      - name: Check tplr-sdk / basilica-sdk / crate versions match the tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python3 crates/basilica-sdk-python/check-version-lockstep.py --expect "$VERSION"
 
   build-wheels-linux:
     name: Build wheels on Linux (${{ matrix.target }})
@@ -159,9 +177,55 @@ jobs:
           name: sdist
           path: dist/*.tar.gz
 
+  build-compat:
+    name: Build basilica-sdk transition metapackage
+    needs: extract-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+        with:
+          version: "0.11.32"
+
+      - name: Build basilica-sdk sdist and wheel
+        run: uv build --python 3.12 crates/basilica-sdk-python/compat --out-dir dist-compat
+
+      - name: Verify basilica-sdk is metadata-only and pinned to tplr-sdk
+        env:
+          VERSION: ${{ needs.extract-version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import glob, os, sys, zipfile
+          version = os.environ["VERSION"]
+          wheels = glob.glob(f"dist-compat/basilica_sdk-{version}-py3-none-any.whl")
+          if len(wheels) != 1:
+              sys.exit(f"expected one basilica_sdk {version} wheel, found {wheels}")
+          with zipfile.ZipFile(wheels[0]) as whl:
+              names = whl.namelist()
+              modules = [n for n in names if not n.startswith(f"basilica_sdk-{version}.dist-info/")]
+              if modules:
+                  sys.exit(f"basilica-sdk must ship no modules (would conflict with tplr-sdk): {modules}")
+              meta = whl.read(f"basilica_sdk-{version}.dist-info/METADATA").decode()
+          requires = [l.split(":", 1)[1].strip() for l in meta.splitlines() if l.startswith("Requires-Dist:")]
+          expected = {f"tplr-sdk=={version}", f"tplr-sdk[publisher]=={version}; extra == 'publisher'"}
+          if set(requires) != expected:
+              sys.exit(f"basilica-sdk Requires-Dist {requires} != {sorted(expected)}")
+          print(f"basilica-sdk {version}: metadata-only, Requires-Dist {requires}")
+          PY
+
+      - name: Upload basilica-sdk distributions
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: compat
+          path: dist-compat/*
+
   publish-to-pypi:
-    name: Publish to PyPI
-    needs: [extract-version, build-wheels-linux, build-wheels-macos, build-sdist]
+    name: Publish tplr-sdk to PyPI
+    # build-compat is a dependency so a broken metapackage stops the release
+    # before anything is uploaded.
+    needs: [extract-version, build-wheels-linux, build-wheels-macos, build-sdist, build-compat]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -185,15 +249,69 @@ jobs:
           ls -lh dist/
           echo "Total files to upload: $(ls -1 dist/ | wc -l)"
 
-      - name: Publish to PyPI
+      - name: Verify tplr-sdk wheels ship tplr and the basilica alias
+        env:
+          VERSION: ${{ needs.extract-version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import glob, os, sys, zipfile
+          version = os.environ["VERSION"]
+          wheels = sorted(glob.glob("dist/*.whl"))
+          if not wheels:
+              sys.exit("no wheels downloaded")
+          for path in wheels:
+              name = os.path.basename(path)
+              if not name.startswith(f"tplr_sdk-{version}-"):
+                  sys.exit(f"unexpected wheel {name}; expected tplr_sdk-{version}-*")
+              with zipfile.ZipFile(path) as whl:
+                  names = set(whl.namelist())
+              missing = [n for n in ("tplr/__init__.py", "tplr/_compat.py", "basilica.py") if n not in names]
+              if not any(n.startswith("tplr/_basilica.") for n in names):
+                  missing.append("tplr/_basilica.<ext>")
+              if any(n.startswith("basilica/") for n in names):
+                  sys.exit(f"{name}: ships a basilica/ package dir; the alias must stay a single basilica.py")
+              if missing:
+                  sys.exit(f"{name}: missing {missing}")
+              print(f"{name}: ok")
+          if not glob.glob(f"dist/tplr_sdk-{version}.tar.gz"):
+              sys.exit(f"missing sdist tplr_sdk-{version}.tar.gz")
+          PY
+
+      - name: Publish tplr-sdk to PyPI
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
         with:
+          packages-dir: dist/
+          skip-existing: true
+          print-hash: true
+
+  publish-basilica-sdk:
+    name: Publish basilica-sdk transition metapackage to PyPI
+    # Strictly after tplr-sdk: basilica-sdk==X depends on tplr-sdk==X.
+    needs: [extract-version, publish-to-pypi]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write  # Required for trusted publishing
+    steps:
+      - name: Download basilica-sdk distributions
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: compat
+          path: dist-compat
+
+      - name: List distributions
+        run: ls -lh dist-compat/
+
+      - name: Publish basilica-sdk to PyPI
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          packages-dir: dist-compat/
           skip-existing: true
           print-hash: true
 
   create-github-release:
     name: Create GitHub Release
-    needs: [extract-version, publish-to-pypi]
+    needs: [extract-version, publish-to-pypi, publish-basilica-sdk]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,6 +329,12 @@ jobs:
           name: sdist
           path: dist
 
+      - name: Download basilica-sdk distributions
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: compat
+          path: dist
+
       - name: Generate checksums
         run: |
           cd dist
@@ -221,26 +345,31 @@ jobs:
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: ${{ needs.extract-version.outputs.tag }}
-          name: Basilica Python SDK v${{ needs.extract-version.outputs.version }}
+          name: Templar Python SDK (tplr-sdk) v${{ needs.extract-version.outputs.version }}
           draft: false
           prerelease: false
           generate_release_notes: true
           body: |
-            # Basilica Python SDK v${{ needs.extract-version.outputs.version }}
+            # Templar Python SDK v${{ needs.extract-version.outputs.version }}
 
             ## Installation
 
             ```bash
-            pip install basilica-sdk==${{ needs.extract-version.outputs.version }}
+            pip install tplr-sdk==${{ needs.extract-version.outputs.version }}
             ```
+
+            The SDK is published as `tplr-sdk` and imported as `tplr`. The previous
+            name keeps working: `pip install basilica-sdk` now installs a transition
+            package that depends on the same `tplr-sdk` version, and `import basilica`
+            is a deprecated alias of `import tplr`.
 
             ## Quick Start
 
             ```python
-            import basilica
+            import tplr
 
             # Client auto-detects BASILICA_API_TOKEN environment variable
-            client = basilica.BasilicaClient()
+            client = tplr.TemplarClient()
 
             # Check the API connection
             health = client.health_check()
@@ -257,14 +386,14 @@ jobs:
 
             ## Documentation
 
-            - [Python SDK Documentation](https://docs.basilica.ai/python-sdk)
-            - [API Reference](https://docs.basilica.ai/api)
+            - [Python SDK Documentation](https://docs.tplr.ai/sdk)
             - [Examples](https://github.com/templar-labs/basilica/tree/main/crates/basilica-sdk-python/examples)
             - [Changelog](https://github.com/templar-labs/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md)
 
-            ## PyPI Package
+            ## PyPI Packages
 
-            https://pypi.org/project/basilica-sdk/${{ needs.extract-version.outputs.version }}/
+            - https://pypi.org/project/tplr-sdk/${{ needs.extract-version.outputs.version }}/
+            - https://pypi.org/project/basilica-sdk/${{ needs.extract-version.outputs.version }}/ (transition package; installs tplr-sdk)
 
             ## Supported Platforms
 
@@ -272,7 +401,7 @@ jobs:
             - macOS: x86_64 (Intel), aarch64 (Apple Silicon)
             - Python: 3.10, 3.11, 3.12, 3.13
 
-            Note: Windows is not supported as Basilica requires Unix/Linux infrastructure (K3s, SSH, process management).
+            Note: Windows is not supported as the platform requires Unix/Linux infrastructure (K3s, SSH, process management).
 
             ## What's Changed
 

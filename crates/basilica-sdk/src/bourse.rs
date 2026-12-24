@@ -1,12 +1,12 @@
 //! Bourse provider API client methods
 //!
-//! A provider is a Basilica account that registers nodes the verifier checks
+//! A provider is a Templar account that registers nodes the verifier checks
 //! and rents out. These methods call the `/v1/bourse/...` routes, which need
 //! the `bourse_provider:read` (reads) and `bourse_provider:write` (changes)
 //! scopes. The payout-address routes also need a verified human session, so an
 //! API key cannot call them.
 
-use crate::client::BasilicaClient;
+use crate::client::TemplarClient;
 use crate::error::Result;
 use basilica_common::bourse::{
     NodeLifecycle, PayoutChallengePurpose, ProviderStatus, VerificationReason, VerificationState,
@@ -191,7 +191,7 @@ fn range_query(from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>) -> String
     }
 }
 
-impl BasilicaClient {
+impl TemplarClient {
     /// Register the caller as a Bourse provider (repeating returns the existing profile)
     pub async fn create_bourse_provider(
         &self,
@@ -395,7 +395,7 @@ mod tests {
         })
     }
 
-    async fn client(server: &MockServer) -> BasilicaClient {
+    async fn client(server: &MockServer) -> TemplarClient {
         ClientBuilder::default()
             .base_url(server.uri())
             .with_tokens("test-token", "refresh-token")

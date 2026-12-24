@@ -9,7 +9,7 @@ telemetry, including the `CommunityCloudData` of a Bourse rental (`node_id`,
 `bourse_provider_id`), and the messages it shares (`common.proto`).
 
 Provider nodes are not a gRPC peer: the verifier reaches them over SSH with short-lived
-certificates, and learns about providers and nodes from the Basilica API's node directory
+certificates, and learns about providers and nodes from the Templar API's node directory
 (`GET /internal/bourse/nodes`), whose wire types live in `basilica-common::bourse`.
 
 ## Building

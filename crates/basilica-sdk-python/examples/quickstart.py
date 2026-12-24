@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-Basilica SDK Quickstart - Minimal example
+Templar SDK Quickstart - Minimal example
 """
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 from ssh_utils import format_ssh_command
 
-print("Starting Basilica rental with default configuration...")
+print("Starting Templar rental with default configuration...")
 
 # That's it! The client auto-configures from BASILICA_API_TOKEN environment variable
-# Create a token using: basilica tokens create
-client = BasilicaClient()
+# Create a token using: tplr tokens create
+client = TemplarClient()
 
 print("Requesting b200 GPU rental...")
 

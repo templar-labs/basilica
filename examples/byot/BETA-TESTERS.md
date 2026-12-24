@@ -1,13 +1,13 @@
 # BYOT beta: the short guide for testers
 
-Bring your own trainer (BYOT): you keep the trainer, Basilica runs a private
+Bring your own trainer (BYOT): you keep the trainer, Templar runs a private
 vLLM rollout fleet that serves the weights you publish to your own bucket.
 This page is the quick version: how to run it, what it costs, what to do when
 something goes wrong. [`BYOT-GUIDE.md`](BYOT-GUIDE.md) has the full story.
 
 ## Quickstart
 
-You need `python3`, a Basilica **staging** API key, and a Cloudflare R2
+You need `python3`, a Templar **staging** API key, and a Cloudflare R2
 bucket with an R2 API token that can write to it (bucket name, endpoint
 `https://<account-id>.r2.cloudflarestorage.com`, access key id, secret
 access key). The scripts ask for these once and save them in
@@ -77,24 +77,25 @@ There are three meters:
   everyone's sessions and boxes land in the same balance, and billing can lag
   a few minutes.
 
-**Your own key.** The Basilica CLI creates API keys for the account you are
-logged into: `basilica login`, then `basilica tokens create <name>`
-(`basilica tokens list` and `basilica tokens revoke <name>` manage them).
+**Your own key.** The Templar CLI (`tplr`) creates API keys for the account you are
+logged into: `tplr login`, then `tplr tokens create <name>`
+(`tplr tokens list` and `tplr tokens revoke <name>` manage them).
 Keys of one account share that account's balance, so for spend you can tell
 apart, each tester needs their own account and key. The CLI points at
-production by default; during the beta ask the Basilica team for a staging
+production by default; during the beta ask the Templar team for a staging
 account and key (the staging login settings are in the internal copy of
 this guide). The Python SDK has no call to create keys.
 
-Newer SDKs are adding `client.rl.list_usage()` to read usage after a
-session is deleted; until your SDK has it, read usage before the delete.
+SDK 0.37.0 includes `client.rl.list_usage()` to read usage even after a
+session is deleted, and `client.get_deployment_logs(uid, follow=False, tail=300)`
+to inspect rollout consumer logs (patch fetch, sparse apply, direct R2 chunks).
 
 ## Troubleshooting
 
 | You see | What it means | What to do |
 |---|---|---|
-| `ConnectionError: error sending request ... dns error` (or another connection error) | A network blip between you and the API | Nothing: the scripts retry, and SDKs after 0.36.7 retry reads and deletes for up to 2 minutes (`BASILICA_RETRY_BUDGET_S`). If it keeps failing, check your connection; the cleanup prints the exact command for anything it could not delete |
-| `ConnectionClosedError` or `InvalidPart` while uploading the anchor | The upload to your bucket dropped, or R2 refused a multipart completion | The scripts upload again; SDKs after 0.36.7 retry each part and restart the upload (`BASILICA_UPLOAD_RESTARTS`); newer SDKs resume it where it stopped. On a slow or flaky uplink, use `byot-train.sh`, which uploads from a datacenter box |
+| `ConnectionError: error sending request ... dns error` (or another connection error) | A network blip between you and the API | Nothing: the scripts retry, and SDKs after 0.36.7 retry reads and deletes for up to 2 minutes (`TPLR_RETRY_BUDGET_S`). If it keeps failing, check your connection; the cleanup prints the exact command for anything it could not delete |
+| `ConnectionClosedError` or `InvalidPart` while uploading the anchor | The upload to your bucket dropped, or R2 refused a multipart completion | The scripts upload again; SDKs after 0.36.7 retry each part and restart the upload (`TPLR_UPLOAD_RESTARTS`); newer SDKs resume it where it stopped. On a slow or flaky uplink, use `byot-train.sh`, which uploads from a datacenter box |
 | Long wait at `2/7 starting a private rollout session` | Cold start: renting a GPU node (5 to 9 min), then a 3 min image pull | Watch the progress lines. Past about 20 minutes the provider is short on that GPU type: Ctrl-C (it cleans up) and re-run with another type, for example `BYOT_DEMO_GPU=A100` |
 | `GPU check: no 1x <GPU> offering is listed as available` | Nothing of that type can be rented right now | Nothing was created. Re-run with one of the types it lists, wait and retry, or set `BYOT_SKIP_GPU_CHECK=1` to start anyway |
 | `Bad request: Upstream provider request failed` when renting | The provider has no capacity for that offering at this moment; not a problem with your account | The launcher tries the next offerings. If all are refused, retry in a few minutes or pick another type it suggests (`BYOT_TRAIN_GPU=...`) |
@@ -102,7 +103,7 @@ session is deleted; until your SDK has it, read usage before the delete.
 | `Host key for <ip> has changed` | The box stopped itself when its job ended and the provider gave its address to another machine | Do not remove the key and reconnect. The launcher now checks the rental, stops following and cleans up; read the log from your bucket |
 | `this computer was asleep or suspended for about N min` | The machine slept during the run | Keep it awake (lid open, plugged in) |
 | `That API key was rejected` | Wrong or revoked key | Delete its line from `~/.basilica-byot-demo/env` and re-run |
-| `Your Basilica account already has an SSH key registered` | One SSH key per account; this machine does not have its private half | Run on the machine that has it, or delete the registered key and re-run |
+| `Your Templar account already has an SSH key registered` | One SSH key per account; this machine does not have its private half | Run on the machine that has it, or delete the registered key and re-run |
 | `COULD NOT delete session ...` or `COULD NOT stop the trainer box ...` | A cleanup call kept failing | Run the command printed under it (it reads your saved key from `~/.basilica-byot-demo/env`). Check for leftover boxes with the snippet below |
 | `StaleRevisionError` | You asserted a revision the fleet no longer serves | Expected in the demo. In a trainer: re-request without the assertion or with the current revision |
 | `RevisionRejected: ... <reason>` | The fleet refused a revision (digest or apply failure); the previous one keeps serving | The next publish is a full anchor automatically; the reason names the cause |
@@ -113,8 +114,8 @@ Leftover check (a rented trainer box that is still running):
 ```bash
 set -a; . ~/.basilica-byot-demo/env; set +a
 ~/.basilica-byot-demo/venv-train/bin/python -c "
-import os; from basilica import BasilicaClient
-c = BasilicaClient(base_url='https://api-staging.basilica.ai', api_key=os.environ['BASILICA_STAGING_API_KEY'])
+import os; from tplr import TemplarClient
+c = TemplarClient(base_url='https://api-staging.basilica.ai', api_key=os.environ['TPLR_STAGING_API_KEY'])
 for r in c.list_secure_cloud_rentals().rentals: print(r.name, r.status, r.gpu_type, r.ip_address)"
 ```
 
@@ -126,9 +127,12 @@ that lists rollout sessions, so keep the session uid the scripts print.
 Paste this into your coding agent when it writes or runs BYOT code:
 
 ```text
-Basilica BYOT rules (staging: base_url="https://api-staging.basilica.ai"):
-- Install basilica-sdk[publisher]>=0.36.7. Create the client with
-  BasilicaClient(base_url=..., api_key=os.environ["BASILICA_STAGING_API_KEY"]).
+Templar BYOT rules (staging: base_url="https://api-staging.basilica.ai"):
+- Install tplr-sdk[publisher]>=0.38.0 (includes Managed Relay
+  `storage_mode="managed"`, keep-mode `serving={"weightUpdate": {"mode": "keep"}}`,
+  `engine={"vllm": "0.33"}`, `client.rl.list_usage()`, and
+  `client.get_deployment_logs(uid, follow=False, tail=300)`). Create the client with
+  TemplarClient(base_url=..., api_key=os.environ["TPLR_STAGING_API_KEY"]).
 - Before creating a session, call client.list_secure_cloud_gpus() and check
   the GPU type you want is listed with availability=True; A100 is the usual
   choice on staging.

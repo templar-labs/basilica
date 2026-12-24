@@ -1,5 +1,5 @@
 """R3 routing from a rollout session (BX5 stage 1): ``generate(return_routing=...)``
-and ``basilica.routing.RoutingAssembler``, which checks that each turn's rows line
+and ``tplr.routing.RoutingAssembler``, which checks that each turn's rows line
 up with the rollout's tokens. Pure stdlib except the tests that decode rows."""
 
 import base64
@@ -8,13 +8,13 @@ import struct
 
 import pytest
 
-from basilica.routing import (
+from tplr.routing import (
     RoutingAssembler,
     RoutingMisaligned,
     npy_shape,
     prefix_sha256,
 )
-from basilica.session import GenerateResult, RlSessionClient
+from tplr.session import GenerateResult, RlSessionClient
 
 LAYERS, K = 2, 3
 

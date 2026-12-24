@@ -9,16 +9,16 @@ run at once; each gets its own sandbox, grouped under one job id so a single
 call removes them all, even if the script is interrupted.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"        # needs sandboxes:read/write
-    export BASILICA_SANDBOX_DOMAIN="<sandbox domain of your deployment>"
+    export TPLR_API_TOKEN="your-token"        # needs sandboxes:read/write
+    export TPLR_SANDBOX_DOMAIN="<sandbox domain of your deployment>"
     python3 38_sandbox_agent_tool.py
 """
 
 import asyncio
 import uuid
 
-from basilica import BasilicaClient
-from basilica.sandbox import AsyncSandboxSession
+from tplr import TemplarClient
+from tplr.sandbox import AsyncSandboxSession
 
 EPISODES = 4
 
@@ -38,7 +38,7 @@ async def run_python(session: AsyncSandboxSession, code: str) -> str:
     return f"[{status}] {result.output_text.strip()}"
 
 
-async def episode(client: BasilicaClient, job_id: str, n: int) -> None:
+async def episode(client: TemplarClient, job_id: str, n: int) -> None:
     sb = await client.sandboxes.create(
         job_id=job_id,
         ttl_seconds=900,
@@ -51,7 +51,7 @@ async def episode(client: BasilicaClient, job_id: str, n: int) -> None:
 
 
 async def main() -> None:
-    client = BasilicaClient()
+    client = TemplarClient()
     job_id = f"agent-demo-{uuid.uuid4().hex[:8]}"
     try:
         await asyncio.gather(*(episode(client, job_id, n) for n in range(EPISODES)))

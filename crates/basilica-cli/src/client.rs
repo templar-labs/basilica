@@ -1,6 +1,6 @@
 //! CLI-specific client creation and authentication management
 //!
-//! This module handles creating authenticated BasilicaClient instances specifically
+//! This module handles creating authenticated TemplarClient instances specifically
 //! for CLI usage, including JWT token retrieval, refresh, and fallback authentication.
 //!
 //! This is distinct from the general HTTP client library in basilica-api/src/client.rs
@@ -12,11 +12,11 @@ use std::time::Duration;
 use crate::auth::{AuthError, AuthResult, OAuthFlow, TokenSet, TokenStore};
 use crate::config::CliConfig;
 use crate::error::{CliError, Result};
-use basilica_sdk::{BasilicaClient, ClientBuilder};
+use basilica_sdk::{ClientBuilder, TemplarClient};
 use color_eyre::eyre::{eyre, Context};
 use tracing::{debug, warn};
 
-/// Creates an authenticated BasilicaClient with JWT
+/// Creates an authenticated TemplarClient with JWT
 ///
 /// This function:
 /// 1. Attempts to use JWT tokens from TokenStore
@@ -24,7 +24,7 @@ use tracing::{debug, warn};
 ///
 /// # Arguments
 /// * `config` - CLI configuration
-pub async fn create_authenticated_client(config: &CliConfig) -> Result<BasilicaClient> {
+pub async fn create_authenticated_client(config: &CliConfig) -> Result<TemplarClient> {
     let data_dir = CliConfig::data_dir().map_err(|_| AuthError::UserNotLoggedIn)?;
     let oauth_flow = OAuthFlow::new(crate::config::create_auth_config_with_port(0));
     client_from_stored_login(config, data_dir, &oauth_flow).await
@@ -34,7 +34,7 @@ async fn client_from_stored_login(
     config: &CliConfig,
     data_dir: PathBuf,
     oauth_flow: &OAuthFlow,
-) -> Result<BasilicaClient> {
+) -> Result<TemplarClient> {
     let api_url = config.api.base_url.clone();
 
     let mut builder = ClientBuilder::default()
@@ -59,7 +59,7 @@ async fn client_from_stored_login(
 }
 
 /// Alias for create_authenticated_client for backward compatibility
-pub async fn create_client(config: &CliConfig) -> Result<BasilicaClient> {
+pub async fn create_client(config: &CliConfig) -> Result<TemplarClient> {
     create_authenticated_client(config).await
 }
 

@@ -3,13 +3,13 @@
 Example: List available nodes with typed responses
 """
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 import os
 
 def main():
     # Create client (uses BASILICA_API_TOKEN from environment)
-    # Create a token using: basilica tokens create
-    client = BasilicaClient()
+    # Create a token using: tplr tokens create
+    client = TemplarClient()
 
     # Check API health - returns typed HealthCheckResponse
     print("Checking API health...")

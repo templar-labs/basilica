@@ -1,6 +1,6 @@
-# Basilica Scripts
+# Templar Scripts
 
-Tooling scripts for building, installing, and testing Basilica.
+Tooling scripts for building, installing, and testing Templar.
 
 ## Directories
 
@@ -13,7 +13,7 @@ Tooling scripts for building, installing, and testing Basilica.
 Use the hosted installer — this is what users run:
 
 ```bash
-curl -sSL https://basilica.ai/install.sh | bash
+curl -sSL https://tplr.ai/install.sh | bash
 ```
 
 The source for this installer lives in [`web/install.sh`](web/install.sh).

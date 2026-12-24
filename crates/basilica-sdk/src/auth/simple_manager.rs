@@ -40,8 +40,9 @@ impl TokenManager {
 
     /// Create a new token manager with file-based authentication
     pub fn new_file_based() -> AuthResult<Self> {
-        // Check for API key in environment variable first
-        let api_key = std::env::var("BASILICA_API_TOKEN").ok();
+        // Check for an API key in the environment first (TPLR_API_TOKEN, else
+        // the legacy BASILICA_API_TOKEN).
+        let api_key = crate::env::var("TPLR_API_TOKEN");
 
         let data_dir = get_sdk_data_dir()?;
         let store = TokenStore::new(data_dir)?;

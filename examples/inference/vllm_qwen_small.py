@@ -15,10 +15,10 @@ Requirements:
 - vLLM >= 0.6.0
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 vllm_qwen_small.py
 """
-from basilica.decorators import deployment
+from tplr.decorators import deployment
 
 
 @deployment(

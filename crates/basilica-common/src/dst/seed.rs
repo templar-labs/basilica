@@ -16,15 +16,21 @@ pub struct SeedConfig {
     print_trace_hash: bool,
 }
 
+/// Read a `BASILICA_DST_*` / `BASILICA_PG_DST_*` variable, preferring its
+/// `TPLR_*` name (for example `TPLR_DST_SEED` over `BASILICA_DST_SEED`).
+pub fn env_lookup(legacy: &str) -> Option<String> {
+    crate::tplr_env::var(legacy).ok()
+}
+
 impl SeedConfig {
     /// Parse hermetic DST seed configuration from the process environment.
     pub fn from_env() -> Self {
-        Self::from_lookup(|k| std::env::var(k).ok(), false)
+        Self::from_lookup(env_lookup, false)
     }
 
     /// Parse Postgres concurrency DST seed configuration from the process environment.
     pub fn from_env_pg() -> Self {
-        Self::from_lookup(|k| std::env::var(k).ok(), true)
+        Self::from_lookup(env_lookup, true)
     }
 
     /// Parse configuration from an arbitrary key-lookup closure.
@@ -79,7 +85,7 @@ impl SeedConfig {
         Self {
             seeds: vec![seed],
             single_seed: true,
-            print_trace_hash: std::env::var(ENV_PRINT_TRACE_HASH)
+            print_trace_hash: env_lookup(ENV_PRINT_TRACE_HASH)
                 .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
                 .unwrap_or(false),
         }
@@ -91,7 +97,7 @@ impl SeedConfig {
         Self {
             seeds: (0..count).collect(),
             single_seed: false,
-            print_trace_hash: std::env::var(ENV_PRINT_TRACE_HASH)
+            print_trace_hash: env_lookup(ENV_PRINT_TRACE_HASH)
                 .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
                 .unwrap_or(false),
         }
@@ -117,5 +123,25 @@ impl SeedConfig {
 
     pub fn print_trace_hash(&self) -> bool {
         self.print_trace_hash
+    }
+}
+
+#[cfg(test)]
+mod env_name_tests {
+    use super::*;
+
+    #[test]
+    fn tplr_name_wins_and_basilica_name_still_works() {
+        let old = "BASILICA_DST_SEED_NAME_TEST_ONLY";
+        let new = "TPLR_DST_SEED_NAME_TEST_ONLY";
+        std::env::remove_var(new);
+        std::env::set_var(old, "1");
+        assert_eq!(env_lookup(old).as_deref(), Some("1"));
+        std::env::set_var(new, "2");
+        assert_eq!(env_lookup(old).as_deref(), Some("2"));
+        std::env::remove_var(old);
+        assert_eq!(env_lookup(old).as_deref(), Some("2"));
+        std::env::remove_var(new);
+        assert_eq!(env_lookup(old), None);
     }
 }

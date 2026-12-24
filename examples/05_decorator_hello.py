@@ -3,13 +3,13 @@
 Decorator-based Hello World deployment.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 05_decorator_hello.py
 """
-import basilica
+import tplr
 
 
-@basilica.deployment(name="decorator-hello", port=8000, ttl_seconds=600)
+@tplr.deployment(name="decorator-hello", port=8000, ttl_seconds=600)
 def serve():
     from http.server import HTTPServer, BaseHTTPRequestHandler
 

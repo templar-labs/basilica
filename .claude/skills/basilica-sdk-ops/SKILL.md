@@ -1,54 +1,54 @@
 ---
 name: basilica-sdk-ops
-description: Use when the user wants to operate Basilica programmatically from Python, including deployments, rentals, inference templates, balance checks, and usage history.
+description: Use when the user wants to operate Templar programmatically from Python, including deployments, rentals, inference templates, balance checks, and usage history.
 ---
 
-# Basilica SDK Ops
+# Templar SDK Ops
 
-Use this skill for Python-based Basilica automation:
+Use this skill for Python-based Templar automation:
 
 - scripts
 - notebooks
 - CI jobs
 - programmatic deploy/rental orchestration
-- code generation that uses `BasilicaClient`
+- code generation that uses `TemplarClient`
 
 ## Install And Authenticate
 
 Install the SDK:
 
 ```bash
-pip install basilica-sdk
+pip install tplr-sdk
 ```
 
 Install the CLI if you need to mint an API token:
 
 ```bash
-pip install basilica-cli
-basilica tokens create my-sdk-token
-export BASILICA_API_TOKEN="basilica_..."
+curl -sSL https://tplr.ai/install.sh | bash
+tplr tokens create my-sdk-token
+export TPLR_API_TOKEN="basilica_..."
 ```
 
 Optional API override:
 
 ```bash
-export BASILICA_API_URL="https://api.basilica.ai"
+export TPLR_API_URL="https://api.basilica.ai"
 ```
 
 Basic client:
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 ```
 
 ## Safe First Call
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 health = client.health_check()
 
 print(health.status)
@@ -60,9 +60,9 @@ print(health.version)
 The public Python wrapper exposes balance and usage history:
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 balance = client.get_balance()
 usage = client.list_usage_history(limit=20, offset=0)
@@ -74,7 +74,7 @@ for rental in usage["rentals"]:
 ```
 
 Buy credits with a card; the user pays at `checkout_url`. These methods need
-basilica-sdk 0.37.0 or newer; before that, use `basilica --json fund --usd <amount>`:
+tplr-sdk 0.37.0 or newer; before that, use `tplr --json fund --usd <amount>`:
 
 ```python
 purchase = client.create_card_purchase(25)  # US dollars, $10 to $5,000
@@ -91,9 +91,9 @@ creating another.
 `deploy()` is the main SDK surface. It packages source, creates the deployment, waits for readiness, and refreshes the final URL.
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 deployment = client.deploy(
     name="hello-api",
@@ -124,9 +124,9 @@ Good default: set `ttl_seconds` unless the user explicitly wants the deploy to p
 ## Deploy A Prebuilt Image
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 deployment = client.deploy(
     name="nginx-demo",
@@ -145,9 +145,9 @@ print(deployment.url)
 vLLM:
 
 ```python
-from basilica import BasilicaClient, HealthCheckConfig
+from tplr import TemplarClient, HealthCheckConfig
 
-client = BasilicaClient()
+client = TemplarClient()
 
 deployment = client.deploy_vllm(
     model="Qwen/Qwen2.5-7B-Instruct",
@@ -163,9 +163,9 @@ print(f"{deployment.url}/v1/chat/completions")
 SGLang:
 
 ```python
-from basilica import BasilicaClient, HealthCheckConfig
+from tplr import TemplarClient, HealthCheckConfig
 
-client = BasilicaClient()
+client = TemplarClient()
 
 deployment = client.deploy_sglang(
     model="Qwen/Qwen2.5-7B-Instruct",
@@ -182,9 +182,9 @@ print(f"{deployment.url}/v1/chat/completions")
 Preferred programmatic rental path:
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 key = client.get_ssh_key()
 if key is None:
@@ -258,7 +258,7 @@ The SDK deploy surface defaults to `public=True`.
 
 ### 4. Funding is by card only
 
-TAO deposits are no longer accepted. Never direct a user to send TAO to a deposit address, including one issued earlier: it will not be credited automatically.
+Crypto deposits are no longer accepted. Never direct a user to send funds to an old deposit address, including one issued earlier: it will not be credited automatically.
 
 ### 5. Legacy `start_rental()` is stale
 
@@ -281,19 +281,19 @@ print(response.message)
 
 ## Good Agent Defaults
 
-- use `BasilicaClient()` with env-driven auth
+- use `TemplarClient()` with env-driven auth
 - use `ttl_seconds` for any agent-created deployment
 - use secure-cloud APIs for machine rentals
-- fund with `basilica fund --usd <amount>`, or `create_card_purchase()` on basilica-sdk 0.37.0 or newer; a person must pay at the checkout URL
+- fund with `tplr fund --usd <amount>`, or `create_card_purchase()` on tplr-sdk 0.37.0 or newer; a person must pay at the checkout URL
 - use explicit health checks for anything bigger than a toy model
 
 ## File Pointers
 
 - `crates/basilica-sdk-python/README.md`
-- `crates/basilica-sdk-python/python/basilica/__init__.py`
-- `crates/basilica-sdk-python/python/basilica/_deployment.py`
-- `crates/basilica-sdk-python/python/basilica/source.py`
-- `crates/basilica-sdk-python/python/basilica/decorators.py`
+- `crates/basilica-sdk-python/python/tplr/__init__.py`
+- `crates/basilica-sdk-python/python/tplr/_deployment.py`
+- `crates/basilica-sdk-python/python/tplr/source.py`
+- `crates/basilica-sdk-python/python/tplr/decorators.py`
 - `crates/basilica-sdk-python/examples/quickstart.py`
 - `crates/basilica-sdk-python/examples/start_secure_cloud_gpu_rental.py`
 - `examples/19_deploy_vllm_template.py`

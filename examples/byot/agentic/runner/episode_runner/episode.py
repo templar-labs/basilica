@@ -125,7 +125,7 @@ class SessionSlot:
     """A sampling session and the sampler group its tokens are attributed to (precision and
     accelerator, for per-group mismatch statistics)."""
     name: str
-    client: Any  # basilica.session.RlSessionClient
+    client: Any  # tplr.session.RlSessionClient
     sampler_group: str
     weight: float = 1.0  # relative capacity, for placing groups
     inflight: int = 0

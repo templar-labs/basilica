@@ -12,7 +12,7 @@ restrictions.
 |-----------------|------------------------------------------------------|--------------------------------------------------------------|
 | `cli-release`   | `.github/workflows/release-cli.yml` — `create-release` job | Gate for the whole CLI release pipeline (binaries depend on this job) |
 | `auth0-variables` | `.github/workflows/release-cli.yml` — `build-binaries` matrix | Provides Auth0 build-time variables (secrets)                |
-| `pypi`          | `.github/workflows/release-python-sdk.yml` — `publish-to-pypi` job | PyPI trusted-publishing OIDC audience + gate before upload   |
+| `pypi`          | `.github/workflows/release-python-sdk.yml` — `publish-to-pypi` (tplr-sdk) and `publish-basilica-sdk` (transition metapackage) jobs | PyPI trusted-publishing OIDC audience + gate before upload   |
 
 ## Required GitHub-side setup
 
@@ -29,7 +29,11 @@ each of `cli-release` and `pypi`:
 
 For `pypi` specifically, the existing trusted-publishing configuration (OIDC
 audience, PyPI project name) must remain in place — only add protection rules,
-do not change the publisher configuration.
+do not change the publisher configuration. Both PyPI projects released by the
+workflow, `tplr-sdk` and `basilica-sdk`, need a trusted-publisher entry for this
+repository, workflow `release-python-sdk.yml` and environment `pypi`. With a
+required-reviewer rule, each of the two publish jobs waits for its own approval
+(`publish-basilica-sdk` starts only after `publish-to-pypi` succeeds).
 
 `auth0-variables` does **not** need a reviewer gate: its sole job is to feed
 build-time variables into the binary build matrix, and the pipeline is already
@@ -50,4 +54,6 @@ For `pypi`:
 2. All wheel build jobs run (they are not gated — they only produce artifacts
    in the runner, no external side effects).
 3. `publish-to-pypi` enters "Waiting for review" before any upload happens.
-4. Approve → PyPI receives the upload.
+4. Approve → PyPI receives the `tplr-sdk` upload.
+5. `publish-basilica-sdk` then waits for review; approve → PyPI receives the
+   `basilica-sdk` transition package.

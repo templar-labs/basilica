@@ -1,4 +1,4 @@
-"""Pure-Python unit tests for basilica.rl_wandb.WandbSessionMonitor."""
+"""Pure-Python unit tests for tplr.rl_wandb.WandbSessionMonitor."""
 
 from __future__ import annotations
 
@@ -11,22 +11,22 @@ import unittest
 from typing import Any, Dict, List
 
 try:
-    from basilica.rl import RlNamespace
-    from basilica.rl_wandb import WandbSessionMonitor, _scrub_value
+    from tplr.rl import RlNamespace
+    from tplr.rl_wandb import WandbSessionMonitor, _scrub_value
 except ImportError:
-    _pkg_dir = pathlib.Path(__file__).resolve().parents[1] / "python" / "basilica"
-    _pkg = types.ModuleType("basilica")
+    _pkg_dir = pathlib.Path(__file__).resolve().parents[1] / "python" / "tplr"
+    _pkg = types.ModuleType("tplr")
     _pkg.__path__ = [str(_pkg_dir)]
-    sys.modules["basilica"] = _pkg
+    sys.modules["tplr"] = _pkg
     for _sub in ("exceptions", "_retry", "rl", "rl_wandb"):
-        _spec = importlib.util.spec_from_file_location(f"basilica.{_sub}", _pkg_dir / f"{_sub}.py")
+        _spec = importlib.util.spec_from_file_location(f"tplr.{_sub}", _pkg_dir / f"{_sub}.py")
         assert _spec is not None and _spec.loader is not None
         _mod = importlib.util.module_from_spec(_spec)
         sys.modules[_spec.name] = _mod
         _spec.loader.exec_module(_mod)
-    RlNamespace = sys.modules["basilica.rl"].RlNamespace
-    WandbSessionMonitor = sys.modules["basilica.rl_wandb"].WandbSessionMonitor
-    _scrub_value = sys.modules["basilica.rl_wandb"]._scrub_value
+    RlNamespace = sys.modules["tplr.rl"].RlNamespace
+    WandbSessionMonitor = sys.modules["tplr.rl_wandb"].WandbSessionMonitor
+    _scrub_value = sys.modules["tplr.rl_wandb"]._scrub_value
 
 
 class _FakeRun:
@@ -177,6 +177,13 @@ def test_secret_scrubbing_removes_keys_and_token_values() -> None:
     assert "secretAccessKey" not in cleaned
     assert cleaned["note"] == "<redacted>"
     assert cleaned["nested"] == {"safe": 42}
+
+
+def test_secret_scrubbing_covers_tplr_keys_but_not_identifiers() -> None:
+    key = "tplr_Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-"
+    assert _scrub_value({"note": f"key {key}"})["note"] == "<redacted>"
+    # Ordinary names that happen to start with tplr_ are left alone.
+    assert _scrub_value({"note": "tplr_api_url"})["note"] == "tplr_api_url"
 
 
 def test_rl_namespace_factory_returns_monitor() -> None:

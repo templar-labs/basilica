@@ -456,8 +456,7 @@ mod tests {
 
     #[test]
     fn callback_refusal_shows_the_provider_message() {
-        let denied =
-            "Please verify your email, then run 'basilica login' again. Help: contact@tplr.ai";
+        let denied = "Please verify your email, then run 'tplr login' again. Help: support@tplr.ai";
         assert_eq!(
             refused("access_denied", Some(denied)).to_string(),
             format!("Authorization denied: {denied}")
@@ -493,7 +492,7 @@ mod tests {
             .and(path("/token"))
             .respond_with(ResponseTemplate::new(500).set_body_json(serde_json::json!({
                 "error": "access_denied",
-                "error_description": "Run 'basilica login' after verifying"
+                "error_description": "Run 'tplr login' after verifying"
             })))
             .mount(&server)
             .await;
@@ -505,7 +504,7 @@ mod tests {
         ] {
             assert_eq!(
                 error.to_string(),
-                "Authorization denied: Run 'basilica login' after verifying"
+                "Authorization denied: Run 'tplr login' after verifying"
             );
         }
 

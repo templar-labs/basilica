@@ -1,10 +1,19 @@
 #!/bin/bash
 set -e
 
-# Basilica CLI Installation Script
-# Usage: curl -sSL https://basilica.ai/install.sh | bash
+# Templar CLI installation script
+# Usage: curl -sSL https://tplr.ai/install.sh | bash
+#
+# Installs the `tplr` command to ~/.tplr/bin (TPLR_DIR overrides it) with the
+# pre-rename names `basilica` and `bs` as links to it, so scripts that call
+# `basilica` keep working. An install made by an earlier version of this script
+# (~/.basilica/bin/basilica) is moved over: its `basilica` and `bs` become links
+# to the new `tplr`, and ~/.basilica/env forwards to ~/.tplr/env, so existing
+# shell profiles keep working unchanged.
 
-BINARY_NAME="basilica"
+BINARY_NAME="tplr"
+# Pre-rename command names, installed as links to $BINARY_NAME.
+LEGACY_NAMES="basilica bs"
 GITHUB_REPO="templar-labs/basilica"
 
 # Parse command line arguments
@@ -25,9 +34,11 @@ done
 TEMP_DIR=$(mktemp -d)
 TEMP_BINARY="$TEMP_DIR/$BINARY_NAME"
 
-# Determine install directory
-BASILICA_DIR="${BASILICA_DIR:-$HOME/.basilica}"
-INSTALL_DIR="$BASILICA_DIR/bin"
+# Determine install directory (TPLR_DIR, else the pre-rename BASILICA_DIR, else ~/.tplr)
+TPLR_DIR="${TPLR_DIR:-${BASILICA_DIR:-$HOME/.tplr}}"
+INSTALL_DIR="$TPLR_DIR/bin"
+# Where earlier versions of this script installed `basilica`.
+LEGACY_DIR="$HOME/.basilica"
 
 # Colors for output
 RED='\033[0;31m'
@@ -41,14 +52,17 @@ NC='\033[0m' # No Color
 show_logo() {
     echo -e "${CYAN}"
     cat << 'EOF'
- /$$                           /$$ /$$ /$$
-| $$                          |__/| $$|__/
-| $$$$$$$   /$$$$$$   /$$$$$$$ /$$| $$ /$$  /$$$$$$$  /$$$$$$
-| $$__  $$ |____  $$ /$$_____/| $$| $$| $$ /$$_____/ |____  $$
-| $$  \ $$  /$$$$$$$|  $$$$$$ | $$| $$| $$| $$        /$$$$$$$
-| $$  | $$ /$$__  $$ \____  $$| $$| $$| $$| $$       /$$__  $$
-| $$$$$$$/|  $$$$$$$ /$$$$$$$/| $$| $$| $$|  $$$$$$$|  $$$$$$$
-|_______/  \_______/|_______/ |__/|__/|__/ \_______/ \_______/
+   /$$                         /$$
+  | $$                        | $$
+ /$$$$$$    /$$$$$$   /$$$$$$ | $$  /$$$$$$
+|_  $$_/   /$$__  $$ /$$__  $$| $$ /$$__  $$
+  | $$    | $$  \ $$| $$  \ $$| $$| $$  \__/
+  | $$ /$$| $$  | $$| $$  | $$| $$| $$
+  |  $$$$/| $$$$$$$/| $$$$$$$/| $$| $$
+   \___/  | $$____/ | $$____/ |__/|__/
+          | $$      | $$
+          | $$      | $$
+          |__/      |__/
 
 EOF
     echo -e "${NC}"
@@ -73,7 +87,7 @@ print_step() {
 
 # Open the controlling terminal for prompts, including during `curl | bash`.
 open_interactive_terminal() {
-    if [ -n "${BASILICA_NON_INTERACTIVE:-}" ]; then
+    if [ -n "${TPLR_NON_INTERACTIVE:-}" ] || [ -n "${BASILICA_NON_INTERACTIVE:-}" ]; then
         return 1
     fi
 
@@ -91,7 +105,7 @@ setup_install_dir() {
     mkdir -p "$INSTALL_DIR"
 }
 
-# Remove binaries left by the old install layout (pre-~/.basilica era).
+# Remove binaries left by the oldest install layout (before ~/.basilica).
 # Old locations: ~/.local/bin or /usr/local/bin.
 # Does NOT modify shell profiles — the new env file appended by setup_shells()
 # naturally overrides the old PATH/completion lines.
@@ -144,49 +158,88 @@ get_profile_for_shell() {
     esac
 }
 
-# Create env files in BASILICA_DIR for shell setup
+# Create env files in TPLR_DIR for shell setup
 # These are self-contained files that handle PATH and completions,
 # following the pattern used by cargo (~/.cargo/env) and deno (~/.deno/env).
 create_env_files() {
-    # Create ~/.basilica/env (sh-compatible, sourced by bash & zsh)
-    cat > "$BASILICA_DIR/env" << 'ENVEOF'
+    # $TPLR_DIR/env (sh-compatible, sourced by bash & zsh)
+    cat > "$TPLR_DIR/env" << ENVEOF
 #!/bin/sh
-# basilica shell setup (sourced by bash and zsh)
+# tplr shell setup (sourced by bash and zsh)
 
 # Add to PATH if not already present (cargo-style dedup)
-case ":${PATH}:" in
-    *:"$HOME/.basilica/bin":*)
+case ":\${PATH}:" in
+    *:"$INSTALL_DIR":*)
         ;;
     *)
-        export PATH="$HOME/.basilica/bin:$PATH"
+        export PATH="$INSTALL_DIR:\$PATH"
         ;;
 esac
 
-# basilica completions
-if [ -n "$BASH_VERSION" ]; then
-    eval "$(COMPLETE=bash basilica)" 2>/dev/null
-    eval "$(complete -p basilica 2>/dev/null | sed 's/ basilica$/ bs/')" 2>/dev/null
-elif [ -n "$ZSH_VERSION" ]; then
-    eval "$(COMPLETE=zsh basilica)" 2>/dev/null
-    compdef bs=basilica 2>/dev/null
+# tplr completions, also for the pre-rename names basilica and bs
+if [ -n "\$BASH_VERSION" ]; then
+    eval "\$(COMPLETE=bash tplr)" 2>/dev/null
+    eval "\$(complete -p tplr 2>/dev/null | sed 's/ tplr\$/ basilica/')" 2>/dev/null
+    eval "\$(complete -p tplr 2>/dev/null | sed 's/ tplr\$/ bs/')" 2>/dev/null
+elif [ -n "\$ZSH_VERSION" ]; then
+    eval "\$(COMPLETE=zsh tplr)" 2>/dev/null
+    compdef basilica=tplr bs=tplr 2>/dev/null
 fi
 ENVEOF
 
-    # Create ~/.basilica/env.fish
-    cat > "$BASILICA_DIR/env.fish" << 'FISHEOF'
-# basilica shell setup (sourced by fish)
+    # $TPLR_DIR/env.fish
+    cat > "$TPLR_DIR/env.fish" << FISHEOF
+# tplr shell setup (sourced by fish)
 
 # Add to PATH if not already present
-if not contains "$HOME/.basilica/bin" $PATH
-    set -x PATH "$HOME/.basilica/bin" $PATH
+if not contains "$INSTALL_DIR" \$PATH
+    set -x PATH "$INSTALL_DIR" \$PATH
 end
 
-# basilica completions
-COMPLETE=fish basilica | source 2>/dev/null
-complete -c bs -w basilica 2>/dev/null
+# tplr completions, also for the pre-rename names basilica and bs
+COMPLETE=fish tplr | source 2>/dev/null
+complete -c basilica -w tplr 2>/dev/null
+complete -c bs -w tplr 2>/dev/null
 FISHEOF
 
-    print_info "Created shell env files in $BASILICA_DIR"
+    print_info "Created shell env files in $TPLR_DIR"
+}
+
+# Point an install made by an earlier version of this script (~/.basilica) at
+# the new one: its `basilica` and `bs` become links to the new `tplr`, and its
+# env files forward to the new ones, so shell profiles that source
+# ~/.basilica/env keep working.
+migrate_legacy_install() {
+    if [ ! -d "$LEGACY_DIR" ] || [ "$LEGACY_DIR" = "$TPLR_DIR" ]; then
+        return 0
+    fi
+
+    print_step "Moving the earlier install in $LEGACY_DIR to $TPLR_DIR..."
+
+    if [ -d "$LEGACY_DIR/bin" ]; then
+        for name in $LEGACY_NAMES; do
+            if [ -e "$LEGACY_DIR/bin/$name" ] || [ -L "$LEGACY_DIR/bin/$name" ]; then
+                ln -sf "$INSTALL_DIR/$BINARY_NAME" "$LEGACY_DIR/bin/$name" 2>/dev/null || \
+                    print_warning "Could not replace $LEGACY_DIR/bin/$name"
+            fi
+        done
+    fi
+
+    if [ -f "$LEGACY_DIR/env" ]; then
+        cat > "$LEGACY_DIR/env" << ENVEOF
+#!/bin/sh
+# basilica is now tplr: this file forwards to the tplr shell setup.
+[ -f "$TPLR_DIR/env" ] && . "$TPLR_DIR/env"
+ENVEOF
+    fi
+    if [ -f "$LEGACY_DIR/env.fish" ]; then
+        cat > "$LEGACY_DIR/env.fish" << FISHEOF
+# basilica is now tplr: this file forwards to the tplr shell setup.
+test -f "$TPLR_DIR/env.fish"; and source "$TPLR_DIR/env.fish"
+FISHEOF
+    fi
+
+    print_info "Earlier install now points at $INSTALL_DIR/$BINARY_NAME"
 }
 
 # Add a source line to a shell's profile file
@@ -195,23 +248,26 @@ add_source_to_profile() {
     local profile_file="$2"
     local source_line
 
-    # shellcheck disable=SC2016 # $HOME must stay literal in profile files
     if [ "$shell_type" = "fish" ]; then
-        source_line='source "$HOME/.basilica/env.fish"'
+        source_line="source \"$TPLR_DIR/env.fish\""
     else
-        source_line='. "$HOME/.basilica/env"'
+        source_line=". \"$TPLR_DIR/env\""
     fi
 
     # Ensure profile directory exists (important for fish where ~/.config/fish/ may not exist)
     mkdir -p "$(dirname "$profile_file")" 2>/dev/null || true
 
-    # Check if source line is already present
-    if [ -f "$profile_file" ] && grep -qF ".basilica/env" "$profile_file" 2>/dev/null; then
+    # Already set up: this install's env file, or the pre-rename
+    # ~/.basilica/env, which migrate_legacy_install() made forward here.
+    if [ -f "$profile_file" ] && grep -qF "$TPLR_DIR/env" "$profile_file" 2>/dev/null; then
+        return 0
+    fi
+    if [ -f "$profile_file" ] && [ -f "$LEGACY_DIR/env" ] && grep -qF ".basilica/env" "$profile_file" 2>/dev/null; then
         return 0
     fi
 
     if echo "$source_line" >> "$profile_file" 2>/dev/null; then
-        print_info "Added basilica env to $profile_file"
+        print_info "Added tplr env to $profile_file"
     else
         print_warning "Could not update $profile_file automatically"
         print_info "Please add this to your $profile_file: $source_line"
@@ -288,7 +344,8 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
-# Get latest basilica-cli release tag from GitHub
+# Get latest CLI release tag from GitHub (tags keep the pre-rename
+# `basilica-cli-v*` form so older CLIs and installers keep finding releases)
 get_latest_cli_release() {
     local releases_json
 
@@ -379,23 +436,32 @@ download_binary() {
     arch=$(detect_arch)
     os=$(detect_os)
     target=$(get_rust_target)
-    local archive_name="basilica-${version}-${target}.tar.gz"
-    local download_url="https://github.com/${GITHUB_REPO}/releases/download/${latest_tag}/${archive_name}"
-    local temp_archive="$TEMP_DIR/archive.tar.gz"
 
     print_step "Checking availability for ${os}-${arch} (${target})..."
 
-    # Check if the binary exists on GitHub first
-    local http_status
-    if command_exists curl; then
-        http_status=$(curl -o /dev/null -s -w "%{http_code}" -I -L "$download_url" 2>/dev/null)
-    elif command_exists wget; then
-        http_status=$(wget --spider -S "$download_url" 2>&1 | grep "HTTP/" | awk '{print $2}' | tail -1)
-    else
-        http_status="000"
-    fi
+    # Releases since the rename ship tplr-<version>-<target>.tar.gz; earlier ones
+    # only basilica-<version>-<target>.tar.gz (holding a `basilica` binary).
+    local archive_prefix=""
+    local download_url=""
+    local http_status=""
+    local prefix
+    for prefix in "$BINARY_NAME" basilica; do
+        download_url="https://github.com/${GITHUB_REPO}/releases/download/${latest_tag}/${prefix}-${version}-${target}.tar.gz"
+        if command_exists curl; then
+            http_status=$(curl -o /dev/null -s -w "%{http_code}" -I -L "$download_url" 2>/dev/null)
+        elif command_exists wget; then
+            http_status=$(wget --spider -S "$download_url" 2>&1 | grep "HTTP/" | awk '{print $2}' | tail -1)
+        else
+            http_status="000"
+        fi
+        if [ "$http_status" != "404" ]; then
+            archive_prefix="$prefix"
+            break
+        fi
+    done
+    local temp_archive="$TEMP_DIR/archive.tar.gz"
 
-    if [ "$http_status" = "404" ]; then
+    if [ -z "$archive_prefix" ]; then
         print_error "Archive not found for your platform: ${target}"
         print_info "This combination may not be supported in release $latest_tag"
         print_info "Check available archives at: https://github.com/$GITHUB_REPO/releases/tag/$latest_tag"
@@ -410,7 +476,7 @@ download_binary() {
         print_info "Attempting download anyway..."
     fi
 
-    print_step "Downloading Basilica CLI v$version..."
+    print_step "Downloading Templar CLI v$version..."
 
     if command_exists curl; then
         if ! curl -fsSL -L "$download_url" -o "$temp_archive" 2>/dev/null; then
@@ -443,6 +509,8 @@ download_binary() {
         exit 1
     fi
 
+    verify_checksum "$download_url" "$temp_archive"
+
     print_step "Extracting binary from archive..."
 
     # Extract the binary from the tarball
@@ -452,12 +520,64 @@ download_binary() {
         exit 1
     fi
 
+    # A pre-rename archive holds `basilica`: it is the same CLI, installed as tplr.
+    if [ ! -f "$TEMP_BINARY" ] && [ -f "$TEMP_DIR/$archive_prefix" ]; then
+        mv -f "$TEMP_DIR/$archive_prefix" "$TEMP_BINARY"
+    fi
+
     # Verify the extracted binary exists
     if [ ! -f "$TEMP_BINARY" ]; then
         print_error "Binary not found in archive"
-        print_info "Expected to find 'basilica' in the archive"
+        print_info "Expected to find '$archive_prefix' in the archive"
         exit 1
     fi
+}
+
+# Print the SHA-256 of a file, with whichever tool the system has.
+sha256_of() {
+    if command_exists sha256sum; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command_exists shasum; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    elif command_exists openssl; then
+        openssl dgst -sha256 "$1" | awk '{print $NF}'
+    fi
+}
+
+# Check a downloaded archive against the .sha256 file published next to it in the
+# release, before anything is extracted or installed. Fails closed: a missing
+# checksum file, no hashing tool, or a mismatch stops the install.
+verify_checksum() {
+    local url="$1"
+    local archive="$2"
+    local sum_file="$TEMP_DIR/archive.sha256"
+
+    print_step "Verifying checksum..."
+    if command_exists curl; then
+        curl -fsSL "${url}.sha256" -o "$sum_file" 2>/dev/null || true
+    elif command_exists wget; then
+        wget -q "${url}.sha256" -O "$sum_file" 2>/dev/null || true
+    fi
+    if [ ! -s "$sum_file" ]; then
+        print_error "No checksum published for this archive: ${url}.sha256"
+        print_info "Not installing an archive that cannot be verified"
+        exit 1
+    fi
+
+    local expected actual
+    expected=$(awk 'NR==1 {print tolower($1)}' "$sum_file")
+    actual=$(sha256_of "$archive" | tr 'A-F' 'a-f')
+    if [ -z "$actual" ]; then
+        print_error "No SHA-256 tool found (need sha256sum, shasum or openssl)"
+        exit 1
+    fi
+    if [ "${#expected}" -ne 64 ] || [ "$expected" != "$actual" ]; then
+        print_error "Checksum mismatch: the download does not match the published SHA-256"
+        print_info "Expected: $expected"
+        print_info "Got:      $actual"
+        exit 1
+    fi
+    print_info "Checksum verified (SHA-256 $actual)"
 }
 
 # Verify binary
@@ -472,9 +592,9 @@ verify_binary() {
 
 # Check if binary already exists and prompt user
 check_existing_installation() {
-    # Find existing binary: check new location first, then old locations
+    # Find existing binary: check new location first, then the pre-rename ones
     local existing_binary=""
-    for candidate in "$INSTALL_DIR/$BINARY_NAME" "$HOME/.local/bin/$BINARY_NAME" "/usr/local/bin/$BINARY_NAME"; do
+    for candidate in "$INSTALL_DIR/$BINARY_NAME" "$LEGACY_DIR/bin/basilica" "$HOME/.local/bin/basilica" "/usr/local/bin/basilica"; do
         if [ -f "$candidate" ]; then
             existing_binary="$candidate"
             break
@@ -483,13 +603,13 @@ check_existing_installation() {
 
     if [ -n "$existing_binary" ]; then
         echo
-        print_warning "Basilica CLI is already installed at $existing_binary"
+        print_warning "The CLI is already installed at $existing_binary"
 
         # Try to get current version
         local current_version
         local current_version_clean
         if current_version=$("$existing_binary" --version 2>/dev/null | head -n1); then
-            # Extract just the version number (e.g., "basilica 0.1.0" -> "0.1.0")
+            # Extract just the version number (e.g., "tplr 0.1.0" -> "0.1.0")
             current_version_clean="${current_version#"${current_version%%[0-9]*}"}"
             current_version_clean="${current_version_clean%%[!0-9.]*}"
         else
@@ -522,6 +642,12 @@ check_existing_installation() {
 
             print_info "Latest version:  v$latest_version_clean"
 
+            # An install under the pre-rename name moves to tplr whatever its version.
+            if [ "$existing_binary" != "$INSTALL_DIR/$BINARY_NAME" ]; then
+                print_info "Installing it as 'tplr' ('basilica' keeps working)."
+                return 0
+            fi
+
             # Check if versions match
             if [ "$current_version_clean" = "$latest_version_clean" ]; then
                 print_info "You already have the latest version!"
@@ -538,7 +664,7 @@ check_existing_installation() {
         echo
         if ! open_interactive_terminal; then
             print_info "Skipping update in non-interactive mode."
-            print_info "To update later, run: basilica upgrade"
+            print_info "To update later, run: tplr upgrade"
             exit 0
         fi
 
@@ -560,7 +686,7 @@ check_existing_installation() {
         else
             exec 3>&-
             print_info "Cannot read user input; skipping update."
-            print_info "To update later, run: basilica upgrade"
+            print_info "To update later, run: tplr upgrade"
             exit 0
         fi
     fi
@@ -576,11 +702,13 @@ cleanup_old_backups() {
     done
 
     # Clean up old config backups silently
-    local config_dir="$HOME/.config/basilica"
-    for config_backup in "$config_dir/config.toml.bak."*; do
-        if [ -f "$config_backup" ]; then
-            rm -f "$config_backup" 2>/dev/null
-        fi
+    local config_dir
+    for config_dir in "$HOME/.config/tplr" "$HOME/.config/basilica"; do
+        for config_backup in "$config_dir/config.toml.bak."*; do
+            if [ -f "$config_backup" ]; then
+                rm -f "$config_backup" 2>/dev/null
+            fi
+        done
     done
 }
 
@@ -592,18 +720,21 @@ install_binary() {
     mv -f "$TEMP_BINARY" "$INSTALL_DIR/$BINARY_NAME"
     chmod +x "$INSTALL_DIR/$BINARY_NAME"
 
-    # Create 'bs' alias symlink (relative, so it survives directory moves)
-    print_step "Creating 'bs' alias..."
-    if (cd "$INSTALL_DIR" && ln -sf "$BINARY_NAME" "bs") 2>/dev/null; then
-        print_info "'bs' alias created successfully"
-    else
-        print_warning "Failed to create 'bs' alias"
-    fi
+    # Pre-rename names as links (relative, so they survive directory moves)
+    local name
+    for name in $LEGACY_NAMES; do
+        if (cd "$INSTALL_DIR" && ln -sf "$BINARY_NAME" "$name") 2>/dev/null; then
+            print_info "'$name' (pre-rename name) links to '$BINARY_NAME'"
+        else
+            print_warning "Failed to create the '$name' link"
+        fi
+    done
 }
 
 # Setup shells: create env files and add source lines to profiles
 setup_shells() {
     create_env_files
+    migrate_legacy_install
 
     local installed_shells
     installed_shells="$(detect_installed_shells)"
@@ -617,36 +748,36 @@ setup_shells() {
     done
 }
 
-# Offer to install Basilica skills when a controlling terminal is available.
+# Offer to install Templar skills when a controlling terminal is available.
 prompt_install_skills() {
     if ! open_interactive_terminal; then
         echo
-        print_info "Skipping Basilica skills installation in non-interactive mode."
-        print_info "To install Basilica skills later, run: basilica skills install"
+        print_info "Skipping Templar skills installation in non-interactive mode."
+        print_info "To install Templar skills later, run: tplr skills install"
         return 0
     fi
 
     echo
-    printf "Would you like to install Basilica skills for your AI coding tools? [y/N]: " >&3
+    printf "Would you like to install Templar skills for your AI coding tools? [y/N]: " >&3
 
     local response
     if ! read -r response <&3; then
         exec 3>&-
-        print_info "Cannot read user input; skipping Basilica skills installation."
-        print_info "To install Basilica skills later, run: basilica skills install"
+        print_info "Cannot read user input; skipping Templar skills installation."
+        print_info "To install Templar skills later, run: tplr skills install"
         return 0
     fi
 
     case "$response" in
         [yY][eE][sS]|[yY])
-            print_step "Installing Basilica skills..."
+            print_step "Installing Templar skills..."
             if ! "$INSTALL_DIR/$BINARY_NAME" skills install <&3; then
-                print_warning "Basilica CLI was installed, but Basilica skills installation failed"
-                print_info "Retry with: basilica skills install"
+                print_warning "The Templar CLI was installed, but Templar skills installation failed"
+                print_info "Retry with: tplr skills install"
             fi
             ;;
         *)
-            print_info "Skipping Basilica skills installation"
+            print_info "Skipping Templar skills installation"
             ;;
     esac
 
@@ -659,22 +790,22 @@ show_completion() {
     installed_shells="$(detect_installed_shells)"
 
     echo
-    print_info "Basilica CLI installed successfully!"
-    print_info "You can use 'basilica' or the shorter 'bs' alias"
+    print_info "Templar CLI installed successfully!"
+    print_info "The command is 'tplr'; the earlier names 'basilica' and 'bs' still work"
     echo
 
     print_info "PATH and completions configured for: $installed_shells"
     print_info "Please restart your terminal or run:"
-    echo -e "  ${CYAN}source \"\$HOME/.basilica/env\"${NC}      (bash/zsh)"
-    echo -e "  ${CYAN}source \"\$HOME/.basilica/env.fish\"${NC}  (fish)"
+    echo -e "  ${CYAN}source \"$TPLR_DIR/env\"${NC}      (bash/zsh)"
+    echo -e "  ${CYAN}source \"$TPLR_DIR/env.fish\"${NC}  (fish)"
     echo
 
     echo "Get started:"
-    echo "  basilica login                    # Login to Basilica"
-    echo "  basilica ls                       # List available GPUs"
-    echo "  basilica up                       # Start a GPU rental"
-    echo "  basilica exec <uid> \"python train.py\"  # Run your code"
-    echo "  basilica down <uid>               # Terminate rental"
+    echo "  tplr login                    # Log in to Templar"
+    echo "  tplr ls                       # List available GPUs"
+    echo "  tplr up                       # Start a GPU rental"
+    echo "  tplr exec \"python train.py\" --target <uid>  # Run your code"
+    echo "  tplr down <uid>               # Terminate rental"
     echo
     echo "Use TAB to autocomplete commands and options!"
     echo
@@ -683,7 +814,7 @@ show_completion() {
 # Main installation flow
 main() {
     show_logo
-    echo "Welcome to the Basilica CLI installer!"
+    echo "Welcome to the Templar CLI installer!"
     echo
 
     setup_install_dir

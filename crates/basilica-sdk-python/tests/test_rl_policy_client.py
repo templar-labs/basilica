@@ -1,4 +1,4 @@
-"""basilica.rl policy-registry contract tests (#1666), run against the
+"""tplr.rl policy-registry contract tests (#1666), run against the
 COMPILED core transport — the same Recorder pattern as test_rl_client.py:
 a real stdlib HTTP server receives what the Rust client actually sends,
 asserting the exact wire shapes the server's deny-unknown-fields DTOs
@@ -15,8 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-basilica = pytest.importorskip("basilica")
-pytest.importorskip("basilica._basilica")
+tplr = pytest.importorskip("tplr")
+pytest.importorskip("tplr._basilica")
 
 
 class _Recorder(BaseHTTPRequestHandler):
@@ -63,7 +63,7 @@ def server():
 
 
 def rl(base):
-    return basilica.BasilicaClient(base_url=base, api_key="test-key").rl
+    return tplr.TemplarClient(base_url=base, api_key="test-key").rl
 
 
 _POLICY_RESP = {
@@ -186,7 +186,7 @@ def test_create_revision_wire_shape_anchor_omits_parent(server):
         },
         "expectedStateDigest": "xxh3_128:" + "d" * 32,
     }
-    client = basilica.BasilicaClient(base_url=base, api_key="test-key")
+    client = tplr.TemplarClient(base_url=base, api_key="test-key")
     json.loads(client.rl._core.rl_create_revision("math-policy", json.dumps(core_body)))
     (r,) = rec.requests
     assert (r["method"], r["path"]) == ("POST", "/rl/policies/math-policy/revisions")
@@ -258,7 +258,7 @@ def test_get_revision_keeps_probes_and_omits_them_when_absent(server):
 
 def test_revision_grammar_refused_client_side(server):
     base, rec = server
-    client = basilica.BasilicaClient(base_url=base, api_key="test-key")
+    client = tplr.TemplarClient(base_url=base, api_key="test-key")
     bad = {
         "revision": "../escape",
         "artifact": {"uri": "s3://b/k", "sha256": "c" * 64},
@@ -825,7 +825,7 @@ def test_create_session_125b_flags_refused_client_side(server):
 
 
 def test_create_policy_managed_relay_wire_shape_and_storage_helper(server):
-    from basilica.publisher import PolicyStorage
+    from tplr.publisher import PolicyStorage
 
     base, rec = server
     managed_resp = {

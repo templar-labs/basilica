@@ -10,9 +10,9 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("xxhash")
 pytest.importorskip("zstandard")
 
-from basilica import publisher as P  # noqa: E402
-from basilica._pulse import codec as C  # noqa: E402
-from basilica._pulse.digest import format_digest, state_digest, tensor_digest  # noqa: E402
+from tplr import publisher as P  # noqa: E402
+from tplr._pulse import codec as C  # noqa: E402
+from tplr._pulse.digest import format_digest, state_digest, tensor_digest  # noqa: E402
 
 META = C.ModelMeta(id="m@c", digest="xxh3_128:" + "0" * 32, param_count=0)
 

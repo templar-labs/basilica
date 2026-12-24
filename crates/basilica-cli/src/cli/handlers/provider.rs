@@ -1,4 +1,4 @@
-//! `basilica provider ...`: register as a Bourse provider, manage nodes, read
+//! `tplr provider ...`: register as a Bourse provider, manage nodes, read
 //! earnings and manage the payout address.
 //!
 //! Payout-address changes need a wallet signature: the CLI prints the EIP-4361
@@ -12,7 +12,7 @@ use basilica_common::bourse::{NodeLifecycle, PayoutChallengePurpose};
 use basilica_sdk::bourse::{
     BindPayoutAddressRequest, BourseNodeDetail, CreateNodeRequest, CreateProviderRequest,
 };
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use chrono::{DateTime, Utc};
 use console::style;
 use std::path::Path;
@@ -34,7 +34,7 @@ pub fn require_enabled() -> Result<(), CliError> {
         field: "Bourse provider access".into(),
         hint: format!(
             "The Bourse is not open to providers yet. If you were invited, set \
-             {PROVIDER_FLAG_ENV}=1, then run `basilica logout` and `basilica login` so \
+             {PROVIDER_FLAG_ENV}=1, then run `tplr logout` and `tplr login` so \
              your login includes the provider scopes."
         ),
     })
@@ -90,7 +90,7 @@ fn read_host_keys(path: &Path) -> Result<Vec<String>, CliError> {
 
 /// The hint shown when the API refuses a Bourse call for lack of scope
 pub const RELOGIN_HINT: &str = "Your login lacks the Bourse provider scopes. Run \
-     `basilica logout` and `basilica login` with BASILICA_EXPERIMENTAL_PROVIDER=1 set, then retry.";
+     `tplr logout` and `tplr login` with BASILICA_EXPERIMENTAL_PROVIDER=1 set, then retry.";
 
 /// Whether the error is the scope middleware refusing the call, which means
 /// the session was issued before the provider scopes existed. That refusal is
@@ -106,7 +106,7 @@ fn is_scope_refusal(error: &CliError) -> bool {
 }
 
 pub async fn handle_provider(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     action: &ProviderAction,
     json: bool,
 ) -> Result<(), CliError> {
@@ -120,7 +120,7 @@ pub async fn handle_provider(
 }
 
 async fn run_provider(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     action: &ProviderAction,
     json: bool,
 ) -> Result<(), CliError> {
@@ -220,7 +220,7 @@ async fn run_provider(
 }
 
 async fn handle_node(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     action: &ProviderNodeAction,
     json: bool,
 ) -> Result<(), CliError> {
@@ -334,7 +334,7 @@ async fn handle_node(
             }
             print_success("Probe request recorded");
             println!(
-                "Basilica restarts probing at its next directory sync, within a few minutes. \
+                "Templar restarts probing at its next directory sync, within a few minutes. \
                  The node shows awaiting_setup until a probe succeeds."
             );
         }
@@ -343,7 +343,7 @@ async fn handle_node(
 }
 
 async fn handle_wallet(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     action: &ProviderWalletAction,
     json: bool,
 ) -> Result<(), CliError> {
@@ -365,7 +365,9 @@ async fn handle_wallet(
             println!("{}", challenge.message);
             println!();
             println!("Nonce: {}", challenge.nonce);
-            println!("Sign the message above with personal_sign, then run `basilica provider wallet set`.");
+            println!(
+                "Sign the message above with personal_sign, then run `tplr provider wallet set`."
+            );
         }
         ProviderWalletAction::Set {
             address,

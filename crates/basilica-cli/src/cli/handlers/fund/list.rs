@@ -1,7 +1,7 @@
-//! `basilica fund list`: show card payment history.
+//! `tplr fund list`: show card payment history.
 
 use basilica_sdk::types::ListCardPurchasesResponse;
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use color_eyre::Result as EyreResult;
 use console::style;
 use serde::Serialize;
@@ -13,7 +13,7 @@ use crate::{
 };
 
 pub async fn handle_list_payments(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     limit: u32,
     offset: u32,
     output: crate::cli::commands::ResolvedOutput,
@@ -48,12 +48,12 @@ fn print_empty_state() {
     println!("{}", style("Quick Commands:").cyan().bold());
     println!(
         "  {} {}",
-        style("basilica fund").yellow().bold(),
+        style("tplr fund").yellow().bold(),
         style("- Add credits with a card").dim()
     );
     println!(
         "  {} {}",
-        style("basilica balance").yellow().bold(),
+        style("tplr balance").yellow().bold(),
         style("- Show your current credit balance").dim()
     );
 }

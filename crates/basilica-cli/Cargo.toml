@@ -1,16 +1,23 @@
 [package]
 name = "basilica-cli"
-version = "0.37.0"
+version = "0.38.0"
 edition = "2021"
 rust-version = "1.98.1"
-authors = ["Basilica Team"]
-description = "Unified CLI for Basilica GPU rental and network management"
+default-run = "tplr"
+authors = ["Templar <info@tplr.ai>"]
+description = "Templar CLI (`tplr`): rent GPUs, deploy services and run training on Templar"
 license = "MIT"
 repository = "https://github.com/templar-labs/basilica"
 
+# `tplr` is the command. `basilica` is the pre-rename command, kept as a
+# second binary of the same code (it prints a deprecation notice).
+[[bin]]
+name = "tplr"
+path = "src/main.rs"
+
 [[bin]]
 name = "basilica"
-path = "src/main.rs"
+path = "src/bin/basilica.rs"
 
 [dependencies]
 # Workspace dependencies

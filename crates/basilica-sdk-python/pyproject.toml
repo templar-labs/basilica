@@ -3,24 +3,27 @@ requires = ["maturin>=1.0,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "basilica-sdk"
-version = "0.37.0"
-description = "Python SDK for deploying containerized applications on the Basilica GPU cloud"
+name = "tplr-sdk"
+version = "0.38.0"
+description = "Templar Python SDK: deploy containers, rent GPUs and run distributed training on Templar (import tplr)"
 readme = "README.md"
 license = { text = "MIT OR Apache-2.0" }
-authors = [{ name = "Basilica Team", email = "team@basilica.ai" }]
+authors = [{ name = "Templar", email = "info@tplr.ai" }]
 requires-python = ">=3.10"
 keywords = [
+  "templar",
+  "tplr",
+  "basilica",
   "gpu",
   "cloud",
   "deployment",
-  "basilica",
   "compute",
   "kubernetes",
   "ml",
   "ai",
   "machine-learning",
   "deep-learning",
+  "distributed-training",
 ]
 classifiers = [
   "Development Status :: 4 - Beta",
@@ -55,7 +58,7 @@ dev = [
 # The BYOT publisher path (#1666): BF16 diff/digest + safetensors anchors +
 # direct-to-customer-bucket upload. Deliberately NOT base dependencies —
 # the base SDK stays zero-dependency; these load lazily inside
-# basilica.publisher and only trainer-side callers need them.
+# tplr.publisher and only trainer-side callers need them.
 publisher = [
   "torch>=2.1",
   "numpy>=1.24",
@@ -66,8 +69,8 @@ publisher = [
 ]
 
 [project.urls]
-Homepage = "https://basilica.ai"
-Documentation = "https://docs.basilica.ai"
+Homepage = "https://tplr.ai"
+Documentation = "https://docs.tplr.ai"
 Repository = "https://github.com/templar-labs/basilica"
 Issues = "https://github.com/templar-labs/basilica/issues"
 Changelog = "https://github.com/templar-labs/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md"
@@ -98,4 +101,14 @@ explicit = true
 [tool.maturin]
 features = ["pyo3/extension-module", "pyo3/abi3-py310"]
 python-source = "python"
-module-name = "basilica._basilica"
+# The import package is `tplr`; the compiled extension lives inside it.
+module-name = "tplr._basilica"
+# `basilica` is the deprecated import alias (python/basilica.py, a single
+# module that aliases itself and its submodules to `tplr`; see its docstring
+# for why it is not a package directory). Shipping it in this wheel keeps
+# `import basilica` working after `pip install tplr-sdk`; the `basilica-sdk`
+# transition metapackage (compat/) ships no modules, so the two never conflict.
+include = [
+  { path = "basilica.py", format = "wheel" },
+  { path = "python/basilica.py", format = "sdist" },
+]

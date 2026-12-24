@@ -1,4 +1,4 @@
-//! `basilica fund` command: fund the account with a card.
+//! `tplr fund` command: fund the account with a card.
 
 pub mod card;
 pub mod list;
@@ -7,7 +7,7 @@ use std::io::IsTerminal;
 
 use crate::error::CliError;
 
-/// Reject a `basilica fund` that cannot proceed. Runs before login. Without
+/// Reject a `tplr fund` that cannot proceed. Runs before login. Without
 /// `--usd` the amount is prompted for when stdin is a TTY; otherwise
 /// (including `--json` mode) it is required.
 pub fn validate(amount_usd: Option<u32>, json: bool) -> Result<(), CliError> {

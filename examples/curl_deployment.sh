@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Basilica UserDeployment - curl API Example
+# Templar UserDeployment - curl API Example
 #
 # This script demonstrates how to create a UserDeployment with public access
 # and persistent storage using direct API calls with curl.
@@ -10,27 +10,29 @@
 # - Reads and writes data to persistent FUSE storage backed by object storage
 #
 # Prerequisites:
-#   - BASILICA_API_TOKEN environment variable set
+#   - TPLR_API_TOKEN environment variable set
 #   - curl and jq installed
 #
 # Usage:
-#   export BASILICA_API_TOKEN="your-token-here"
+#   export TPLR_API_TOKEN="your-token-here"
 #   ./userdeployment_curl_example.sh
 #
 
 set -e
 
 # Configuration
-BASILICA_API_URL="${BASILICA_API_URL:-https://api.basilica.ai}"
+# TPLR_* wins; the pre-rename BASILICA_* names are read when it is unset.
+TPLR_API_URL="${TPLR_API_URL:-${BASILICA_API_URL:-https://api.basilica.ai}}"
+TPLR_API_TOKEN="${TPLR_API_TOKEN:-${BASILICA_API_TOKEN:-}}"
 INSTANCE_NAME="curl-fastapi-$(date +%s)"
 
 # Check prerequisites
-if [ -z "$BASILICA_API_TOKEN" ]; then
-    echo "Error: BASILICA_API_TOKEN environment variable not set"
+if [ -z "$TPLR_API_TOKEN" ]; then
+    echo "Error: TPLR_API_TOKEN environment variable not set"
     echo ""
     echo "To get a token:"
-    echo "  1. Run: basilica tokens create my-token"
-    echo "  2. Export: export BASILICA_API_TOKEN='basilica_...'"
+    echo "  1. Run: tplr tokens create my-token"
+    echo "  2. Export: export TPLR_API_TOKEN='basilica_...'"
     exit 1
 fi
 
@@ -42,13 +44,13 @@ else
 fi
 
 echo "========================================================================"
-echo "Basilica UserDeployment - curl API Example"
+echo "Templar UserDeployment - curl API Example"
 echo "========================================================================"
 echo ""
 echo "Configuration:"
-echo "  API URL:       $BASILICA_API_URL"
+echo "  API URL:       $TPLR_API_URL"
 echo "  Instance Name: $INSTANCE_NAME"
-echo "  Token:         ${BASILICA_API_TOKEN:0:20}..."
+echo "  Token:         ${TPLR_API_TOKEN:0:20}..."
 echo ""
 
 # Step 1: Create the deployment
@@ -65,7 +67,7 @@ from pathlib import Path
 import socket
 from datetime import datetime
 
-app = FastAPI(title="Basilica Storage Demo")
+app = FastAPI(title="Templar Storage Demo")
 
 STORAGE_PATH = Path("/data")
 
@@ -76,7 +78,7 @@ class WriteRequest(BaseModel):
 @app.get("/")
 def root():
     return {
-        "service": "Basilica FastAPI Demo",
+        "service": "Templar FastAPI Demo",
         "hostname": socket.gethostname(),
         "storage_mounted": STORAGE_PATH.exists(),
         "timestamp": datetime.utcnow().isoformat()
@@ -154,10 +156,10 @@ EOF
 # Make the API call to create the deployment
 RESPONSE=$(curl -s -w "\n%{http_code}" \
     -X POST \
-    -H "Authorization: Bearer $BASILICA_API_TOKEN" \
+    -H "Authorization: Bearer $TPLR_API_TOKEN" \
     -H "Content-Type: application/json" \
     -d "$DEPLOYMENT_JSON" \
-    "$BASILICA_API_URL/deployments")
+    "$TPLR_API_URL/deployments")
 
 HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
 BODY=$(echo "$RESPONSE" | head -n-1)
@@ -200,8 +202,8 @@ ELAPSED=0
 
 while [ $ELAPSED -lt $MAX_WAIT ]; do
     RESPONSE=$(curl -s \
-        -H "Authorization: Bearer $BASILICA_API_TOKEN" \
-        "$BASILICA_API_URL/deployments/$INSTANCE_NAME")
+        -H "Authorization: Bearer $TPLR_API_TOKEN" \
+        "$TPLR_API_URL/deployments/$INSTANCE_NAME")
 
     if [ "$JQ_CMD" = "jq" ]; then
         STATE=$(echo "$RESPONSE" | jq -r '.state // empty')
@@ -265,7 +267,7 @@ echo "Writing file to storage..."
 WRITE_RESPONSE=$(curl -s --max-time 10 \
     -X POST \
     -H "Content-Type: application/json" \
-    -d '{"filename": "hello.txt", "content": "Hello from Basilica storage!"}' \
+    -d '{"filename": "hello.txt", "content": "Hello from Templar storage!"}' \
     "$PUBLIC_URL/storage/write" || echo '{"error": "request failed"}')
 echo "Write response: $WRITE_RESPONSE"
 
@@ -295,8 +297,8 @@ read -p "Delete the deployment? (y/N): " CONFIRM
 if [ "$CONFIRM" = "y" ] || [ "$CONFIRM" = "Y" ]; then
     DELETE_RESPONSE=$(curl -s -w "\n%{http_code}" \
         -X DELETE \
-        -H "Authorization: Bearer $BASILICA_API_TOKEN" \
-        "$BASILICA_API_URL/deployments/$INSTANCE_NAME")
+        -H "Authorization: Bearer $TPLR_API_TOKEN" \
+        "$TPLR_API_URL/deployments/$INSTANCE_NAME")
 
     DELETE_HTTP=$(echo "$DELETE_RESPONSE" | tail -n1)
     DELETE_BODY=$(echo "$DELETE_RESPONSE" | head -n-1)
@@ -310,8 +312,8 @@ else
     echo "Deployment left running at: $PUBLIC_URL"
     echo ""
     echo "To delete later, run:"
-    echo "  curl -X DELETE -H \"Authorization: Bearer \$BASILICA_API_TOKEN\" \\"
-    echo "    \"$BASILICA_API_URL/deployments/$INSTANCE_NAME\""
+    echo "  curl -X DELETE -H \"Authorization: Bearer \$TPLR_API_TOKEN\" \\"
+    echo "    \"$TPLR_API_URL/deployments/$INSTANCE_NAME\""
 fi
 
 echo ""

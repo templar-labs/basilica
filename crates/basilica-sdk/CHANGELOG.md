@@ -7,13 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-24
+
+### Changed
+
+- **The sandbox session offers `tplr.sandbox.v1` and `basilica.sandbox.v1`.**
+  `SandboxSession` sends `tplr.sandbox.v1, basilica.sandbox.v1, bearer.<token>`
+  and accepts a server that selects either name, so it works with servers
+  built before the Templar name. New constants `TPLR_SUBPROTOCOL` and
+  `SUBPROTOCOLS`; `SUBPROTOCOL` keeps its value `basilica.sandbox.v1`.
+- **`BasilicaClient` is now `TemplarClient`.** `basilica_sdk::BasilicaClient`
+  remains as a `#[deprecated]` type alias of the same type, so existing code
+  compiles (with a deprecation warning). The crate name stays `basilica-sdk`.
+- **Login tokens are read from `~/.local/share/tplr`** (`auth::types::get_sdk_data_dir`,
+  shared with the CLI). An existing `~/.local/share/basilica` is moved there on
+  first use and left as a symlink to it (`paths::app_dir`).
+- **Environment variables are `TPLR_*`**, with the `BASILICA_*` names as
+  fallback (`env::var`); `TPLR_API_TOKEN` replaces `BASILICA_API_TOKEN`.
+
 ## [0.37.0] - 2026-12-21
 
-Minor release with the breaking TAO removal and stop-error semantics below.
+Minor release with the breaking crypto deposit removal and stop-error semantics below.
 
 ### Breaking
 
-- **TAO deposits and validator-named items are removed.** See Removed below for
+- **Crypto deposits and validator-named items are removed.** See Removed below for
   the list.
 - **`stop_rental` reports a failed stop.** It used to return `Ok` for every
   answer, so a refused or failed stop looked done while the rental kept
@@ -61,13 +79,13 @@ Minor release with the breaking TAO removal and stop-error semantics below.
 
 ### Removed
 
-- **Breaking: the TAO deposit calls are gone.** TAO deposits are no longer
+- **Breaking: the crypto deposit calls are gone.** Crypto deposits are no longer
   accepted, and the API answers 410 on every `/payments/*` route.
   `BasilicaClient::create_deposit_account`, `get_deposit_account` and
   `list_deposits` are removed, with the types `DepositAccountResponse`,
   `CreateDepositAccountResponse`, `DepositStatus`, `DepositRecord` (and its
   `amount_tao`), `ListDepositsResponse` and `ListDepositsQuery`. Use
-  `create_card_purchase` and `list_card_purchases`. TAO deposit history is no
+  `create_card_purchase` and `list_card_purchases`. Deposit history is no
   longer available through the API, CLI or SDK. Balances are unchanged. To ask
   for a copy of your history, email contact@tplr.ai from the email address on
   your Basilica account.

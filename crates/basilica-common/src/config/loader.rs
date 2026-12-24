@@ -31,7 +31,7 @@ const DEFAULT_ENV_PREFIX: &str = "BASILCA";
 /// * Loaded and validated configuration
 ///
 /// # Configuration Layer Priority (highest to lowest)
-/// 1. Environment variables (BASILCA_*)
+/// 1. Environment variables (`TPLR_*`, then the old `BASILCA_*`)
 /// 2. Configuration file (config.toml or specified path)
 /// 3. Compiled defaults
 ///
@@ -135,11 +135,7 @@ where
         "Loading environment variables with prefix: {}",
         options.env_prefix
     );
-    figment = figment.merge(
-        Env::prefixed(&format!("{}_", options.env_prefix))
-            .split("__") // Use double underscore for nested fields
-            .ignore(&["PATH", "HOME", "USER"]), // Ignore common system vars
-    );
+    figment = merge_env(figment, &options.env_prefix);
 
     // Extract and validate configuration
     let config: T = figment
@@ -176,13 +172,10 @@ where
 
     // Create figment with current config as base (clone to avoid ownership issues)
     let current_config = T::default(); // Use default as base since we can't clone config
-    let figment = Figment::new()
-        .merge(Serialized::defaults(current_config))
-        .merge(
-            Env::prefixed(&format!("{prefix}_"))
-                .split("__")
-                .ignore(&["PATH", "HOME", "USER"]),
-        );
+    let figment = merge_env(
+        Figment::new().merge(Serialized::defaults(current_config)),
+        prefix,
+    );
 
     // Extract updated configuration
     *config = figment
@@ -195,6 +188,26 @@ where
     Ok(())
 }
 
+/// Prefix of the Templar names of the default (`BASILCA_*`) settings.
+const TPLR_ENV_PREFIX: &str = "TPLR";
+
+/// Merge the `{prefix}_*` environment overrides. For the default prefix the
+/// `TPLR_*` names are merged after the `BASILCA_*` ones, so a `TPLR_*` key
+/// wins and the old name stays as the fallback.
+fn merge_env(figment: Figment, prefix: &str) -> Figment {
+    let provider = |prefix: &str| {
+        Env::prefixed(&format!("{prefix}_"))
+            .split("__") // Use double underscore for nested fields
+            .ignore(&["PATH", "HOME", "USER"]) // Ignore common system vars
+    };
+    let figment = figment.merge(provider(prefix));
+    if prefix == DEFAULT_ENV_PREFIX {
+        figment.merge(provider(TPLR_ENV_PREFIX))
+    } else {
+        figment
+    }
+}
+
 /// Determine configuration file path with fallback logic
 fn determine_config_path(
     override_path: Option<PathBuf>,
@@ -204,7 +217,10 @@ fn determine_config_path(
     }
 
     // Check environment variable for config path
-    if let Ok(env_path) = std::env::var("BASILCA_CONFIG_PATH") {
+    // `TPLR_CONFIG_PATH` wins over the old `BASILCA_CONFIG_PATH`.
+    let env_path =
+        std::env::var("TPLR_CONFIG_PATH").or_else(|_| std::env::var("BASILCA_CONFIG_PATH"));
+    if let Ok(env_path) = env_path {
         let path = PathBuf::from(env_path);
         debug!("Using config path from environment: {}", path.display());
         return Ok(Some(path));
@@ -308,9 +324,10 @@ pub fn get_config_metadata<T>() -> Result<Vec<String>, ConfigurationError>
 where
     T: Default + DeserializeOwned + serde::Serialize,
 {
-    let figment = Figment::new()
-        .merge(Serialized::defaults(T::default()))
-        .merge(Env::prefixed(&format!("{DEFAULT_ENV_PREFIX}_")).split("__"));
+    let figment = merge_env(
+        Figment::new().merge(Serialized::defaults(T::default())),
+        DEFAULT_ENV_PREFIX,
+    );
 
     let metadata = figment.metadata().map(|meta| format!("{meta:?}")).collect();
 
@@ -467,6 +484,34 @@ mod tests {
 
         let non_existent = PathBuf::from("/non/existent.toml");
         assert!(validate_config_file(&non_existent).is_err());
+    }
+
+    #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
+    struct TplrProbeConfig {
+        pub tplr_loader_probe: Option<String>,
+        pub tplr_loader_probe_old: Option<String>,
+    }
+
+    #[test]
+    fn test_tplr_env_wins_over_default_prefix() {
+        // Field names unique to this test, so parallel tests never see them.
+        env::set_var("BASILCA_TPLR_LOADER_PROBE", "old");
+        env::set_var("TPLR_TPLR_LOADER_PROBE", "new");
+        env::set_var("BASILCA_TPLR_LOADER_PROBE_OLD", "old-only");
+        env::remove_var("TPLR_TPLR_LOADER_PROBE_OLD");
+
+        let config: TplrProbeConfig = load_config().unwrap();
+        let mut overridden = TplrProbeConfig::default();
+        apply_env_overrides(&mut overridden, DEFAULT_ENV_PREFIX).unwrap();
+
+        env::remove_var("BASILCA_TPLR_LOADER_PROBE");
+        env::remove_var("TPLR_TPLR_LOADER_PROBE");
+        env::remove_var("BASILCA_TPLR_LOADER_PROBE_OLD");
+
+        for c in [config, overridden] {
+            assert_eq!(c.tplr_loader_probe.as_deref(), Some("new"));
+            assert_eq!(c.tplr_loader_probe_old.as_deref(), Some("old-only"));
+        }
     }
 
     #[test]

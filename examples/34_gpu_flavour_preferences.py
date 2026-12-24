@@ -3,12 +3,12 @@
 Query GPU offerings with flavour filters (interconnect, region, spot).
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 34_gpu_flavour_preferences.py
 """
-from basilica import BasilicaClient, GpuPriceQuery
+from tplr import TemplarClient, GpuPriceQuery
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # SXM interconnect in the US
 gpus = client.list_secure_cloud_gpus(

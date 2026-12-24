@@ -171,9 +171,7 @@ pub async fn handle_test_auth(config: &CliConfig) -> Result<(), CliError> {
         .retrieve_tokens()
         .await
         .map_err(|e| eyre!(format!("Failed to retrieve tokens: {}", e)))?
-        .ok_or_else(|| {
-            eyre!("No authentication tokens found. Please run 'basilica login' first")
-        })?;
+        .ok_or_else(|| eyre!("No authentication tokens found. Please run 'tplr login' first"))?;
 
     // Show current token status
     println!("Current token status:");
@@ -250,7 +248,7 @@ pub async fn handle_test_auth(config: &CliConfig) -> Result<(), CliError> {
     let tokens = token_store
         .retrieve_tokens()
         .await?
-        .ok_or_else(|| eyre!("No authentication token found. Please run 'basilica login' first"))?;
+        .ok_or_else(|| eyre!("No authentication token found. Please run 'tplr login' first"))?;
     let token = tokens.access_token;
 
     let response = http_client
@@ -415,7 +413,7 @@ pub async fn handle_test_auth(config: &CliConfig) -> Result<(), CliError> {
         println!("\n🎉 All authentication tests passed successfully!");
     } else if status.as_u16() == 401 {
         println!("Token is invalid or expired");
-        println!("\nPlease run 'basilica login' to get a new token");
+        println!("\nPlease run 'tplr login' to get a new token");
         return Err(eyre!("Invalid or expired token").into());
     } else if status.as_u16() == 429 {
         println!("Rate limited (max 5 requests per minute)");
@@ -434,9 +432,9 @@ pub async fn handle_test_auth(config: &CliConfig) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Test API authentication by making a request to your Basilica API
+/// Test API authentication by making a request to your Templar API
 pub async fn handle_test_api_auth(config: &CliConfig) -> Result<(), CliError> {
-    println!("Testing Basilica API authentication...\n");
+    println!("Testing Templar API authentication...\n");
 
     // Create authenticated client
     let client = create_authenticated_client(config).await?;
@@ -444,16 +442,16 @@ pub async fn handle_test_api_auth(config: &CliConfig) -> Result<(), CliError> {
     // Try to call the health endpoint
     match client.health_check().await {
         Ok(health) => {
-            println!("Successfully connected to Basilica API");
+            println!("Successfully connected to Templar API");
             println!("  Status: {}", health.status);
             println!("  Version: {}", health.version);
             println!("  Timestamp: {}", health.timestamp);
         }
         Err(e) => {
-            println!("Failed to connect to Basilica API");
+            println!("Failed to connect to Templar API");
             println!("  Error: {}", e);
             println!("  Note: Health endpoint requires full authentication");
-            println!("  Run 'basilica login' to authenticate if you haven't already");
+            println!("  Run 'tplr login' to authenticate if you haven't already");
             return Err(eyre!(format!("API connection failed: {}", e)).into());
         }
     }

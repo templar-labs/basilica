@@ -12,9 +12,8 @@ pub enum Interactivity {
 }
 
 pub fn current() -> Interactivity {
-    let env_forces_non_interactive = std::env::var("BASILICA_NON_INTERACTIVE")
-        .map(|v| !v.is_empty())
-        .unwrap_or(false);
+    // TPLR_NON_INTERACTIVE, else the legacy BASILICA_NON_INTERACTIVE.
+    let env_forces_non_interactive = basilica_sdk::env::is_set("TPLR_NON_INTERACTIVE");
     if !std::io::stdin().is_terminal() || env_forces_non_interactive {
         Interactivity::NonInteractive
     } else {
@@ -126,7 +125,7 @@ mod tests {
     use crate::error::CliError;
     use serial_test::serial;
 
-    /// RAII guard: sets `BASILICA_NON_INTERACTIVE` for the duration of the test
+    /// RAII guard: sets `TPLR_NON_INTERACTIVE` for the duration of the test
     /// and restores the previous value on drop so neighboring tests aren't affected.
     struct NonInteractiveEnv {
         previous: Option<std::ffi::OsString>,
@@ -134,8 +133,8 @@ mod tests {
 
     impl NonInteractiveEnv {
         fn set() -> Self {
-            let previous = std::env::var_os("BASILICA_NON_INTERACTIVE");
-            std::env::set_var("BASILICA_NON_INTERACTIVE", "1");
+            let previous = std::env::var_os("TPLR_NON_INTERACTIVE");
+            std::env::set_var("TPLR_NON_INTERACTIVE", "1");
             Self { previous }
         }
     }
@@ -143,8 +142,8 @@ mod tests {
     impl Drop for NonInteractiveEnv {
         fn drop(&mut self) {
             match &self.previous {
-                Some(v) => std::env::set_var("BASILICA_NON_INTERACTIVE", v),
-                None => std::env::remove_var("BASILICA_NON_INTERACTIVE"),
+                Some(v) => std::env::set_var("TPLR_NON_INTERACTIVE", v),
+                None => std::env::remove_var("TPLR_NON_INTERACTIVE"),
             }
         }
     }

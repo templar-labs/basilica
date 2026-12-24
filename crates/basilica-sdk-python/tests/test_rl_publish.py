@@ -1,4 +1,4 @@
-"""Publisher-flow tests (basilica.publisher, #1666): the trainer-side
+"""Publisher-flow tests (tplr.publisher, #1666): the trainer-side
 publish loop against a FAKE core and a stubbed uploader — no network, no
 compiled extension. What's under test is the handle's own contract:
 manifest composition, anchor cadence, and the H1 rollback invariant (a
@@ -15,7 +15,7 @@ pytest.importorskip("xxhash")
 pytest.importorskip("zstandard")
 pytest.importorskip("safetensors")
 
-from basilica.publisher import (  # noqa: E402
+from tplr.publisher import (  # noqa: E402
     NonFiniteWeights,
     PolicyStorage,
     PublishError,
@@ -639,7 +639,7 @@ def test_unsettled_register_failure_keeps_the_uploaded_artifact(handle, monkeypa
     handle.publish_anchor(_state(1.0).items(), revision="step-0000")
     deleted = []
     monkeypatch.setattr(handle, "_delete_orphan", deleted.append)
-    monkeypatch.setattr("basilica.publisher.time.sleep", lambda _: None)
+    monkeypatch.setattr("tplr.publisher.time.sleep", lambda _: None)
 
     def unsettled_register(*a, **k):
         raise exc
@@ -654,7 +654,7 @@ def test_unsettled_register_failure_keeps_the_uploaded_artifact(handle, monkeypa
 def test_register_retries_409_conflict_without_reuploading(handle, monkeypatch):
     # Finding F3: a 409 optimistic-concurrency conflict from concurrent status
     # writes retries the POST inside _register without re-uploading or deleting.
-    monkeypatch.setattr("basilica.publisher.time.sleep", lambda _: None)
+    monkeypatch.setattr("tplr.publisher.time.sleep", lambda _: None)
     deleted = []
     monkeypatch.setattr(handle, "_delete_orphan", deleted.append)
     upload_calls = []
@@ -714,17 +714,17 @@ def test_step_numbers_do_not_drift_on_failed_publishes(handle, monkeypatch):
 
 
 def test_wait_until_active_fails_fast_on_unknown_state(handle):
-    from basilica.exceptions import BasilicaError
+    from tplr.exceptions import TemplarError
 
     handle._test_core.revision_states["weird"] = [{"state": "Quarantined"}]
-    with pytest.raises(BasilicaError, match="unrecognized state 'Quarantined'"):
+    with pytest.raises(TemplarError, match="unrecognized state 'Quarantined'"):
         handle.wait_until_active("weird", poll_interval=0.01)
 
 
 def test_create_policy_validates_credential_exclusivity_client_side():
     # LOW (#1666 review): the exactly-one credential contract fails fast,
     # before any server round-trip — the core is never touched.
-    from basilica.rl import RlNamespace
+    from tplr.rl import RlNamespace
 
     ns = RlNamespace(object())  # any core attribute access would explode
     common = dict(
@@ -760,7 +760,7 @@ def test_s3_client_disables_default_checksums_for_r2_compat(handle, monkeypatch)
             captured["kwargs"] = kwargs
             return object()
 
-    monkeypatch.setattr("basilica.publisher._boto3", lambda: _FakeBoto3())
+    monkeypatch.setattr("tplr.publisher._boto3", lambda: _FakeBoto3())
     handle._s3 = None  # force a rebuild through the fake
     handle._s3_client()
 
@@ -793,10 +793,10 @@ def _real_handle(store):
 
 def _multipart_env(monkeypatch, part=4):
     """Tiny parts, one worker, no real sleeping."""
-    from basilica import publisher
+    from tplr import publisher
 
     monkeypatch.setattr(publisher, "UPLOAD_PART_SIZE", part)
-    monkeypatch.setenv("BASILICA_UPLOAD_CONCURRENCY", "1")
+    monkeypatch.setenv("TPLR_UPLOAD_CONCURRENCY", "1")
     monkeypatch.setattr(publisher.time, "sleep", lambda s: None)
 
 
@@ -804,8 +804,8 @@ def _multipart_env(monkeypatch, part=4):
 def test_upload_uses_large_parts(tmp_path, monkeypatch):
     from _fake_s3 import FakeStore
 
-    from basilica import _multipart
-    from basilica.publisher import UPLOAD_PART_SIZE
+    from tplr import _multipart
+    from tplr.publisher import UPLOAD_PART_SIZE
 
     assert UPLOAD_PART_SIZE == 64 * 2**20
     # a 61 GB anchor keeps 64 MiB parts (about 900 of them)
@@ -853,8 +853,8 @@ def test_no_such_upload_still_raises_unless_the_object_landed(tmp_path, monkeypa
     from _fake_s3 import FakeStore, client_error
 
     _multipart_env(monkeypatch)
-    # an upload that vanished is started again at most BASILICA_UPLOAD_RESTARTS times
-    monkeypatch.setenv("BASILICA_UPLOAD_RESTARTS", "0")
+    # an upload that vanished is started again at most TPLR_UPLOAD_RESTARTS times
+    monkeypatch.setenv("TPLR_UPLOAD_RESTARTS", "0")
     f = tmp_path / "anchor.safetensors"
     f.write_bytes(b"x" * 10)
     store = FakeStore()
@@ -890,7 +890,7 @@ def test_other_upload_errors_are_not_masked(tmp_path, monkeypatch):
 
 @needs_boto3
 def test_client_read_timeout_covers_slow_completions():
-    from basilica.publisher import UPLOAD_READ_TIMEOUT_S
+    from tplr.publisher import UPLOAD_READ_TIMEOUT_S
 
     h = RlPolicyHandle(
         FakeCore(),
@@ -927,9 +927,9 @@ def torch_threads():
 @pytest.mark.parametrize("env, want", [(None, 1), ("2", 2), ("0", 3)])
 def test_encode_pins_torch_threads_and_restores_them(handle, monkeypatch, torch_threads, env, want):
     if env is None:
-        monkeypatch.delenv("BASILICA_PUBLISH_ENCODE_THREADS", raising=False)
+        monkeypatch.delenv("TPLR_PUBLISH_ENCODE_THREADS", raising=False)
     else:
-        monkeypatch.setenv("BASILICA_PUBLISH_ENCODE_THREADS", env)
+        monkeypatch.setenv("TPLR_PUBLISH_ENCODE_THREADS", env)
     handle.publish_anchor(_state(1.0).items(), revision="step-0000")
     seen = []
     handle.publish(_threads_seen(_state(1.25).items(), seen), revision="step-0001")
@@ -951,7 +951,7 @@ def test_torch_threads_are_restored_when_encode_raises(handle, torch_threads):
 
 
 def test_overlapping_thread_scopes_restore_the_outer_value(torch_threads):
-    from basilica.publisher import _torch_threads
+    from tplr.publisher import _torch_threads
 
     with _torch_threads(1):
         with _torch_threads(2):
@@ -966,8 +966,8 @@ def test_overlapping_thread_scopes_restore_the_outer_value(torch_threads):
 def _publish_chain(monkeypatch, threads, workers):
     """Anchor + two patches on a fresh handle; (patch sha256s, state digests)."""
     for env, value in (
-        ("BASILICA_PUBLISH_ENCODE_THREADS", threads),
-        ("BASILICA_PUBLISH_ENCODE_WORKERS", workers),
+        ("TPLR_PUBLISH_ENCODE_THREADS", threads),
+        ("TPLR_PUBLISH_ENCODE_WORKERS", workers),
     ):
         if value is None:
             monkeypatch.delenv(env, raising=False)
@@ -999,7 +999,7 @@ def _publish_chain(monkeypatch, threads, workers):
     [(None, None), ("1", "1"), ("2", "3"), ("1", "8")],
 )
 def test_encode_knobs_do_not_change_patch_bytes(monkeypatch, threads, workers):
-    from basilica._pulse import codec
+    from tplr._pulse import codec
 
     # Reference: serial encode with torch's thread count left alone.
     want = _publish_chain(monkeypatch, "0", "1")
@@ -1021,14 +1021,14 @@ def test_encode_knobs_do_not_change_patch_bytes(monkeypatch, threads, workers):
     ],
 )
 def test_encode_threads_knob_parsing(monkeypatch, raw, want, warns):
-    from basilica.publisher import _encode_threads
+    from tplr.publisher import _encode_threads
 
     if raw is None:
-        monkeypatch.delenv("BASILICA_PUBLISH_ENCODE_THREADS", raising=False)
+        monkeypatch.delenv("TPLR_PUBLISH_ENCODE_THREADS", raising=False)
     else:
-        monkeypatch.setenv("BASILICA_PUBLISH_ENCODE_THREADS", raw)
+        monkeypatch.setenv("TPLR_PUBLISH_ENCODE_THREADS", raw)
     if warns:
-        with pytest.warns(RuntimeWarning, match="BASILICA_PUBLISH_ENCODE_THREADS"):
+        with pytest.warns(RuntimeWarning, match="TPLR_PUBLISH_ENCODE_THREADS"):
             assert _encode_threads() == want
     else:
         assert _encode_threads() == want
@@ -1039,14 +1039,14 @@ def test_encode_threads_knob_parsing(monkeypatch, raw, want, warns):
     [(None, 4, False), ("1", 1, False), ("16", 16, False), ("0", 4, True), ("x", 4, True)],
 )
 def test_encode_workers_knob_parsing(monkeypatch, raw, want, warns):
-    from basilica.publisher import _encode_workers
+    from tplr.publisher import _encode_workers
 
     if raw is None:
-        monkeypatch.delenv("BASILICA_PUBLISH_ENCODE_WORKERS", raising=False)
+        monkeypatch.delenv("TPLR_PUBLISH_ENCODE_WORKERS", raising=False)
     else:
-        monkeypatch.setenv("BASILICA_PUBLISH_ENCODE_WORKERS", raw)
+        monkeypatch.setenv("TPLR_PUBLISH_ENCODE_WORKERS", raw)
     if warns:
-        with pytest.warns(RuntimeWarning, match="BASILICA_PUBLISH_ENCODE_WORKERS"):
+        with pytest.warns(RuntimeWarning, match="TPLR_PUBLISH_ENCODE_WORKERS"):
             assert _encode_workers() == want
     else:
         assert _encode_workers() == want
@@ -1054,11 +1054,11 @@ def test_encode_workers_knob_parsing(monkeypatch, raw, want, warns):
 
 @pytest.mark.parametrize("version", [2, 3])
 def test_patch_format_knob_emits_v2_and_v3_with_the_same_digests(monkeypatch, version):
-    from basilica._pulse import codec
+    from tplr._pulse import codec
 
-    monkeypatch.setenv("BASILICA_PUBLISH_PATCH_FORMAT", "1")
+    monkeypatch.setenv("TPLR_PUBLISH_PATCH_FORMAT", "1")
     v1_patches, v1_digests = _publish_chain(monkeypatch, None, None)
-    monkeypatch.setenv("BASILICA_PUBLISH_PATCH_FORMAT", str(version))
+    monkeypatch.setenv("TPLR_PUBLISH_PATCH_FORMAT", str(version))
     seen = []
     real_build = codec.build_patch
 
@@ -1087,14 +1087,14 @@ def test_patch_format_knob_emits_v2_and_v3_with_the_same_digests(monkeypatch, ve
     ],
 )
 def test_patch_format_knob_parsing(monkeypatch, raw, want, warns):
-    from basilica.publisher import _patch_format
+    from tplr.publisher import _patch_format
 
     if raw is None:
-        monkeypatch.delenv("BASILICA_PUBLISH_PATCH_FORMAT", raising=False)
+        monkeypatch.delenv("TPLR_PUBLISH_PATCH_FORMAT", raising=False)
     else:
-        monkeypatch.setenv("BASILICA_PUBLISH_PATCH_FORMAT", raw)
+        monkeypatch.setenv("TPLR_PUBLISH_PATCH_FORMAT", raw)
     if warns:
-        with pytest.warns(RuntimeWarning, match="BASILICA_PUBLISH_PATCH_FORMAT"):
+        with pytest.warns(RuntimeWarning, match="TPLR_PUBLISH_PATCH_FORMAT"):
             assert _patch_format() == want
     else:
         assert _patch_format() == want
@@ -1102,9 +1102,9 @@ def test_patch_format_knob_parsing(monkeypatch, raw, want, warns):
 
 def test_publish_emits_format_v3_by_default(monkeypatch):
     """Platform session images decode v3 from rl-session v0.11.0-12, so an
-    unset knob publishes v3; BASILICA_PUBLISH_PATCH_FORMAT=1 is the opt-out
+    unset knob publishes v3; TPLR_PUBLISH_PATCH_FORMAT=1 is the opt-out
     for fleets on older images."""
-    from basilica._pulse import codec
+    from tplr._pulse import codec
 
     seen = []
     real_build = codec.build_patch
@@ -1114,11 +1114,11 @@ def test_publish_emits_format_v3_by_default(monkeypatch):
         return real_build(**kw)
 
     monkeypatch.setattr(codec, "build_patch", spy)
-    monkeypatch.delenv("BASILICA_PUBLISH_PATCH_FORMAT", raising=False)
+    monkeypatch.delenv("TPLR_PUBLISH_PATCH_FORMAT", raising=False)
     _publish_chain(monkeypatch, None, None)
     assert seen == [3, 3]
     seen.clear()
-    monkeypatch.setenv("BASILICA_PUBLISH_PATCH_FORMAT", "1")
+    monkeypatch.setenv("TPLR_PUBLISH_PATCH_FORMAT", "1")
     _publish_chain(monkeypatch, None, None)
     assert seen == [1, 1]
 
@@ -1127,7 +1127,7 @@ def test_wait_until_active_polls_every_second_then_backs_off(handle, monkeypatch
     """A patch goes Active in about 10 to 15 s, so the default reads the
     revision every second for the first minute, then every 5 s so a long
     anchor wait is read less often. An explicit poll_interval is used as is."""
-    import basilica.publisher as pub
+    import tplr.publisher as pub
 
     now = [0.0]
     slept = []
@@ -1151,7 +1151,7 @@ def test_wait_until_active_polls_every_second_then_backs_off(handle, monkeypatch
 
 
 def test_poll_wait_never_reads_faster_than_half_a_second_by_default():
-    from basilica.publisher import _poll_wait
+    from tplr.publisher import _poll_wait
 
     assert _poll_wait(None, 0.0) == 1.0
     assert _poll_wait(None, 59.9) == 1.0

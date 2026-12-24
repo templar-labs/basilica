@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Deploy Tau agent on Basilica.
+Deploy Tau agent on Templar.
 
 Usage:
     export TAU_BOT_TOKEN="your-telegram-token"
@@ -11,8 +11,8 @@ Usage:
 import os
 import sys
 
-from basilica import (
-    BasilicaClient,
+from tplr import (
+    TemplarClient,
     Deployment,
     HealthCheckConfig,
     PersistentStorageSpec,
@@ -37,7 +37,7 @@ env = {
 if chat_model:
     env["TAU_CHAT_MODEL"] = chat_model
 
-client = BasilicaClient()
+client = TemplarClient()
 
 health_probe = ProbeConfig(
     path="/health",

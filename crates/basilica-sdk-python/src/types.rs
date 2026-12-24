@@ -1,4 +1,4 @@
-//! Python type exposures for Basilica SDK responses
+//! Python type exposures for Templar SDK responses
 //!
 //! This module provides PyO3 bindings for response types, enabling
 //! direct attribute access with full IDE autocomplete support.

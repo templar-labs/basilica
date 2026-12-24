@@ -1,4 +1,4 @@
-//! Error types for the Basilica CLI
+//! Error types for the Templar CLI
 
 use color_eyre::eyre::Report;
 use std::path::PathBuf;

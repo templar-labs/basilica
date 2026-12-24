@@ -1,11 +1,26 @@
 # Python SDK Release Checklist
 
-Quick reference for releasing new versions of the Basilica Python SDK to PyPI.
+Quick reference for releasing new versions of the Templar Python SDK to PyPI.
+
+One tag releases two PyPI projects at the same version, in this order:
+
+1. **`tplr-sdk`**: the SDK (maturin wheels + sdist). Import name `tplr`; the
+   wheel also ships `basilica.py`, the deprecated `basilica` import alias.
+2. **`basilica-sdk`**: transition metapackage built from `compat/`. It ships no
+   modules and depends on `tplr-sdk==<same version>`; it is published only after
+   `tplr-sdk` succeeds.
+
+`bump-version.sh` keeps `pyproject.toml`, `Cargo.toml` and `compat/pyproject.toml`
+(version and `tplr-sdk==` pins) in lockstep; `check-version-lockstep.py` verifies
+it in CI, in the release workflow (against the tag) and in
+`tests/test_compat_metapackage.py`.
 
 ## Pre-Release Setup (First Time Only)
 
 - [ ] PyPI account created with 2FA enabled
-- [ ] Trusted publisher configured on PyPI (see PYPI_SETUP_GUIDE.md)
+- [ ] Trusted publisher configured on PyPI for **both** projects, `tplr-sdk` and
+      `basilica-sdk`: repository `templar-labs/basilica`, workflow
+      `release-python-sdk.yml`, environment `pypi`
 - [ ] GitHub `pypi` environment created
 - [ ] TestPyPI tested (optional but recommended)
 
@@ -16,8 +31,9 @@ Quick reference for releasing new versions of the Basilica Python SDK to PyPI.
 ```bash
 cd crates/basilica-sdk-python
 
-# Bump version
+# Bump version (tplr-sdk, crate and basilica-sdk metapackage in lockstep)
 ./bump-version.sh X.Y.Z
+uv lock
 
 # Update CHANGELOG.md with release notes
 # Add new version section with date and changes
@@ -29,11 +45,15 @@ cd crates/basilica-sdk-python
 # Build package
 maturin build --release
 
-# Install locally
-pip install target/wheels/basilica_sdk-*.whl
+# Build the transition metapackage
+uv build compat --out-dir target/wheels
 
-# Test import
-python -c "import basilica; print(basilica.DEFAULT_API_URL)"
+# Install locally (the metapackage pulls tplr-sdk from the local wheels)
+pip install --find-links target/wheels basilica-sdk==X.Y.Z
+
+# Test import (new name, and the deprecated alias)
+python -c "import tplr; print(tplr.DEFAULT_API_URL)"
+python -W ignore -c "import basilica, tplr; assert basilica is tplr"
 
 # Run examples (if applicable)
 cd examples
@@ -41,7 +61,7 @@ python quickstart.py  # with test credentials
 cd ..
 
 # Uninstall
-pip uninstall basilica-sdk -y
+pip uninstall basilica-sdk tplr-sdk -y
 ```
 
 ### 3. Commit and Review
@@ -77,7 +97,8 @@ git push origin basilica-sdk-python-vX.Y.Z
 
 - [ ] Go to GitHub Actions tab
 - [ ] Watch "Release Python SDK" workflow
-- [ ] All jobs pass (build-wheels-*, build-sdist, publish-to-pypi)
+- [ ] All jobs pass (build-wheels-*, build-sdist, build-compat, publish-to-pypi
+      (tplr-sdk), publish-basilica-sdk)
 - [ ] GitHub release created automatically
 
 ### 6. Verify Publication
@@ -86,13 +107,17 @@ git push origin basilica-sdk-python-vX.Y.Z
 # Wait 2-3 minutes for PyPI propagation
 
 # Install from PyPI
-pip install basilica-sdk==X.Y.Z
+pip install tplr-sdk==X.Y.Z
 
 # Verify import and basic functionality
-python -c "import basilica; client = basilica.BasilicaClient('https://api.basilica.ai')"
+python -c "import tplr; client = tplr.TemplarClient('https://api.basilica.ai')"
+
+# The transition package resolves to the same tplr-sdk
+pip install basilica-sdk==X.Y.Z && pip show basilica-sdk | grep Requires
 
 # Check all platforms available
-# Visit: https://pypi.org/project/basilica-sdk/X.Y.Z/
+# Visit: https://pypi.org/project/tplr-sdk/X.Y.Z/
+# and    https://pypi.org/project/basilica-sdk/X.Y.Z/
 ```
 
 ### 7. Post-Release
@@ -134,7 +159,8 @@ If a release has critical issues:
 
 ### 1. Yank Bad Version on PyPI
 
-1. Go to https://pypi.org/project/basilica-sdk/
+1. Go to https://pypi.org/project/tplr-sdk/ (and yank the same version of
+   https://pypi.org/project/basilica-sdk/, which pins it)
 2. Navigate to the bad version
 3. Click "Options" → "Yank release"
 4. Provide reason for yanking
@@ -192,11 +218,12 @@ git push origin basilica-sdk-python-vX.Y.Z
 
 ### Version Mismatch
 
-If pyproject.toml and Cargo.toml versions don't match:
+If pyproject.toml, Cargo.toml and compat/pyproject.toml versions (or the
+metapackage's `tplr-sdk==` pins) don't match:
 
 ```bash
-# Use bump-version.sh to sync both
-./bump-version.sh X.Y.Z
+./check-version-lockstep.py   # shows what drifted
+./bump-version.sh X.Y.Z       # syncs all of them
 ```
 
 ## Version Numbering Guide
@@ -231,4 +258,4 @@ Recommended release cadence:
 
 For questions about the release process:
 - GitHub Issues: https://github.com/templar-labs/basilica/issues
-- Team: team@basilica.ai
+- Team: info@tplr.ai

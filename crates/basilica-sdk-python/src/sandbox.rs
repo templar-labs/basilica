@@ -4,7 +4,7 @@
 //! runtime and returns a [`NativeTask`] at once. When the task finishes it
 //! calls the Python `callback(ok, value)` once: `ok=True` with the result, or
 //! `ok=False` with an error tuple `(kind, code, status, message, retryable,
-//! request_id)`. `basilica.sandbox` turns that into an awaitable (resolved
+//! request_id)`. `tplr.sandbox` turns that into an awaitable (resolved
 //! with `loop.call_soon_threadsafe`) or a blocking call, so an asyncio
 //! program can run hundreds of sandbox ops without tying up executor
 //! threads. Aborting the task (`NativeTask.abort`) drops the operation; an
@@ -25,7 +25,7 @@ use basilica_sdk::sandbox::{
     ExecOp, SandboxError, SandboxSession, SandboxToken, SessionOptions, Signal, TokenScope,
     WireErrorCode,
 };
-use basilica_sdk::{ApiError, BasilicaClient as RustClient, SandboxErrorCode};
+use basilica_sdk::{ApiError, SandboxErrorCode, TemplarClient as RustClient};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
@@ -189,7 +189,7 @@ type NativeResult<T> = Result<T, NativeError>;
 type Convert<T> = fn(Python<'_>, T) -> PyResult<Py<PyAny>>;
 
 /// A running native operation.
-#[pyclass(module = "basilica._basilica", frozen)]
+#[pyclass(module = "tplr._basilica", frozen)]
 pub struct NativeTask {
     handle: AbortHandle,
 }
@@ -290,7 +290,7 @@ fn duration(what: &str, seconds: f64) -> PyResult<Duration> {
 }
 
 /// A data-plane token. `repr()` never shows the secret; `reveal()` does.
-#[pyclass(module = "basilica._basilica", name = "SandboxToken", frozen)]
+#[pyclass(module = "tplr._basilica", name = "SandboxToken", frozen)]
 pub struct PySandboxToken {
     token: SandboxToken,
     host: String,
@@ -329,8 +329,8 @@ impl PySandboxToken {
     }
 }
 
-/// Control-plane calls and session setup (`BasilicaClient._sandboxes()`).
-#[pyclass(module = "basilica._basilica", frozen)]
+/// Control-plane calls and session setup (`TemplarClient._sandboxes()`).
+#[pyclass(module = "tplr._basilica", frozen)]
 pub struct NativeSandboxes {
     client: Arc<RustClient>,
     runtime: Arc<SharedRuntime>,
@@ -547,7 +547,7 @@ impl NativeSandboxes {
 }
 
 /// An open data-plane session.
-#[pyclass(module = "basilica._basilica", frozen)]
+#[pyclass(module = "tplr._basilica", frozen)]
 pub struct NativeSession {
     inner: Arc<SandboxSession>,
     runtime: Arc<SharedRuntime>,
@@ -777,7 +777,7 @@ impl NativeSession {
 /// A running exec. Events are read one at a time with `next_event`;
 /// control calls (stdin, signal, cancel) may run concurrently with it.
 /// Dropping an unfinished exec cancels the remote process.
-#[pyclass(module = "basilica._basilica", frozen)]
+#[pyclass(module = "tplr._basilica", frozen)]
 pub struct NativeExec {
     id: String,
     timeout_s: u32,

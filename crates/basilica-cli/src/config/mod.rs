@@ -1,4 +1,4 @@
-//! Configuration management for the Basilica CLI
+//! Configuration management for the Templar CLI
 
 use basilica_common::config::loader;
 use color_eyre::eyre::{eyre, WrapErr};
@@ -28,12 +28,12 @@ pub struct CliConfig {
 }
 
 /// Sandbox configuration (beta; the command is enabled by the
-/// `BASILICA_EXPERIMENTAL_SANDBOX` environment variable).
+/// `TPLR_EXPERIMENTAL_SANDBOX` environment variable).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SandboxConfig {
     /// Data-plane domain of this deployment's sandboxes, for example
     /// `sandbox.example.com`. The CLI sends a sandbox token only to
-    /// `<sandbox id>.<domain>`. `BASILICA_SANDBOX_DOMAIN` overrides it.
+    /// `<sandbox id>.<domain>`. `TPLR_SANDBOX_DOMAIN` overrides it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
 }
@@ -41,7 +41,7 @@ pub struct SandboxConfig {
 /// API configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiConfig {
-    /// Base URL for the Basilica API
+    /// Base URL for the Templar API
     pub base_url: String,
 
     /// Request timeout in seconds
@@ -150,7 +150,7 @@ pub fn create_auth_config_with_port(port: u16) -> crate::auth::types::AuthConfig
         ))
         .collect(),
         // Always show the login page. Auth0 keeps its browser session after an
-        // Action refuses the user and after `basilica logout`, so without this a
+        // Action refuses the user and after `tplr logout`, so without this a
         // new login silently reuses that account: a refused user could never
         // reach the page again, and nobody could switch accounts.
         additional_params: std::collections::HashMap::from([(
@@ -161,7 +161,7 @@ pub fn create_auth_config_with_port(port: u16) -> crate::auth::types::AuthConfig
 }
 
 /// Login scopes for the sandbox beta. Requested only while
-/// `BASILICA_EXPERIMENTAL_SANDBOX` is set, so ordinary logins are unchanged
+/// `TPLR_EXPERIMENTAL_SANDBOX` is set, so ordinary logins are unchanged
 /// until the beta ends; a beta user logs in again with the flag set.
 fn sandbox_login_scopes() -> Vec<String> {
     if crate::cli::handlers::sandbox::sandbox_enabled() {
@@ -255,20 +255,23 @@ impl CliConfig {
         map
     }
 
-    /// Get configuration directory
+    /// Get configuration directory (`~/.config/tplr`; a pre-rename
+    /// `~/.config/basilica` is moved there on first use, see
+    /// [`basilica_sdk::paths::app_dir`]).
     pub fn config_dir() -> Result<PathBuf, CliError> {
         let strategy = choose_base_strategy().map_err(|e| -> crate::error::CliError {
             eyre!("Failed to determine base directories: {}", e).into()
         })?;
-        Ok(strategy.config_dir().join("basilica"))
+        Ok(basilica_sdk::paths::app_dir(&strategy.config_dir()))
     }
 
-    /// Get data directory
+    /// Get data directory, where login tokens live (`~/.local/share/tplr`; a
+    /// pre-rename `~/.local/share/basilica` is moved there on first use).
     pub fn data_dir() -> Result<PathBuf, CliError> {
         let strategy = choose_base_strategy().map_err(|e| -> crate::error::CliError {
             eyre!("Failed to determine base directories: {}", e).into()
         })?;
-        Ok(strategy.data_dir().join("basilica"))
+        Ok(basilica_sdk::paths::app_dir(&strategy.data_dir()))
     }
 
     /// Get cache file path

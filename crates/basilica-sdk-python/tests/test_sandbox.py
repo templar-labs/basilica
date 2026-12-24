@@ -1,4 +1,4 @@
-"""basilica.sandbox front-end tests against a fake native core.
+"""tplr.sandbox front-end tests against a fake native core.
 
 The fake mirrors the compiled core's contract: every method takes a
 ``callback(ok, value)`` that is invoked once from ANOTHER thread (the core
@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from basilica.exceptions import (
+from tplr.exceptions import (
     AuthenticationError,
     AuthorizationError,
     InsufficientBalanceError,
@@ -28,7 +28,7 @@ from basilica.exceptions import (
     SandboxTimeout,
     ValidationError,
 )
-from basilica.sandbox import (
+from tplr.sandbox import (
     MAX_EXEC_TIMEOUT_SECONDS,
     ExecResult,
     FileInfo,
@@ -237,7 +237,7 @@ def test_error_default_codes_and_distinct_token_expired():
 
 
 def test_run_result_preserves_effective_timeout_s():
-    from basilica.sandbox import _run_result
+    from tplr.sandbox import _run_result
 
     exited_json = json.dumps({"code": 0, "timed_out": False, "truncated": False, "duration_ms": 12})
     res = _run_result((b"out", b"", b"out", exited_json, 930))
@@ -260,14 +260,14 @@ def test_errors_raise_from_async_and_sync(core):
 
 
 def test_connect_requires_a_domain(core, monkeypatch):
-    monkeypatch.delenv("BASILICA_SANDBOX_DOMAIN", raising=False)
+    monkeypatch.delenv("TPLR_SANDBOX_DOMAIN", raising=False)
     with pytest.raises(ValidationError):
         run(Sandboxes(core).connect(SB))
     assert core.calls == []
 
     session = FakeSession()
     core.answers["connect"] = [(True, session)]
-    monkeypatch.setenv("BASILICA_SANDBOX_DOMAIN", "sandbox.example.com")
+    monkeypatch.setenv("TPLR_SANDBOX_DOMAIN", "sandbox.example.com")
     opened = run(Sandboxes(core).connect(SB, scopes=["exec"], keepalive_interval=5))
     name, (sid, domain, kwargs) = core.calls[0]
     assert (name, sid, domain) == ("connect", SB, "sandbox.example.com")
@@ -447,7 +447,7 @@ def test_a_failed_wait_names_the_created_sandbox(core, blocking):
 
 
 def test_signal_validation():
-    from basilica.sandbox import _ExecOps
+    from tplr.sandbox import _ExecOps
 
     ops = _ExecOps(FakeExec())
     for ok in ("TERM", "kill", "SIGINT", "hup"):
@@ -483,9 +483,9 @@ def test_many_concurrent_awaits_resolve_from_other_threads(core):
 
 
 def test_client_exposes_the_namespace():
-    basilica = pytest.importorskip("basilica")
-    pytest.importorskip("basilica._basilica")
-    client = basilica.BasilicaClient(base_url="http://127.0.0.1:9", api_key="k")
+    tplr = pytest.importorskip("tplr")
+    pytest.importorskip("tplr._basilica")
+    client = tplr.TemplarClient(base_url="http://127.0.0.1:9", api_key="k")
     assert isinstance(client.sandboxes, Sandboxes)
     assert client.sandboxes is client.sandboxes
     assert client.sandboxes.sync is client.sandboxes.sync

@@ -9,7 +9,7 @@ field. This test guards the PyO3 binding + Python facade together.
 
 from unittest.mock import MagicMock
 
-from basilica import ContainerStatusInfo, Deployment, DeploymentStatus
+from tplr import ContainerStatusInfo, Deployment, DeploymentStatus
 
 
 def _make_deployment() -> Deployment:
@@ -78,7 +78,7 @@ def test_parse_status_response_handles_missing_phase4_fields() -> None:
 
 def test_pyo3_deployment_response_exposes_phase4_fields() -> None:
     """The compiled PyO3 module must expose the new fields on DeploymentResponse."""
-    from basilica import _basilica
+    from tplr import _basilica
 
     assert hasattr(_basilica, "ContainerStatusSnapshot")
     cls = _basilica.DeploymentResponse

@@ -7,7 +7,7 @@ use crate::progress::{complete_spinner_and_clear, complete_spinner_error, create
 use basilica_common::types::ComputeCategory;
 use basilica_common::types::{GpuCategory, GpuOffering};
 use basilica_sdk::types::{ListAvailableNodesQuery, ListRentalsQuery, RentalState};
-use basilica_sdk::{ApiError, BasilicaClient};
+use basilica_sdk::{ApiError, TemplarClient};
 use basilica_verifier::api::types::AvailableNode;
 use color_eyre::eyre::{eyre, Result};
 use color_eyre::Help;
@@ -155,7 +155,7 @@ pub struct ResolvedRental {
 /// * `require_ssh` - If true, only show rentals with SSH access
 pub async fn resolve_target_rental(
     target: Option<String>,
-    api_client: &BasilicaClient,
+    api_client: &TemplarClient,
     require_ssh: bool,
 ) -> Result<(String, String)> {
     let spinner = if require_ssh {
@@ -204,7 +204,7 @@ pub async fn resolve_target_rental(
             return Ok((rental.rental_id.clone(), rental.name.clone()));
         }
         return Err(eyre!("Rental '{}' not found", t)
-            .suggestion("Try 'basilica ps' to see your active rentals"));
+            .suggestion("Try 'tplr ps' to see your active rentals"));
     }
 
     // Use interactive selector to choose a rental (use compact mode for better readability)
@@ -239,7 +239,7 @@ struct UnifiedRentalItem {
 pub async fn resolve_target_rental_unified(
     target: Option<String>,
     compute_filter: Option<ComputeCategory>,
-    api_client: &BasilicaClient,
+    api_client: &TemplarClient,
     exclude_vip: bool,
 ) -> Result<ResolvedRental> {
     let spinner = create_spinner("Fetching active rentals...");
@@ -411,7 +411,7 @@ pub async fn resolve_target_rental_unified(
         match matches.len() {
             0 => {
                 return Err(eyre!("Rental '{}' not found", t)
-                    .suggestion("Try 'basilica ps' to see your active rentals")
+                    .suggestion("Try 'tplr ps' to see your active rentals")
                     .note("The rental may have expired or been terminated"));
             }
             1 => {
@@ -575,7 +575,7 @@ pub struct FlavourFilters {
 }
 
 pub async fn resolve_offering_unified(
-    api_client: &BasilicaClient,
+    api_client: &TemplarClient,
     gpu_filter: Option<&str>,
     gpu_count_filter: Option<u32>,
     country_filter: Option<&str>,
@@ -867,7 +867,7 @@ pub async fn resolve_offering_unified(
     if matches!(gate::current(), Interactivity::NonInteractive) {
         return Err(CliError::MissingInput {
             field: "offering_id".to_string(),
-            hint: "Run `basilica --json ls --compute citadel` with your filters, pick `gpu_offerings[].id` or `cpu_offerings[].id`, then run `basilica up --offering-id <ID> --name <name> --detach`."
+            hint: "Run `tplr --json ls --compute citadel` with your filters, pick `gpu_offerings[].id` or `cpu_offerings[].id`, then run `tplr up --offering-id <ID> --name <name> --detach`."
                 .to_string(),
         });
     }
@@ -1001,7 +1001,7 @@ pub async fn resolve_offering_unified(
 /// and determines which cloud the rental belongs to.
 pub async fn resolve_rental_by_identifier(
     target: &str,
-    api_client: &BasilicaClient,
+    api_client: &TemplarClient,
 ) -> Result<ResolvedRental, CliError> {
     let spinner = create_spinner("Looking up rental...");
 
@@ -1068,7 +1068,7 @@ pub async fn resolve_rental_by_identifier(
     // Not found in either - provide helpful error
     Err(CliError::Internal(
         eyre!("Rental '{}' not found", target)
-            .suggestion("Try 'basilica ps' to see your active rentals")
+            .suggestion("Try 'tplr ps' to see your active rentals")
             .note("The rental may have expired or been terminated"),
     ))
 }
@@ -1086,14 +1086,14 @@ pub struct RentalWithSsh {
 ///
 /// This is a common operation needed when displaying SSH connection instructions.
 /// Returns an error if no SSH key is registered or the private key cannot be found locally.
-pub async fn get_ssh_private_key_path(api_client: &BasilicaClient) -> Result<std::path::PathBuf> {
+pub async fn get_ssh_private_key_path(api_client: &TemplarClient) -> Result<std::path::PathBuf> {
     let ssh_key = api_client
         .get_ssh_key()
         .await
         .map_err(|e| eyre!(e))?
         .ok_or_else(|| {
-            eyre!("No SSH key registered with Basilica")
-                .suggestion("Run 'basilica ssh-keys add' to register your SSH key")
+            eyre!("No SSH key registered with Templar")
+                .suggestion("Run 'tplr ssh-keys add' to register your SSH key")
         })?;
 
     crate::ssh::find_private_key_for_public_key(&ssh_key.public_key)
@@ -1105,7 +1105,7 @@ pub async fn get_ssh_private_key_path(api_client: &BasilicaClient) -> Result<std
 /// When `target` is None, uses interactive selector then fetches SSH credentials.
 pub async fn resolve_rental_with_ssh(
     target: Option<&str>,
-    api_client: &BasilicaClient,
+    api_client: &TemplarClient,
 ) -> Result<RentalWithSsh, CliError> {
     if let Some(target) = target {
         // Rental name or ID provided - find it and get SSH credentials
@@ -1185,7 +1185,7 @@ pub async fn resolve_rental_with_ssh(
 
         Err(CliError::Internal(
             eyre!("Rental '{}' not found", target)
-                .suggestion("Try 'basilica ps' to see your active rentals"),
+                .suggestion("Try 'tplr ps' to see your active rentals"),
         ))
     } else {
         // No target - use interactive selector
@@ -1214,7 +1214,7 @@ pub async fn resolve_rental_with_ssh(
 /// Fetch SSH info (credentials and public key) for a community cloud rental
 async fn fetch_community_ssh_info(
     rental_id: &str,
-    api_client: &BasilicaClient,
+    api_client: &TemplarClient,
 ) -> Result<(String, Option<String>), CliError> {
     let rental_status = api_client
         .get_rental_status(rental_id)
@@ -1238,7 +1238,7 @@ async fn fetch_community_ssh_info(
 /// Fetch SSH info (command and public key) for a secure cloud rental
 async fn fetch_secure_ssh_info(
     rental_id: &str,
-    api_client: &BasilicaClient,
+    api_client: &TemplarClient,
 ) -> Result<(String, Option<String>), CliError> {
     let (cpu_result, secure_result) = tokio::join!(
         api_client.list_cpu_rentals(),
@@ -1293,7 +1293,7 @@ async fn fetch_secure_ssh_info(
 async fn secure_rental_ssh_info(
     rental_id: &str,
     rental: &basilica_sdk::types::SecureCloudRentalListItem,
-    api_client: &BasilicaClient,
+    api_client: &TemplarClient,
 ) -> Result<(String, Option<String>), CliError> {
     let ssh_command = rental.ssh_command.clone().ok_or_else(|| {
         CliError::Internal(

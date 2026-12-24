@@ -85,7 +85,7 @@ impl SshClient {
                 "SSH private key not found at: {}",
                 private_key_path.display()
             )
-            .suggestion("Generate SSH keys with 'basilica ssh-keys generate' or 'ssh-keygen -t ed25519 -f ~/.ssh/basilica_ed25519'")
+            .suggestion("Generate SSH keys with 'tplr ssh-keys generate' or 'ssh-keygen -t ed25519 -f ~/.ssh/basilica_ed25519'")
             .into());
         }
 
@@ -312,7 +312,7 @@ impl SshClient {
         if status.code() == Some(255) {
             return Err(eyre!("SSH connection failed")
                 .suggestion("Check if the rental is still active and SSH port is exposed")
-                .note("Run 'basilica status <rental-id>' to check rental status")
+                .note("Run 'tplr status <rental-id>' to check rental status")
                 .into());
         }
 
@@ -471,7 +471,7 @@ impl SshClient {
         if status.code() == Some(255) {
             return Err(eyre!("SSH connection failed")
                 .suggestion("Check if the rental is still active and SSH port is exposed")
-                .note("Run 'basilica status <rental-id>' to check rental status")
+                .note("Run 'tplr status <rental-id>' to check rental status")
                 .into());
         }
 
@@ -655,16 +655,28 @@ impl SshClient {
 /// Parse SSH credentials string into components
 pub fn parse_ssh_credentials(credentials: &str) -> Result<(String, u16, String)> {
     debug!("Parsing SSH credentials: {}", credentials);
-    // Expected format: "ssh user@host -p port" or "user@host:port" or "host:port"
+    // Expected format: "ssh -p port user@host" (what the API renders for a
+    // non-22 port), "ssh user@host -p port", "user@host:port" or "host:port"
 
-    // Try to parse "ssh user@host -p port" format
+    // Try to parse "ssh [-p port] user@host [-p port]"
     if credentials.starts_with("ssh ") {
         let parts: Vec<&str> = credentials.split_whitespace().collect();
-        if parts.len() >= 4 && parts[2] == "-p" {
-            let user_host = parts[1];
-            let port = parts[3]
+        if let Some(flag) = parts.iter().position(|part| *part == "-p") {
+            let port = parts
+                .get(flag + 1)
+                .ok_or_else(|| eyre!("Missing port in SSH credentials"))?
                 .parse::<u16>()
                 .map_err(|_| eyre!("Invalid port in SSH credentials"))?;
+            let mut destinations = parts
+                .iter()
+                .enumerate()
+                .skip(1)
+                .filter(|(index, _)| *index != flag && *index != flag + 1)
+                .map(|(_, part)| *part);
+            let user_host = match (destinations.next(), destinations.next()) {
+                (Some(destination), None) if !destination.starts_with('-') => destination,
+                _ => return Err(eyre!("Unsupported SSH credentials format").into()),
+            };
 
             let (user, host) = if let Some((user, host)) = user_host.split_once('@') {
                 (user.to_string(), host.to_string())
@@ -702,6 +714,79 @@ pub fn parse_ssh_credentials(credentials: &str) -> Result<(String, u16, String)>
     };
 
     Ok((host, 22, user))
+}
+
+/// The plain `ssh` command for a rental as `basilica status` prints it:
+/// `ssh [-i <key>] [-p <port>] <user>@<host>`, with `-p` only for a port
+/// other than 22.
+pub fn plain_ssh_command(
+    private_key_path: Option<&Path>,
+    port: u16,
+    username: &str,
+    host: &str,
+) -> String {
+    let mut command = String::from("ssh");
+    if let Some(key) = private_key_path {
+        command.push_str(&format!(" -i {}", crate::output::compress_path(key)));
+    }
+    if port != 22 {
+        command.push_str(&format!(" -p {port}"));
+    }
+    command.push_str(&format!(" {username}@{host}"));
+    command
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::{parse_ssh_credentials, plain_ssh_command};
+    use std::path::Path;
+
+    fn parse(credentials: &str) -> (String, u16, String) {
+        parse_ssh_credentials(credentials).unwrap()
+    }
+
+    #[test]
+    fn parses_the_port_before_or_after_the_destination() {
+        let expected = ("1.2.3.4".to_string(), 2222, "ubuntu".to_string());
+        assert_eq!(parse("ssh -p 2222 ubuntu@1.2.3.4"), expected);
+        assert_eq!(parse("ssh ubuntu@1.2.3.4 -p 2222"), expected);
+    }
+
+    #[test]
+    fn parses_the_default_port_and_other_forms() {
+        assert_eq!(
+            parse("ssh ubuntu@1.2.3.4"),
+            ("1.2.3.4".to_string(), 22, "ubuntu".to_string())
+        );
+        assert_eq!(
+            parse("root@1.2.3.4:40022"),
+            ("1.2.3.4".to_string(), 40022, "root".to_string())
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_port_forms() {
+        assert!(parse_ssh_credentials("ssh -p").is_err());
+        assert!(parse_ssh_credentials("ssh -p x ubuntu@1.2.3.4").is_err());
+        assert!(parse_ssh_credentials("ssh -p 22 -v ubuntu@1.2.3.4").is_err());
+        assert!(parse_ssh_credentials("ssh -p 22 a@b c@d").is_err());
+    }
+
+    #[test]
+    fn plain_command_shows_the_port_only_when_not_22() {
+        assert_eq!(
+            plain_ssh_command(None, 22, "ubuntu", "1.2.3.4"),
+            "ssh ubuntu@1.2.3.4"
+        );
+        assert_eq!(
+            plain_ssh_command(None, 2222, "ubuntu", "1.2.3.4"),
+            "ssh -p 2222 ubuntu@1.2.3.4"
+        );
+        assert_eq!(
+            plain_ssh_command(Some(Path::new("/keys/id")), 2222, "ubuntu", "1.2.3.4"),
+            "ssh -i /keys/id -p 2222 ubuntu@1.2.3.4"
+        );
+    }
 }
 
 #[cfg(test)]

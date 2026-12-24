@@ -1,4 +1,4 @@
-//! Basilica agent skills installer.
+//! Templar agent skills installer.
 
 use crate::cli::commands::{SkillsAction, SkillsCommand};
 use crate::error::CliError;
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 const DEFAULT_TARBALL_URL: &str =
     "https://github.com/templar-labs/basilica-skills/archive/refs/heads/main.tar.gz";
-const TARBALL_URL_ENV: &str = "BASILICA_SKILLS_TARBALL_URL";
+const TARBALL_URL_ENV: &str = "TPLR_SKILLS_TARBALL_URL";
 const SKILLS_DIR: &str = "skills";
 const CURATED_SKILLS: &[&str] = &["use-basilica"];
 
@@ -54,7 +54,7 @@ pub async fn handle_skills(cmd: SkillsCommand) -> Result<(), CliError> {
 }
 
 fn tarball_url() -> String {
-    std::env::var(TARBALL_URL_ENV).unwrap_or_else(|_| DEFAULT_TARBALL_URL.to_string())
+    basilica_sdk::env::var(TARBALL_URL_ENV).unwrap_or_else(|| DEFAULT_TARBALL_URL.to_string())
 }
 
 fn home_dir() -> Result<PathBuf, CliError> {
@@ -187,11 +187,11 @@ async fn download_tarball() -> Result<Vec<u8>, CliError> {
         .get(&url)
         .send()
         .await
-        .map_err(|e| CliError::Internal(eyre!("Failed to download Basilica skills: {}", e)))?;
+        .map_err(|e| CliError::Internal(eyre!("Failed to download Templar skills: {}", e)))?;
 
     if !response.status().is_success() {
         return Err(CliError::Internal(eyre!(
-            "Failed to download Basilica skills from {}: HTTP {}",
+            "Failed to download Templar skills from {}: HTTP {}",
             url,
             response.status()
         )));
@@ -201,7 +201,7 @@ async fn download_tarball() -> Result<Vec<u8>, CliError> {
         .bytes()
         .await
         .map(|bytes| bytes.to_vec())
-        .map_err(|e| CliError::Internal(eyre!("Failed to read Basilica skills archive: {}", e)))
+        .map_err(|e| CliError::Internal(eyre!("Failed to read Templar skills archive: {}", e)))
 }
 
 fn extract_skill_files(tarball_bytes: &[u8]) -> Result<SkillFiles, CliError> {
@@ -261,7 +261,7 @@ fn extract_skill_files(tarball_bytes: &[u8]) -> Result<SkillFiles, CliError> {
     skills.retain(|_, files| files.iter().any(|(path, _)| path == Path::new("SKILL.md")));
     if skills.is_empty() {
         return Err(CliError::Internal(eyre!(
-            "No installable Basilica skills found in archive"
+            "No installable Templar skills found in archive"
         )));
     }
     Ok(skills)
@@ -343,13 +343,13 @@ async fn install_skills(agent_filter: &[String], yes: bool) -> Result<(), CliErr
         if matches!(current(), Interactivity::NonInteractive) {
             return Err(CliError::MissingInput {
                 field: "agents".to_string(),
-                hint: "Re-run with `basilica skills install -y` or pass one or more `--agent <agent>` values.".to_string(),
+                hint: "Re-run with `tplr skills install -y` or pass one or more `--agent <agent>` values.".to_string(),
             });
         }
         select_tools_interactively(
             &home,
-            "Select agent targets for Basilica skills",
-            "Re-run with `basilica skills install -y` or pass one or more `--agent <agent>` values.",
+            "Select agent targets for Templar skills",
+            "Re-run with `tplr skills install -y` or pass one or more `--agent <agent>` values.",
         )?
     } else {
         resolve_tools(&home, agent_filter)?
@@ -360,22 +360,22 @@ async fn install_skills(agent_filter: &[String], yes: bool) -> Result<(), CliErr
         return Ok(());
     }
 
-    let spinner = create_spinner("Downloading Basilica skills");
+    let spinner = create_spinner("Downloading Templar skills");
     let tarball = match download_tarball().await {
         Ok(tarball) => {
             spinner.finish_and_clear();
-            println!("{} Downloaded Basilica skills", style("✓").green());
+            println!("{} Downloaded Templar skills", style("✓").green());
             tarball
         }
         Err(err) => {
-            complete_spinner_error(spinner, "Failed to download Basilica skills");
+            complete_spinner_error(spinner, "Failed to download Templar skills");
             return Err(err);
         }
     };
     let skills = curated_skill_files(extract_skill_files(&tarball)?);
     if skills.is_empty() {
         return Err(CliError::Internal(eyre!(
-            "No curated Basilica skills found in archive"
+            "No curated Templar skills found in archive"
         )));
     }
 
@@ -395,13 +395,13 @@ fn uninstall_skills(agent_filter: &[String], yes: bool) -> Result<(), CliError> 
         if matches!(current(), Interactivity::NonInteractive) {
             return Err(CliError::MissingInput {
                 field: "agents".to_string(),
-                hint: "Re-run with `basilica skills uninstall -y` or pass one or more `--agent <agent>` values.".to_string(),
+                hint: "Re-run with `tplr skills uninstall -y` or pass one or more `--agent <agent>` values.".to_string(),
             });
         }
         select_tools_interactively(
             &home,
-            "Select agent targets to uninstall Basilica skills from",
-            "Re-run with `basilica skills uninstall -y` or pass one or more `--agent <agent>` values.",
+            "Select agent targets to uninstall Templar skills from",
+            "Re-run with `tplr skills uninstall -y` or pass one or more `--agent <agent>` values.",
         )?
     } else {
         resolve_tools(&home, agent_filter)?

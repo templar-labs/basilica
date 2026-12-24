@@ -1,11 +1,11 @@
-# Basilica Agent Bundle
+# Templar Agent Bundle
 
-This file is for coding agents that need to operate Basilica as a cloud platform customer.
+This file is for coding agents that need to operate Templar as a cloud platform customer.
 
 Install the local skills bundle:
 
 ```bash
-basilica skills install
+tplr skills install
 ```
 
 ## Routing
@@ -24,29 +24,29 @@ Primary skill files:
 
 Reference docs:
 
-- `https://basilica.ai/agents/AGENTS.md`
-- `https://basilica.ai/agents/cloud-ops.md`
+- `https://tplr.ai/agents/AGENTS.md`
+- `https://tplr.ai/agents/cloud-ops.md`
 
 ## Auth
 
 Canonical CLI auth:
 
 ```bash
-curl -sSL https://basilica.ai/install.sh | bash
-basilica login
+curl -sSL https://tplr.ai/install.sh | bash
+tplr login
 ```
 
 Headless auth:
 
 ```bash
-basilica login --device-code
+tplr login --device-code
 ```
 
 Programmatic auth:
 
 ```bash
-basilica tokens create my-agent-token
-export BASILICA_API_TOKEN="basilica_..."
+tplr tokens create my-agent-token
+export TPLR_API_TOKEN="basilica_..."
 ```
 
 ## Funding And Balance
@@ -54,82 +54,82 @@ export BASILICA_API_TOKEN="basilica_..."
 Check credits:
 
 ```bash
-basilica balance
+tplr balance
 ```
 
 Buy credits with a card:
 
 ```bash
-basilica fund --usd 25
+tplr fund --usd 25
 ```
 
-For scripts, `basilica --json fund --usd 25` prints the purchase with its
+For scripts, `tplr --json fund --usd 25` prints the purchase with its
 `checkout_url` and returns without waiting. Someone must open that URL and pay.
 
 List card payments:
 
 ```bash
-basilica fund list --limit 100 --offset 0
+tplr fund list --limit 100 --offset 0
 ```
 
 Operational facts:
 
 - card purchases are whole US dollars from $10 to $5,000
 - credits are added shortly after the purchase is `completed`
-- TAO deposits are no longer accepted: never send TAO to a deposit address, including one
+- Crypto deposits are no longer accepted: never send funds to a deposit address, including one
   issued earlier; it will not be credited automatically
-- there is no separate top-up command; `basilica fund` is the entrypoint
+- there is no separate top-up command; `tplr fund` is the entrypoint
 
 ## Rentals
 
 List available compute:
 
 ```bash
-basilica ls
-basilica ls h100
-basilica ls --price-max 5 --country US
-basilica ls --compute secure-cloud
+tplr ls
+tplr ls h100
+tplr ls --price-max 5 --country US
+tplr ls --compute secure-cloud
 ```
 
 Ensure SSH key registration:
 
 ```bash
-basilica ssh-keys list
-basilica ssh-keys add
+tplr ssh-keys list
+tplr ssh-keys add
 ```
 
 Create a rental:
 
 ```bash
-basilica up h200 --gpu-count 8 --compute secure-cloud
+tplr up h200 --gpu-count 8 --compute secure-cloud
 ```
 
 Operate:
 
 ```bash
-basilica ps
-basilica status <rental-id>
-basilica ssh <rental-id>
-basilica exec "nvidia-smi" --target <rental-id>
-basilica cp ./local.txt <rental-id>:/workspace/local.txt
-basilica restart <rental-id>
+tplr ps
+tplr status <rental-id>
+tplr ssh <rental-id>
+tplr exec "nvidia-smi" --target <rental-id>
+tplr cp ./local.txt <rental-id>:/workspace/local.txt
+tplr restart <rental-id>
 ```
 
 Teardown:
 
 ```bash
-basilica down <rental-id>
-basilica down --all
+tplr down <rental-id>
+tplr down --all
 ```
 
 Secure-cloud volumes:
 
 ```bash
-basilica volumes create --name cache --size 100 --provider cyan --region us-texas-1
-basilica volumes attach cache --rental <rental-id>
-basilica volumes list
-basilica volumes detach cache --yes
-basilica volumes delete cache --yes
+tplr volumes create --name cache --size 100 --provider cyan --region us-texas-1
+tplr volumes attach cache --rental <rental-id>
+tplr volumes list
+tplr volumes detach cache --yes
+tplr volumes delete cache --yes
 ```
 
 ## Serverless Deploys
@@ -137,57 +137,57 @@ basilica volumes delete cache --yes
 Inline code:
 
 ```bash
-basilica deploy 'print("hello")' --name hello --port 8000 --ttl 300
+tplr deploy 'print("hello")' --name hello --port 8000 --ttl 300
 ```
 
 Python file:
 
 ```bash
-basilica deploy my_api.py --name my-api --port 8000 --pip fastapi uvicorn --ttl 600
+tplr deploy my_api.py --name my-api --port 8000 --pip fastapi uvicorn --ttl 600
 ```
 
 Container image:
 
 ```bash
-basilica deploy nginxinc/nginx-unprivileged:alpine --name nginx-demo --port 8080 --ttl 300
+tplr deploy nginxinc/nginx-unprivileged:alpine --name nginx-demo --port 8080 --ttl 300
 ```
 
 GPU deploy:
 
 ```bash
-basilica deploy inference.py --name gpu-model --gpu 1 --gpu-model H100 --memory 32Gi --pip torch
+tplr deploy inference.py --name gpu-model --gpu 1 --gpu-model H100 --memory 32Gi --pip torch
 ```
 
 Storage-backed deploy:
 
 ```bash
-basilica deploy hello.py --name stateful-app --storage --storage-path /data
+tplr deploy hello.py --name stateful-app --storage --storage-path /data
 ```
 
 Manage deploys:
 
 ```bash
-basilica deploy ls
-basilica deploy status my-app --show-phases
-basilica deploy logs my-app --follow
-basilica deploy scale my-app --replicas 3
-basilica deploy delete my-app --yes
+tplr deploy ls
+tplr deploy status my-app --show-phases
+tplr deploy logs my-app --follow
+tplr deploy scale my-app --replicas 3
+tplr deploy delete my-app --yes
 ```
 
-Use `basilica deploy delete`, not stale `basilica deployments delete`.
+Use `tplr deploy delete`, not stale `basilica deployments delete`.
 
 ## Inference Templates
 
 vLLM:
 
 ```bash
-basilica deploy vllm Qwen/Qwen2.5-0.5B-Instruct --name my-llm
+tplr deploy vllm Qwen/Qwen2.5-0.5B-Instruct --name my-llm
 ```
 
 SGLang:
 
 ```bash
-basilica deploy sglang Qwen/Qwen2.5-0.5B-Instruct --name my-sglang
+tplr deploy sglang Qwen/Qwen2.5-0.5B-Instruct --name my-sglang
 ```
 
 Prefer rentals for huge models or workflows needing manual control.
@@ -195,16 +195,16 @@ Prefer rentals for huge models or workflows needing manual control.
 ## Tau
 
 ```bash
-basilica summon tau
+tplr summon tau
 ```
 
 ## Private Deployments
 
 ```bash
-basilica deploy my_api.py --name private-app --port 8000 --private
-basilica deploy share-token status private-app
-basilica deploy share-token regenerate private-app
-basilica deploy share-token revoke private-app --yes
+tplr deploy my_api.py --name private-app --port 8000 --private
+tplr deploy share-token status private-app
+tplr deploy share-token regenerate private-app
+tplr deploy share-token revoke private-app --yes
 ```
 
 ## Python SDK
@@ -212,15 +212,15 @@ basilica deploy share-token revoke private-app --yes
 Install:
 
 ```bash
-pip install basilica-sdk
+pip install tplr-sdk
 ```
 
 Basic client:
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 health = client.health_check()
 print(health.status)
 ```
@@ -228,9 +228,9 @@ print(health.status)
 High-level deploy:
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 deployment = client.deploy(
     name="hello-api",
     source="app.py",
@@ -244,9 +244,9 @@ print(deployment.url)
 Secure-cloud rental:
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 key = client.get_ssh_key() or client.register_ssh_key("agent-key")
 offering = sorted(client.list_secure_cloud_gpus(), key=lambda o: float(o.hourly_rate))[0]
 rental = client.start_secure_cloud_rental(offering_id=offering.id, ssh_public_key_id=key.id)
@@ -272,7 +272,7 @@ SDK caveats:
 
 - `deploy()` blocks until readiness
 - public deployments are the default
-- card purchase methods need basilica-sdk 0.37.0 or newer; before that, use `basilica fund --usd`
+- card purchase methods need tplr-sdk 0.37.0 or newer; before that, use `tplr fund --usd`
 - failure text is more reliable via low-level `client.get_deployment(name).message`
 
 ## Sandboxes (beta)
@@ -281,20 +281,20 @@ Short-lived isolated containers for agent tool calls, RL rollouts and test
 runs. Preconditions:
 
 ```bash
-export BASILICA_EXPERIMENTAL_SANDBOX=1          # hidden CLI command gate
-basilica logout && basilica login              # adds sandboxes:read/write scopes
-export BASILICA_SANDBOX_DOMAIN=<sandbox domain of the deployment>   # no default; never guess it
+export TPLR_EXPERIMENTAL_SANDBOX=1          # hidden CLI command gate
+tplr logout && tplr login              # adds sandboxes:read/write scopes
+export TPLR_SANDBOX_DOMAIN=<sandbox domain of the deployment>   # no default; never guess it
 ```
 
 CLI:
 
 ```bash
-basilica sandbox create --ttl 900 --wait
-basilica sandbox exec <id> -- python3 -c 'print(1)'     # exit status passes through
-basilica sandbox exec <id> --shell 'make test'
-basilica sandbox cp ./f.py <id>:/workspace/
-basilica sandbox list
-basilica sandbox delete <id> --yes                      # or --job-id <job> --yes
+tplr sandbox create --ttl 900 --wait
+tplr sandbox exec <id> -- python3 -c 'print(1)'     # exit status passes through
+tplr sandbox exec <id> --shell 'make test'
+tplr sandbox cp ./f.py <id>:/workspace/
+tplr sandbox list
+tplr sandbox delete <id> --yes                      # or --job-id <job> --yes
 ```
 
 Python (async-first; `client.sandboxes.sync` blocks):
@@ -319,14 +319,14 @@ Facts:
 
 Treat these as chargeable:
 
-- `basilica up ...`
-- `basilica deploy ...`
-- `basilica summon ...`
-- `basilica sandbox create` / `client.sandboxes.create(...)` (billed until deleted or TTL)
+- `tplr up ...`
+- `tplr deploy ...`
+- `tplr summon ...`
+- `tplr sandbox create` / `client.sandboxes.create(...)` (billed until deleted or TTL)
 - SDK create/start calls
 
 Defaults:
 
-- check `basilica balance` first
+- check `tplr balance` first
 - use TTLs for deploys unless persistence is explicitly requested
 - tear down rentals when finished unless the user asks to keep them

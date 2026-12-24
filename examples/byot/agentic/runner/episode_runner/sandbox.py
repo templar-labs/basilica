@@ -1,6 +1,6 @@
 """What the runner needs from a sandbox, and a local implementation for tests.
 
-The real implementations (``basilica_sandbox.py`` for the Basilica API, ``kube_sandbox.py`` for a
+The real implementations (``basilica_sandbox.py`` for the Templar API, ``kube_sandbox.py`` for a
 cluster running the sandbox operator of templar-labs/tplr#272 with the RL profile) must
 give the same exec semantics as :class:`LocalSandbox`: one merged output stream in the order it was
 produced, the process group killed at the timeout, and a head/tail cap with the dropped byte count.

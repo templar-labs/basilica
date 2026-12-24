@@ -1,12 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
-# Basilica agent skills installer
+# Templar agent skills installer
 # Usage:
-#   curl -fsSL https://basilica.ai/agents/install.sh | bash
-#   curl -fsSL https://basilica.ai/agents/install.sh | bash -s -- --cursor-only
+#   curl -fsSL https://tplr.ai/agents/install.sh | bash
+#   curl -fsSL https://tplr.ai/agents/install.sh | bash -s -- --cursor-only
 
-BASE_URL="${BASILICA_AGENT_BASE_URL:-https://basilica.ai}"
+# TPLR_AGENT_BASE_URL, else the pre-rename BASILICA_AGENT_BASE_URL.
+BASE_URL="${TPLR_AGENT_BASE_URL:-${BASILICA_AGENT_BASE_URL:-https://tplr.ai}}"
 INSTALL_CURSOR=1
 INSTALL_CLAUDE=1
 INSTALL_CODEX=1
@@ -76,7 +77,7 @@ install_skill_set() {
 
   fetch_file "$BASE_URL/agents/cloud-ops.md" "$root/BASILICA-CLOUD-OPS.md"
 
-  echo "Installed Basilica skills for $kind at $root"
+  echo "Installed Templar skills for $kind at $root"
 }
 
 if [[ "$INSTALL_CURSOR" -eq 1 ]]; then
@@ -93,7 +94,7 @@ fi
 
 cat <<EOF
 
-Basilica agent bundle installed.
+Templar agent bundle installed.
 
 Primary skill:
   basilica-cloud-operator

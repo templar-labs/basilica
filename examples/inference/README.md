@@ -1,11 +1,11 @@
-# Deploy LLM Inference on Basilica
+# Deploy LLM Inference on Templar
 
 Deploy OpenAI-compatible LLM endpoints with a single command.
 
 ## Quickstart
 
 ```bash
-export BASILICA_API_TOKEN="your-token"
+export TPLR_API_TOKEN="your-token"
 python3 quickstart.py
 ```
 
@@ -20,7 +20,7 @@ curl https://your-deployment.deployments.basilica.ai/v1/chat/completions \
 ## CLI Alternative
 
 ```bash
-basilica deploy vllm Qwen/Qwen2.5-0.5B-Instruct --name my-llm
+tplr deploy vllm Qwen/Qwen2.5-0.5B-Instruct --name my-llm
 ```
 
 ## Configuration
@@ -69,10 +69,10 @@ def serve():
 ## Management
 
 ```bash
-basilica deploy ls                    # List deployments
-basilica deploy status my-llm         # Check status
-basilica deploy logs my-llm --follow  # Stream logs
-basilica deploy delete my-llm         # Delete
+tplr deploy ls                    # List deployments
+tplr deploy status my-llm         # Check status
+tplr deploy logs my-llm --follow  # Stream logs
+tplr deploy delete my-llm         # Delete
 ```
 
 ## Reference Examples

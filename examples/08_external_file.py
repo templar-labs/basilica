@@ -6,13 +6,13 @@ This example shows how to deploy an application from a separate .py file
 rather than inline source code. Useful for larger applications.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 08_external_file.py
 """
 import requests
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # Deploy from external file - SDK reads and packages the file
 deployment = client.deploy(

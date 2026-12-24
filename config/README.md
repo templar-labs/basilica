@@ -1,4 +1,4 @@
-# Basilica Configuration Files
+# Templar Configuration Files
 
 This directory contains configuration templates for Basilica components that run
 outside the backend repository: the verifier and the CLI.

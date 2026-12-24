@@ -1,4 +1,4 @@
-# Basilica Provisioning System
+# Templar Provisioning System
 
 End-to-end provisioning for the host that runs the Basilica verifier. Bourse providers run their own machines; Basilica provisions only the verifier.
 
@@ -354,7 +354,7 @@ vim scripts/provision/environments/custom.conf
 
 ## Integration with Existing Scripts
 
-The provisioning system integrates with existing Basilica scripts:
+The provisioning system integrates with existing Templar scripts:
 
 - **setup-ops/**: Used for initial server setup and dependency installation
 - **verifier/**: Build, deploy and investigation scripts for the verifier

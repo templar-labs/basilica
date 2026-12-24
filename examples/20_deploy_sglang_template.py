@@ -9,12 +9,12 @@ This example demonstrates the new deploy_sglang() method which provides:
 - Fast inference with RadixAttention
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 20_deploy_sglang_template.py
 """
-import basilica
+import tplr
 
-client = basilica.BasilicaClient()
+client = tplr.TemplarClient()
 
 # Deploy SGLang with minimal configuration - uses defaults
 print("Deploying SGLang with Qwen/Qwen2.5-0.5B-Instruct (default model)...")

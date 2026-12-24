@@ -49,7 +49,7 @@ fn prompt_rental_name() -> Result<String, CliError> {
     if matches!(gate::current(), Interactivity::NonInteractive) {
         return Err(CliError::MissingInput {
             field: "name".to_string(),
-            hint: "Pass --name when running `basilica up` non-interactively.".to_string(),
+            hint: "Pass --name when running `tplr up` non-interactively.".to_string(),
         });
     }
 
@@ -161,7 +161,7 @@ impl FromStr for GpuTarget {
 
 /// Helper function to fetch and filter secure cloud GPUs
 async fn fetch_and_filter_secure_cloud(
-    api_client: &basilica_sdk::BasilicaClient,
+    api_client: &basilica_sdk::TemplarClient,
     gpu_category: Option<GpuCategory>,
     filters: &ListFilters,
 ) -> Result<Vec<basilica_common::types::GpuOffering>, CliError> {
@@ -254,7 +254,7 @@ async fn fetch_and_filter_secure_cloud(
 
 /// Helper function to fetch and filter community cloud nodes
 async fn fetch_and_filter_community_cloud(
-    api_client: &basilica_sdk::BasilicaClient,
+    api_client: &basilica_sdk::TemplarClient,
     gpu_category: Option<GpuCategory>,
     filters: &ListFilters,
 ) -> Result<(Vec<basilica_sdk::AvailableNode>, HashMap<String, String>), CliError> {
@@ -410,7 +410,7 @@ fn total_hourly_cost(hourly_costs: impl IntoIterator<Item = f64>) -> f64 {
 }
 
 async fn bourse_access_hosts(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     rentals: &[basilica_sdk::types::ApiRentalListItem],
 ) -> HashMap<String, String> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -707,13 +707,13 @@ pub async fn handle_ls(
     Ok(())
 }
 
-/// Ensure user has SSH key registered with Basilica API
+/// Ensure user has SSH key registered with Templar API
 ///
 /// Checks if user already has a key registered. If not, discovers SSH keys
 /// in ~/.ssh, lets user select one interactively, and registers it.
 /// Returns the SSH key ID if successful.
 pub async fn ensure_ssh_key_registered(
-    api_client: &basilica_sdk::BasilicaClient,
+    api_client: &basilica_sdk::TemplarClient,
 ) -> Result<String, CliError> {
     // Check if user already has SSH key registered
     if let Some(key) = api_client.get_user_ssh_key().await? {
@@ -768,7 +768,7 @@ pub async fn ensure_ssh_key_registered(
 
 /// Unified handler for both secure cloud (GPU) and CPU-only rentals
 async fn handle_rental_with_offering(
-    api_client: basilica_sdk::BasilicaClient,
+    api_client: basilica_sdk::TemplarClient,
     offering: RentalOffering,
     name: String,
     options: UpOptions,
@@ -785,8 +785,8 @@ async fn handle_rental_with_offering(
         .map_err(|e| CliError::Internal(eyre!(e)))?
         .ok_or_else(|| {
             CliError::Internal(
-                eyre!("No SSH key registered with Basilica")
-                    .suggestion("Run 'basilica ssh-keys add' to register your SSH key"),
+                eyre!("No SSH key registered with Templar")
+                    .suggestion("Run 'tplr ssh-keys add' to register your SSH key"),
             )
         })?
         .id;
@@ -835,10 +835,10 @@ async fn handle_rental_with_offering(
         } else {
             println!();
             print_info(&format!(
-                "{} is starting up. Use 'basilica ps' to check status.",
+                "{} is starting up. Use 'tplr ps' to check status.",
                 instance_noun
             ));
-            print_info(&format!("SSH with: basilica ssh {}", name));
+            print_info(&format!("SSH with: tplr ssh {}", name));
         }
         return Ok(());
     }
@@ -908,7 +908,7 @@ async fn handle_rental_with_offering(
                     .collect::<String>()
                     + &rental_noun[1..]
             ));
-            print_info(&format!("SSH with: basilica ssh {}", name));
+            print_info(&format!("SSH with: tplr ssh {}", name));
         }
     } else {
         println!();
@@ -922,8 +922,8 @@ async fn handle_rental_with_offering(
                 .collect::<String>()
                 + &rental_noun[1..]
         ));
-        print_info("Check status with: basilica ps");
-        print_info(&format!("SSH with: basilica ssh {}", name));
+        print_info("Check status with: tplr ps");
+        print_info(&format!("SSH with: tplr ssh {}", name));
     }
 
     Ok(())
@@ -932,7 +932,7 @@ async fn handle_rental_with_offering(
 /// Poll CPU rental status until it becomes active or times out
 async fn poll_cpu_rental_status(
     rental_id: &str,
-    api_client: &basilica_sdk::BasilicaClient,
+    api_client: &basilica_sdk::TemplarClient,
 ) -> Result<Option<basilica_sdk::types::SecureCloudRentalListItem>, CliError> {
     let start_time = std::time::Instant::now();
     let poll_interval = Duration::from_secs(5);
@@ -976,7 +976,7 @@ async fn poll_cpu_rental_status(
 
 /// Handle community cloud rental with a pre-selected GPU category (from unified selector)
 async fn handle_community_cloud_rental_with_selection(
-    api_client: basilica_sdk::BasilicaClient,
+    api_client: basilica_sdk::TemplarClient,
     selection: CommunityCloudSelection,
     name: String,
     options: UpOptions,
@@ -1034,8 +1034,8 @@ async fn handle_community_cloud_rental_with_selection(
         .ok_or_else(|| {
             complete_spinner_error(spinner.clone(), "No SSH key registered");
             CliError::Internal(
-                eyre!("No SSH key registered with Basilica")
-                    .suggestion("Run 'basilica ssh-keys add' to register your SSH key"),
+                eyre!("No SSH key registered with Templar")
+                    .suggestion("Run 'tplr ssh-keys add' to register your SSH key"),
             )
         })?;
 
@@ -1066,7 +1066,7 @@ async fn handle_community_cloud_rental_with_selection(
         CliError::Internal(
             eyre!(e)
                 .note("The selected node is experiencing issues.")
-                .suggestion("Try running 'basilica up' again to select a different node."),
+                .suggestion("Try running 'tplr up' again to select a different node."),
         )
     })?;
 
@@ -1141,8 +1141,8 @@ async fn handle_community_cloud_rental_with_selection(
         } else {
             println!();
             print_info("Rental is taking longer than expected to become active");
-            print_info("Check status with: basilica ps");
-            print_info(&format!("SSH with: basilica ssh {}", name));
+            print_info("Check status with: tplr ps");
+            print_info(&format!("SSH with: tplr ssh {}", name));
         }
     }
 
@@ -1204,7 +1204,7 @@ fn resolve_rental_name(options: &mut UpOptions) -> Result<String, CliError> {
 }
 
 async fn resolve_citadel_offering_by_id(
-    api_client: &basilica_sdk::BasilicaClient,
+    api_client: &basilica_sdk::TemplarClient,
     offering_id: &str,
 ) -> Result<RentalOffering, CliError> {
     let gpu_result = api_client.list_secure_cloud_gpus().await;
@@ -1252,7 +1252,7 @@ async fn resolve_citadel_offering_by_id(
             err
         )
         .suggestion(
-            "Run `basilica --json ls --compute citadel` and pass an ID from `gpu_offerings[].id` or `cpu_offerings[].id`.",
+            "Run `tplr --json ls --compute citadel` and pass an ID from `gpu_offerings[].id` or `cpu_offerings[].id`.",
         )));
     }
 
@@ -1263,15 +1263,50 @@ async fn resolve_citadel_offering_by_id(
             err
         )
         .suggestion(
-            "Run `basilica --json ls --compute citadel` and pass an ID from `gpu_offerings[].id` or `cpu_offerings[].id`.",
+            "Run `tplr --json ls --compute citadel` and pass an ID from `gpu_offerings[].id` or `cpu_offerings[].id`.",
         )));
     }
 
-    Err(CliError::Internal(
+    // Not rentable now. An offering id is stable across catalog refreshes
+    // (#637), so tell an offering that is only out of stock from one the
+    // provider no longer offers.
+    let unavailable = match api_client.list_all_secure_cloud_gpus().await {
+        Ok(all) => all.iter().any(|o| o.id == offering_id && !o.availability),
+        Err(e) => {
+            warn!("Failed to list all Citadel GPU offerings: {}", e);
+            false
+        }
+    } || match api_client.list_all_cpu_offerings().await {
+        Ok(all) => all.iter().any(|o| o.id == offering_id && !o.availability),
+        Err(e) => {
+            warn!("Failed to list all Citadel CPU offerings: {}", e);
+            false
+        }
+    };
+    Err(CliError::Internal(citadel_offering_not_rentable(
+        offering_id,
+        unavailable,
+    )))
+}
+
+/// The error for an offering id that is not rentable now: `unavailable` when
+/// the catalog still holds it (out of stock, refused by the provider at a
+/// recent create, or with no compatible OS image), otherwise it is not
+/// offered at all.
+fn citadel_offering_not_rentable(offering_id: &str, unavailable: bool) -> color_eyre::Report {
+    if unavailable {
+        eyre!(
+            "Citadel offering '{}' is not available right now (out of stock or no compatible OS image)",
+            offering_id
+        )
+        .suggestion(
+            "The ID stays the same while the offering is listed. Retry later, or pick an available offering from `tplr ls --compute citadel`.",
+        )
+    } else {
         eyre!("Citadel offering ID '{}' was not found", offering_id).suggestion(
-            "Run `basilica --json ls --compute citadel` and pass an ID from `gpu_offerings[].id` or `cpu_offerings[].id`.",
-        ),
-    ))
+            "Run `tplr --json ls --compute citadel` and pass an ID from `gpu_offerings[].id` or `cpu_offerings[].id`.",
+        )
+    }
 }
 
 /// Handle the `up` command - provision GPU instances
@@ -1947,7 +1982,7 @@ pub async fn handle_status(
                         complete_spinner_error(spinner.clone(), "Failed to get status");
                         let report = match e {
                             ApiError::NotFound { .. } => eyre!("Rental '{}' not found", rental_id)
-                                .suggestion("Try 'basilica ps' to see your active rentals")
+                                .suggestion("Try 'tplr ps' to see your active rentals")
                                 .note("The rental may have expired or been terminated"),
                             _ => {
                                 eyre!(e).suggestion("Check your internet connection and try again")
@@ -2022,6 +2057,9 @@ pub async fn handle_status(
                     println!("  ID: {}", rental.rental_id);
                     println!("  Provider: {}", rental.provider);
                     println!("  Status: {}", rental.status);
+                    if let Some(reason) = rental.status_reason.as_deref() {
+                        println!("  Reason: {}", style(reason).yellow());
+                    }
                     if let Some(vcpu) = rental.vcpu_count {
                         println!("  vCPU: {}", vcpu);
                     } else {
@@ -2038,39 +2076,12 @@ pub async fn handle_status(
                     if let Some(stopped_at) = &rental.stopped_at {
                         println!("  Stopped: {}", stopped_at);
                     }
-                    // Show SSH command with private key path if available locally
                     if let Some(ip) = &rental.ip_address {
-                        let ssh_username = rental
-                            .ssh_command
-                            .as_deref()
-                            .filter(|cmd| cmd.contains('@'))
-                            .and_then(|cmd| parse_ssh_credentials(cmd).ok())
-                            .map(|(_, _, user)| user)
-                            .unwrap_or_else(|| "ubuntu".to_string());
-                        if let Some(ref ssh_public_key) = rental.ssh_public_key {
-                            if let Ok(private_key_path) =
-                                find_private_key_for_public_key(ssh_public_key)
-                            {
-                                // Full SSH command with private key
-                                println!(
-                                    "  SSH: {}",
-                                    style(format!(
-                                        "ssh -i {} {}@{}",
-                                        compress_path(&private_key_path),
-                                        ssh_username,
-                                        ip
-                                    ))
-                                    .cyan()
-                                );
-                            } else {
-                                // Key not found locally, show basic command
-                                println!("  SSH: ssh {}@{}", ssh_username, ip);
-                                println!("  SSH Key: {}", style("Not found locally").yellow());
-                            }
-                        } else {
-                            // No public key info, show basic command
-                            println!("  SSH: ssh {}@{}", ssh_username, ip);
-                        }
+                        print_status_ssh(
+                            ip,
+                            rental.ssh_command.as_deref(),
+                            rental.ssh_public_key.as_deref(),
+                        );
                     }
                 }
 
@@ -2091,6 +2102,9 @@ pub async fn handle_status(
                     println!("  ID: {}", rental.rental_id);
                     println!("  Provider: {}", rental.provider);
                     println!("  Status: {}", rental.status);
+                    if let Some(reason) = rental.status_reason.as_deref() {
+                        println!("  Reason: {}", style(reason).yellow());
+                    }
                     let gpu_label = format!("{}x {}", rental.gpu_count, rental.gpu_type);
                     if rental.is_spot {
                         println!("  GPU: {} (Spot)", gpu_label);
@@ -2105,39 +2119,12 @@ pub async fn handle_status(
                     if let Some(stopped_at) = &rental.stopped_at {
                         println!("  Stopped: {}", stopped_at);
                     }
-                    // Show SSH command with private key path if available locally
                     if let Some(ip) = &rental.ip_address {
-                        let ssh_username = rental
-                            .ssh_command
-                            .as_deref()
-                            .filter(|cmd| cmd.contains('@'))
-                            .and_then(|cmd| parse_ssh_credentials(cmd).ok())
-                            .map(|(_, _, user)| user)
-                            .unwrap_or_else(|| "ubuntu".to_string());
-                        if let Some(ref ssh_public_key) = rental.ssh_public_key {
-                            if let Ok(private_key_path) =
-                                find_private_key_for_public_key(ssh_public_key)
-                            {
-                                // Full SSH command with private key
-                                println!(
-                                    "  SSH: {}",
-                                    style(format!(
-                                        "ssh -i {} {}@{}",
-                                        compress_path(&private_key_path),
-                                        ssh_username,
-                                        ip
-                                    ))
-                                    .cyan()
-                                );
-                            } else {
-                                // Key not found locally, show basic command
-                                println!("  SSH: ssh {}@{}", ssh_username, ip);
-                                println!("  SSH Key: {}", style("Not found locally").yellow());
-                            }
-                        } else {
-                            // No public key info, show basic command
-                            println!("  SSH: ssh {}@{}", ssh_username, ip);
-                        }
+                        print_status_ssh(
+                            ip,
+                            rental.ssh_command.as_deref(),
+                            rental.ssh_public_key.as_deref(),
+                        );
                     }
                 }
 
@@ -2147,7 +2134,7 @@ pub async fn handle_status(
             complete_spinner_error(spinner.clone(), "Rental not found");
             return Err(CliError::Internal(
                 eyre!("Rental '{}' not found", rental_id)
-                    .suggestion("Try 'basilica ps' to see your active rentals")
+                    .suggestion("Try 'tplr ps' to see your active rentals")
                     .note("The rental may have expired or been terminated"),
             ));
         }
@@ -2182,9 +2169,13 @@ pub async fn handle_logs(
     if matches!(compute_type, ComputeCategory::SecureCloud) {
         return Err(CliError::Internal(
             eyre!("Log streaming is not yet available for secure cloud rentals")
-                .note("Secure cloud logs support is coming soon")
+                .note(format!(
+                    "If the rental failed, 'tplr status {}' shows the provider's reason; \
+                     once it has ended, 'tplr ps --history' does",
+                    name
+                ))
                 .suggestion(format!(
-                    "For now, use SSH to access logs manually: basilica ssh {}",
+                    "For now, use SSH to access logs manually: tplr ssh {}",
                     name
                 )),
         ));
@@ -2219,7 +2210,7 @@ pub async fn handle_logs(
 
         if status == StatusCode::NOT_FOUND {
             return Err(eyre!(
-                "Rental '{}' not found. Run 'basilica ps' to see active rentals",
+                "Rental '{}' not found. Run 'tplr ps' to see active rentals",
                 target
             )
             .into());
@@ -2463,7 +2454,7 @@ pub async fn handle_down(
                     total_count
                 )
                 .note("They may still be running and billing")
-                .suggestion("Run 'basilica down --all' again"),
+                .suggestion("Run 'tplr down --all' again"),
             ));
         }
     } else {
@@ -2519,7 +2510,7 @@ pub async fn handle_down(
                                     name
                                 )
                                 .suggestion(
-                                    "Try 'basilica ps --compute secure-cloud' to see your rentals",
+                                    "Try 'tplr ps --compute secure-cloud' to see your rentals",
                                 )
                                 .note("The rental may have already been stopped"),
                                 _ => eyre!(e)
@@ -2538,14 +2529,11 @@ pub async fn handle_down(
                         .map_err(|e| -> CliError {
                             complete_spinner_error(spinner.clone(), "Failed to stop rental");
                             let report = match e {
-                                ApiError::NotFound { .. } => eyre!(
-                                    "Rental '{}' not found",
-                                    name
-                                )
-                                .suggestion(
-                                    "Try 'basilica ps --compute secure-cloud' to see your rentals",
-                                )
-                                .note("The rental may have already been stopped"),
+                                ApiError::NotFound { .. } => eyre!("Rental '{}' not found", name)
+                                    .suggestion(
+                                        "Try 'tplr ps --compute secure-cloud' to see your rentals",
+                                    )
+                                    .note("The rental may have already been stopped"),
                                 _ => eyre!(e)
                                     .suggestion("Check your internet connection and try again"),
                             };
@@ -2580,12 +2568,11 @@ pub async fn handle_restart(target: Option<String>, config: &CliConfig) -> Resul
             complete_spinner_error(spinner.clone(), "Failed to restart rental");
             let report = match e {
                 ApiError::NotFound { .. } => eyre!("Rental '{}' not found", name)
-                    .suggestion("Try 'basilica ps' to see your active rentals"),
-                ApiError::Conflict { message } => {
-                    eyre!("Cannot restart rental: {}", message).suggestion(
-                        "Only Active rentals can be restarted. Check rental status with 'basilica status'",
-                    )
-                }
+                    .suggestion("Try 'tplr ps' to see your active rentals"),
+                ApiError::Conflict { message } => eyre!("Cannot restart rental: {}", message)
+                    .suggestion(
+                    "Only Active rentals can be restarted. Check rental status with 'tplr status'",
+                ),
                 _ => eyre!(e).suggestion("Check your internet connection and try again"),
             };
             CliError::Internal(report)
@@ -2624,7 +2611,7 @@ fn exec_status_result(
 fn exec_exit_error(status: std::process::ExitStatus) -> CliError {
     if let Some(code) = status.code() {
         let message = (code == 255).then(|| {
-            "SSH transport failed (exit 255); the client cannot determine whether the remote command started or stopped\nCheck if the rental is still active and SSH port is exposed\nRun 'basilica status <rental-id>' to check rental status".to_string()
+            "SSH transport failed (exit 255); the client cannot determine whether the remote command started or stopped\nCheck if the rental is still active and SSH port is exposed\nRun 'tplr status <rental-id>' to check rental status".to_string()
         });
         return CliError::CommandExit { code, message };
     }
@@ -2880,7 +2867,7 @@ pub async fn handle_cp(
 /// Poll rental status until it becomes active or timeout
 async fn poll_rental_status(
     rental_id: &str,
-    api_client: &basilica_sdk::BasilicaClient,
+    api_client: &basilica_sdk::TemplarClient,
 ) -> Result<bool, CliError> {
     const INITIAL_INTERVAL: Duration = Duration::from_secs(2);
     const MAX_INTERVAL: Duration = Duration::from_secs(10);
@@ -2894,7 +2881,7 @@ async fn poll_rental_status(
         // Check if we've exceeded the maximum wait time
         if start_time.elapsed() > RENTAL_READY_TIMEOUT {
             complete_spinner_and_clear(spinner);
-            println!("The rental is not yet up. Please wait for a while and SSH manually using `basilica ssh`.");
+            println!("The rental is not yet up. Please wait for a while and SSH manually using `tplr ssh`.");
             return Ok(false);
         }
 
@@ -2968,7 +2955,7 @@ fn is_private_ip(ip: &str) -> bool {
 /// Poll secure cloud rental status until it becomes running or timeout
 async fn poll_secure_cloud_rental_status(
     rental_id: &str,
-    api_client: &basilica_sdk::BasilicaClient,
+    api_client: &basilica_sdk::TemplarClient,
 ) -> Result<Option<basilica_sdk::types::SecureCloudRentalListItem>, CliError> {
     const INITIAL_INTERVAL: Duration = Duration::from_secs(5);
     const MAX_INTERVAL: Duration = Duration::from_secs(15);
@@ -2982,7 +2969,7 @@ async fn poll_secure_cloud_rental_status(
         // Check if we've exceeded the maximum wait time
         if start_time.elapsed() > RENTAL_READY_TIMEOUT {
             complete_spinner_and_clear(spinner);
-            println!("The rental is not yet up. Please wait for a while and SSH manually using `basilica ssh`.");
+            println!("The rental is not yet up. Please wait for a while and SSH manually using `tplr ssh`.");
             return Ok(None);
         }
 
@@ -3098,7 +3085,7 @@ async fn retry_ssh_connection(
                     attempt - 1,
                     start_time.elapsed().as_secs(),
                 )
-                .suggestion("The SSH service may not be ready yet. Wait a minute and try 'basilica ssh <rental_id>'"),
+                .suggestion("The SSH service may not be ready yet. Wait a minute and try 'tplr ssh <rental_id>'"),
             ));
         }
 
@@ -3166,12 +3153,10 @@ fn display_ssh_connection_instructions(
     println!();
 
     // Option 1: Using basilica CLI (simplest)
-    println!("  1. Using Basilica CLI:");
+    println!("  1. Using Templar CLI:");
     println!(
         "     {}",
-        console::style(format!("basilica ssh {}", name))
-            .cyan()
-            .bold()
+        console::style(format!("tplr ssh {}", name)).cyan().bold()
     );
     println!();
 
@@ -3193,6 +3178,46 @@ fn display_ssh_connection_instructions(
     Ok(())
 }
 
+/// User and port for a Citadel rental's plain `ssh` line, from the
+/// API's `ssh_command`. Falls back to `ubuntu` on port 22, as before.
+fn status_ssh_user_and_port(ssh_command: Option<&str>) -> (String, u16) {
+    ssh_command
+        .filter(|cmd| cmd.contains('@'))
+        .and_then(|cmd| parse_ssh_credentials(cmd).ok())
+        .map(|(_, port, user)| (user, port))
+        .unwrap_or_else(|| ("ubuntu".to_string(), 22))
+}
+
+/// Print the `SSH:` line of `tplr status` for a Citadel GPU or CPU
+/// rental, with `-i` when the rental's key is on this machine and `-p` when
+/// the port is not 22.
+fn print_status_ssh(ip: &str, ssh_command: Option<&str>, ssh_public_key: Option<&str>) {
+    let (username, port) = status_ssh_user_and_port(ssh_command);
+    match ssh_public_key.map(find_private_key_for_public_key) {
+        Some(Ok(private_key_path)) => println!(
+            "  SSH: {}",
+            style(crate::ssh::plain_ssh_command(
+                Some(&private_key_path),
+                port,
+                &username,
+                ip
+            ))
+            .cyan()
+        ),
+        Some(Err(_)) => {
+            println!(
+                "  SSH: {}",
+                crate::ssh::plain_ssh_command(None, port, &username, ip)
+            );
+            println!("  SSH Key: {}", style("Not found locally").yellow());
+        }
+        None => println!(
+            "  SSH: {}",
+            crate::ssh::plain_ssh_command(None, port, &username, ip)
+        ),
+    }
+}
+
 /// Display SSH connection instructions for secure cloud rentals
 fn display_secure_cloud_reconnection_instructions(
     name: &str,
@@ -3208,12 +3233,10 @@ fn display_secure_cloud_reconnection_instructions(
     println!();
 
     // Option 1: Using basilica CLI (simplest)
-    println!("  1. Using Basilica CLI:");
+    println!("  1. Using Templar CLI:");
     println!(
         "     {}",
-        console::style(format!("basilica ssh {}", name))
-            .cyan()
-            .bold()
+        console::style(format!("tplr ssh {}", name)).cyan().bold()
     );
     println!();
 
@@ -3280,10 +3303,10 @@ fn display_rental_status_with_details(
             println!();
 
             // Option 1: Using basilica CLI (simplest)
-            println!("  1. Using Basilica CLI:");
+            println!("  1. Using Templar CLI:");
             println!(
                 "     {}",
-                console::style(format!("basilica ssh {}", status.name))
+                console::style(format!("tplr ssh {}", status.name))
                     .cyan()
                     .bold()
             );
@@ -3325,31 +3348,31 @@ fn display_ps_quick_start_commands() {
 
     println!(
         "  {} {}",
-        style("basilica ssh").yellow().bold(),
+        style("tplr ssh").yellow().bold(),
         style("- Connect to your rental").dim()
     );
 
     println!(
         "  {} {}",
-        style("basilica exec").yellow().bold(),
+        style("tplr exec").yellow().bold(),
         style("- Run commands on your rental").dim()
     );
 
     println!(
         "  {} {}",
-        style("basilica logs").yellow().bold(),
+        style("tplr logs").yellow().bold(),
         style("- Stream container logs").dim()
     );
 
     println!(
         "  {} {}",
-        style("basilica status").yellow().bold(),
+        style("tplr status").yellow().bold(),
         style("- Check status of a specific rental").dim()
     );
 
     println!(
         "  {} {}",
-        style("basilica down").yellow().bold(),
+        style("tplr down").yellow().bold(),
         style("- Stop a GPU rental").dim()
     );
 }
@@ -3373,14 +3396,41 @@ fn check_all_listed(unlisted: &[String]) -> Result<(), CliError> {
     Err(CliError::Internal(
         eyre!("Could not list {}", unlisted.join("; "))
             .note("Rentals of that kind were not stopped and may still be billing")
-            .suggestion("Run 'basilica down --all' again"),
+            .suggestion("Run 'tplr down --all' again"),
     ))
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn status_ssh_line_keeps_a_non_default_port() {
+        assert_eq!(
+            super::status_ssh_user_and_port(Some("ssh -p 2222 shadeform@1.2.3.4")),
+            ("shadeform".to_string(), 2222)
+        );
+        assert_eq!(
+            super::status_ssh_user_and_port(Some("ssh ubuntu@1.2.3.4")),
+            ("ubuntu".to_string(), 22)
+        );
+        assert_eq!(
+            super::status_ssh_user_and_port(None),
+            ("ubuntu".to_string(), 22)
+        );
+        let (user, port) = super::status_ssh_user_and_port(Some("ssh -p 2222 shadeform@1.2.3.4"));
+        assert_eq!(
+            crate::ssh::plain_ssh_command(None, port, &user, "1.2.3.4"),
+            "ssh -p 2222 shadeform@1.2.3.4"
+        );
+        let (user, port) = super::status_ssh_user_and_port(Some("ssh ubuntu@1.2.3.4"));
+        assert_eq!(
+            crate::ssh::plain_ssh_command(None, port, &user, "1.2.3.4"),
+            "ssh ubuntu@1.2.3.4"
+        );
+    }
     use super::{
-        exec_status_result, format_ps_footer, format_total_hourly_cost, total_hourly_cost,
+        citadel_offering_not_rentable, exec_status_result, format_ps_footer,
+        format_total_hourly_cost, total_hourly_cost,
     };
     use crate::CliError;
     use basilica_common::ssh::SshCommandStatus;
@@ -3419,7 +3469,7 @@ mod tests {
                 message: Some(message),
             } => {
                 assert!(message.contains("cannot determine whether the remote command started"));
-                assert!(message.contains("basilica status <rental-id>"));
+                assert!(message.contains("tplr status <rental-id>"));
             }
             other => panic!("unexpected error: {other:?}"),
         }
@@ -3484,5 +3534,26 @@ mod tests {
             format_ps_footer(3, 4.05, Decimal::new(2310, 2)),
             "Total rentals: 3\nCombined hourly price: $4.05/h\nAccrued cost: $23.10"
         );
+    }
+
+    /// #637 (c): an id that is listed but out of stock is not reported as
+    /// unknown.
+    #[test]
+    fn a_listed_but_unavailable_offering_is_not_called_unknown() {
+        let unavailable = format!(
+            "{:?}",
+            citadel_offering_not_rentable("hyperstack-111", true)
+        );
+        assert!(
+            unavailable
+                .contains("is not available right now (out of stock or no compatible OS image)"),
+            "{unavailable}"
+        );
+        assert!(!unavailable.contains("was not found"), "{unavailable}");
+        let gone = format!(
+            "{:?}",
+            citadel_offering_not_rentable("hyperstack-111", false)
+        );
+        assert!(gone.contains("was not found"), "{gone}");
     }
 }

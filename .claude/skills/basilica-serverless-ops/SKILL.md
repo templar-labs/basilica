@@ -1,15 +1,15 @@
 ---
 name: basilica-serverless-ops
-description: Use when the user wants to deploy apps, APIs, inference endpoints, or Tau agents with the Basilica CLI.
+description: Use when the user wants to deploy apps, APIs, inference endpoints, or Tau agents with the Templar CLI (`tplr`).
 ---
 
-# Basilica Serverless Ops
+# Templar Serverless Ops
 
 Use this skill for the managed deployment surface exposed by the CLI:
 
-- generic `basilica deploy`
+- generic `tplr deploy`
 - inference templates like `vllm` and `sglang`
-- `basilica summon tau`
+- `tplr summon tau`
 - deployment logs, status, scale, and delete
 - share-token operations for private deployments
 
@@ -29,13 +29,13 @@ Prefer rentals instead when the user needs SSH, custom system control, distribut
 Authenticate:
 
 ```bash
-basilica login
+tplr login
 ```
 
 Check spendability:
 
 ```bash
-basilica balance
+tplr balance
 ```
 
 Before you create a deployment, decide:
@@ -51,13 +51,13 @@ Before you create a deployment, decide:
 Inline Python:
 
 ```bash
-basilica deploy 'print("hello")' --name hello --port 8000 --ttl 300
+tplr deploy 'print("hello")' --name hello --port 8000 --ttl 300
 ```
 
 Python file:
 
 ```bash
-basilica deploy my_api.py \
+tplr deploy my_api.py \
   --name my-api \
   --port 8000 \
   --pip fastapi uvicorn \
@@ -67,7 +67,7 @@ basilica deploy my_api.py \
 Container image:
 
 ```bash
-basilica deploy nginxinc/nginx-unprivileged:alpine \
+tplr deploy nginxinc/nginx-unprivileged:alpine \
   --name nginx-demo \
   --port 8080 \
   --cpu 250m \
@@ -78,7 +78,7 @@ basilica deploy nginxinc/nginx-unprivileged:alpine \
 GPU-backed deploy:
 
 ```bash
-basilica deploy inference.py \
+tplr deploy inference.py \
   --name gpu-model \
   --gpu 1 \
   --gpu-model H100 \
@@ -89,7 +89,7 @@ basilica deploy inference.py \
 Persistent storage:
 
 ```bash
-basilica deploy hello.py \
+tplr deploy hello.py \
   --name stateful-app \
   --storage \
   --storage-path /data
@@ -100,35 +100,35 @@ basilica deploy hello.py \
 List:
 
 ```bash
-basilica deploy ls
-basilica deploy ls --json
+tplr deploy ls
+tplr deploy ls --json
 ```
 
 Status:
 
 ```bash
-basilica deploy status my-app
-basilica deploy status my-app --show-phases
+tplr deploy status my-app
+tplr deploy status my-app --show-phases
 ```
 
 Logs:
 
 ```bash
-basilica deploy logs my-app
-basilica deploy logs my-app --follow
-basilica deploy logs my-app --tail 100
+tplr deploy logs my-app
+tplr deploy logs my-app --follow
+tplr deploy logs my-app --tail 100
 ```
 
 Scale:
 
 ```bash
-basilica deploy scale my-app --replicas 3
+tplr deploy scale my-app --replicas 3
 ```
 
 Delete:
 
 ```bash
-basilica deploy delete my-app --yes
+tplr deploy delete my-app --yes
 ```
 
 Always use `deploy delete`, not stale `deployments delete` variants from older examples.
@@ -138,13 +138,13 @@ Always use `deploy delete`, not stale `deployments delete` variants from older e
 vLLM:
 
 ```bash
-basilica deploy vllm Qwen/Qwen2.5-0.5B-Instruct --name my-llm
+tplr deploy vllm Qwen/Qwen2.5-0.5B-Instruct --name my-llm
 ```
 
 SGLang:
 
 ```bash
-basilica deploy sglang Qwen/Qwen2.5-0.5B-Instruct --name my-sglang
+tplr deploy sglang Qwen/Qwen2.5-0.5B-Instruct --name my-sglang
 ```
 
 For large or unusual models, expect to tune health checks, GPU count, memory, or move to rentals.
@@ -152,7 +152,7 @@ For large or unusual models, expect to tune health checks, GPU count, memory, or
 ## Tau
 
 ```bash
-basilica summon tau
+tplr summon tau
 ```
 
 Tau template env requirements:
@@ -169,15 +169,15 @@ Optional Tau env:
 Deploy privately:
 
 ```bash
-basilica deploy my_api.py --name private-app --port 8000 --private
+tplr deploy my_api.py --name private-app --port 8000 --private
 ```
 
 Manage share tokens:
 
 ```bash
-basilica deploy share-token status private-app
-basilica deploy share-token regenerate private-app
-basilica deploy share-token revoke private-app --yes
+tplr deploy share-token status private-app
+tplr deploy share-token regenerate private-app
+tplr deploy share-token revoke private-app --yes
 ```
 
 Current behavior:
@@ -190,7 +190,7 @@ Current behavior:
 Spread replicas across nodes:
 
 ```bash
-basilica deploy hashicorp/http-echo:latest \
+tplr deploy hashicorp/http-echo:latest \
   --name spread-demo \
   --port 5678 \
   --replicas 2 \
@@ -200,7 +200,7 @@ basilica deploy hashicorp/http-echo:latest \
 Use explicit spread policy:
 
 ```bash
-basilica deploy image \
+tplr deploy image \
   --name app \
   --replicas 4 \
   --spread-mode required \
@@ -216,7 +216,7 @@ basilica deploy image \
 
 ## Good Agent Flow
 
-1. check `basilica balance`
+1. check `tplr balance`
 2. pick the deploy shape
 3. deploy with `--ttl` unless persistence is required
 4. watch status/logs until the URL is usable

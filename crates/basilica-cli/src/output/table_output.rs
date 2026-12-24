@@ -1242,7 +1242,7 @@ pub fn display_rental_usage_detail(usage: &RentalUsageResponse) -> Result<()> {
     println!("{}", style("Quick Commands:").cyan().bold());
     println!(
         "  {} {}",
-        style("basilica ps").yellow().bold(),
+        style("tplr ps").yellow().bold(),
         style("- List active rentals with pricing and cost information").dim()
     );
 
@@ -1325,7 +1325,7 @@ pub fn display_usage_history(history: &UsageHistoryResponse) -> Result<()> {
     println!("{}", style("Quick Commands:").cyan().bold());
     println!(
         "  {} {}",
-        style("basilica balance").yellow().bold(),
+        style("tplr balance").yellow().bold(),
         style("- Show your current credit balance").dim()
     );
 
@@ -1412,6 +1412,29 @@ fn render_rental_history_with_context(
     render_adaptive_table_with_context(Table::new(rows), adaptive, output, context)
 }
 
+/// The provider's reasons for rentals that have one (#637), one line per
+/// rental under the table: `name (status): reason`. `None` when no rental has
+/// a reason, so tables without failures print nothing extra.
+pub(crate) fn render_status_reasons<'a>(
+    items: impl IntoIterator<Item = (String, &'a str, Option<&'a str>)>,
+) -> Option<String> {
+    let lines: Vec<String> = items
+        .into_iter()
+        .filter_map(|(name, status, reason)| {
+            let reason = reason.map(str::trim).filter(|r| !r.is_empty())?;
+            Some(format!("  {name} ({status}): {reason}"))
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}\n{}",
+        style("Reasons:").yellow(),
+        lines.join("\n")
+    ))
+}
+
 /// Display historical rental data from billing service
 pub fn display_rental_history(
     rentals: &[&HistoricalRentalItem],
@@ -1421,8 +1444,33 @@ pub fn display_rental_history(
         "{}",
         render_rental_history_with_context(rentals, output, RenderContext::stdout())
     );
+    print_history_reasons(rentals);
 
     Ok(())
+}
+
+fn print_history_reasons(rentals: &[&HistoricalRentalItem]) {
+    if let Some(reasons) = render_status_reasons(rentals.iter().map(|r| {
+        (
+            historical_rental_name(r),
+            r.status.as_str(),
+            r.status_reason.as_deref(),
+        )
+    })) {
+        println!("{reasons}");
+    }
+}
+
+fn print_secure_cloud_reasons(rentals: &[&basilica_sdk::types::SecureCloudRentalListItem]) {
+    if let Some(reasons) = render_status_reasons(rentals.iter().map(|r| {
+        (
+            r.name.clone(),
+            r.status.as_str(),
+            r.status_reason.as_deref(),
+        )
+    })) {
+        println!("{reasons}");
+    }
 }
 
 fn render_cpu_rental_history_with_context(
@@ -1534,6 +1582,7 @@ pub fn display_cpu_rental_history(
         "{}",
         render_cpu_rental_history_with_context(rentals, output, RenderContext::stdout())
     );
+    print_history_reasons(rentals);
 
     Ok(())
 }
@@ -1642,6 +1691,7 @@ pub fn display_secure_cloud_rentals(
     );
     let rendered = render_adaptive_table_with_context(Table::new(rows), adaptive, output, context);
     println!("{rendered}");
+    print_secure_cloud_reasons(rentals);
 
     Ok(())
 }
@@ -1801,6 +1851,7 @@ pub fn display_cpu_rentals(
     );
     let rendered = render_adaptive_table_with_context(Table::new(rows), adaptive, output, context);
     println!("{rendered}");
+    print_secure_cloud_reasons(rentals);
 
     Ok(())
 }
@@ -1904,6 +1955,43 @@ mod tests {
     use super::*;
     use basilica_sdk::types::{CardPurchaseStatus, CardPurchaseSummary};
 
+    #[test]
+    fn status_reasons_list_only_rentals_with_a_reason() {
+        let none = render_status_reasons([
+            ("ok-1".to_string(), "running", None),
+            ("ok-2".to_string(), "stopped", Some("  ")),
+        ]);
+        assert_eq!(none, None);
+
+        let rendered = render_status_reasons([
+            ("ok-1".to_string(), "running", None),
+            (
+                "failed-1".to_string(),
+                "error",
+                Some("There is no deployable capacity in the cloud."),
+            ),
+        ])
+        .expect("a reason is listed");
+        let plain = console::strip_ansi_codes(&rendered).to_string();
+        assert_eq!(
+            plain,
+            "Reasons:\n  failed-1 (error): There is no deployable capacity in the cloud."
+        );
+    }
+
+    #[test]
+    fn history_item_reason_is_optional_on_the_wire() {
+        let mut item = historical_rental_fixture();
+        let json = serde_json::to_value(&item).unwrap();
+        assert!(json.get("status_reason").is_none());
+        let back: HistoricalRentalItem = serde_json::from_value(json).unwrap();
+        assert_eq!(back.status_reason, None);
+
+        item.status_reason = Some("no capacity".to_string());
+        let json = serde_json::to_value(&item).unwrap();
+        assert_eq!(json["status_reason"], "no capacity");
+    }
+
     #[derive(Tabled)]
     struct WideTestRow {
         #[tabled(rename = "Name")]
@@ -1961,6 +2049,7 @@ mod tests {
 
     fn historical_rental_fixture() -> HistoricalRentalItem {
         HistoricalRentalItem {
+            status_reason: None,
             name: Some("training-1".to_string()),
             rental_id: "rental-c1234567890".to_string(),
             node_id: Some("node-1".to_string()),

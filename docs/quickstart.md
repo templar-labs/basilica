@@ -5,31 +5,31 @@ Get from zero to a running GPU rental or deployed service in a few minutes.
 ## 1. Install the CLI
 
 ```bash
-curl -sSL https://basilica.ai/install.sh | bash
+curl -sSL https://tplr.ai/install.sh | bash
 ```
 
 Verify it's on your `$PATH`:
 
 ```bash
-basilica --version
+tplr --version
 ```
 
-Optional: install Basilica agent skills for supported coding tools:
+Optional: install Templar agent skills for supported coding tools:
 
 ```bash
-basilica skills install
+tplr skills install
 ```
 
 ## 2. Log in
 
 ```bash
-basilica login
+tplr login
 ```
 
 For headless terminals (SSH sessions, remote boxes, CI):
 
 ```bash
-basilica login --device-code
+tplr login --device-code
 ```
 
 ## 3. Fund your account (if needed)
@@ -37,12 +37,12 @@ basilica login --device-code
 Buy credits with a card ($10 to $5,000 per purchase). The CLI opens a Stripe checkout page and waits for the payment:
 
 ```bash
-basilica fund --usd 25
-basilica balance
-basilica fund list
+tplr fund --usd 25
+tplr balance
+tplr fund list
 ```
 
-> **TAO deposits are no longer accepted.** Do not send TAO to a Basilica deposit address, including one issued earlier: it will not be credited automatically. Existing credits are not affected.
+> **Crypto deposits are no longer accepted.** Do not send funds to an old deposit address, including one issued earlier: it will not be credited automatically. Existing credits are not affected.
 
 ---
 
@@ -53,20 +53,20 @@ Use this path when you need SSH access — training, custom environments, long-l
 ### Browse available GPUs
 
 ```bash
-basilica ls
+tplr ls
 ```
 
 Filter by GPU type, region, or spot:
 
 ```bash
-basilica ls --gpu h100 --region US
-basilica ls --gpu a100 --exclude-spot
+tplr ls --gpu h100 --region US
+tplr ls --gpu a100 --exclude-spot
 ```
 
 ### Start a rental
 
 ```bash
-basilica up --gpu h100 --gpu-count 1
+tplr up --gpu h100 --gpu-count 1
 ```
 
 The CLI prompts for a name and your SSH key, then returns a rental ID and connection info.
@@ -74,17 +74,17 @@ The CLI prompts for a name and your SSH key, then returns a rental ID and connec
 ### Work with your rental
 
 ```bash
-basilica ps                    # list active rentals
-basilica status <rental-id>    # details
-basilica ssh <rental-id>       # interactive shell
-basilica exec <rental-id> -- nvidia-smi
-basilica cp ./local-file <rental-id>:/workspace/
+tplr ps                    # list active rentals
+tplr status <rental-id>    # details
+tplr ssh <rental-id>       # interactive shell
+tplr exec "nvidia-smi" --target <rental-id>
+tplr cp ./local-file <rental-id>:/workspace/
 ```
 
 ### Tear it down
 
 ```bash
-basilica down <rental-id>
+tplr down <rental-id>
 ```
 
 ---
@@ -96,9 +96,9 @@ Use this path when you want a public HTTP endpoint, a containerized app, or a ho
 ### Basic deploy
 
 ```bash
-basilica deploy my-app nginx:latest --port 80 --ttl 3600
-basilica deploy status my-app
-basilica deploy logs my-app
+tplr deploy my-app nginx:latest --port 80 --ttl 3600
+tplr deploy status my-app
+tplr deploy logs my-app
 ```
 
 `--ttl` ensures the deployment auto-cleans; drop it for a persistent service.
@@ -106,21 +106,21 @@ basilica deploy logs my-app
 ### Inference servers
 
 ```bash
-basilica deploy vllm my-llm --model meta-llama/Meta-Llama-3-8B-Instruct
-basilica deploy sglang my-sglang --model Qwen/Qwen2.5-7B-Instruct
+tplr deploy vllm my-llm --model meta-llama/Meta-Llama-3-8B-Instruct
+tplr deploy sglang my-sglang --model Qwen/Qwen2.5-7B-Instruct
 ```
 
 ### Scale and share
 
 ```bash
-basilica deploy scale my-app --replicas 3
-basilica deploy share-token my-app          # generate token for private deploys
+tplr deploy scale my-app --replicas 3
+tplr deploy share-token my-app          # generate token for private deploys
 ```
 
 ### Delete
 
 ```bash
-basilica deploy delete my-app
+tplr deploy delete my-app
 ```
 
 ---
@@ -128,15 +128,15 @@ basilica deploy delete my-app
 ## Drive it from Python
 
 ```bash
-pip install basilica-sdk
-basilica tokens create my-agent-token
-export BASILICA_API_TOKEN="basilica_..."
+pip install tplr-sdk
+tplr tokens create my-agent-token
+export TPLR_API_TOKEN="basilica_..."
 ```
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # Health
 print(client.health_check().status)
@@ -161,19 +161,19 @@ See [GETTING-STARTED.md](GETTING-STARTED.md) for the full SDK walkthrough.
 
 ### CLI install didn't land in `$PATH`
 
-The installer writes to `~/.basilica/bin`. Add it to your shell profile:
+The installer writes to `~/.tplr/bin`. Add it to your shell profile:
 
 ```bash
-echo 'export PATH="$HOME/.basilica/bin:$PATH"' >> ~/.bashrc
+echo 'export PATH="$HOME/.tplr/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-### `basilica login` can't open a browser
+### `tplr login` can't open a browser
 
 Use device-code flow:
 
 ```bash
-basilica login --device-code
+tplr login --device-code
 ```
 
 ### API token auth fails from Python
@@ -181,13 +181,13 @@ basilica login --device-code
 Confirm the env var is exported in the shell running your script:
 
 ```bash
-echo $BASILICA_API_TOKEN
+echo $TPLR_API_TOKEN
 ```
 
 Create a fresh token if needed:
 
 ```bash
-basilica tokens create fresh-token
+tplr tokens create fresh-token
 ```
 
 ### Something else

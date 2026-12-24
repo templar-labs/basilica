@@ -1,10 +1,10 @@
-//! SSH key management handlers for the Basilica CLI
+//! SSH key management handlers for the Templar CLI
 
 use crate::error::CliError;
 use crate::interactive::gate::{self, ask_confirm, ask_select, ask_text, Interactivity};
 use crate::output::{compress_path, json_output, print_success, print_warning};
 use crate::ssh::{find_local_public_key_path, same_public_key};
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use console::style;
 use dialoguer::theme::ColorfulTheme;
 use etcetera::{choose_base_strategy, BaseStrategy};
@@ -12,7 +12,7 @@ use ssh_key::PublicKey;
 use std::fs;
 use std::path::PathBuf;
 
-/// Generate a new SSH key for Basilica
+/// Generate a new SSH key for Templar
 async fn generate_ssh_key() -> Result<PathBuf, CliError> {
     let strategy = choose_base_strategy().map_err(|e| {
         CliError::Internal(color_eyre::eyre::eyre!(
@@ -230,7 +230,7 @@ pub async fn select_and_read_ssh_key() -> Result<SelectedSshKey, CliError> {
 
 /// Handle adding a new SSH key
 pub async fn handle_add_ssh_key(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     name: Option<String>,
     file: Option<PathBuf>,
 ) -> Result<(), CliError> {
@@ -353,7 +353,8 @@ pub async fn handle_add_ssh_key(
                 field: "ssh_key_already_registered".into(),
                 hint: format!(
                     "An SSH key '{}' is already registered. Only one SSH key is allowed per user. \
-                     Run `basilica ssh-keys delete -y` first, then re-run this command to register a new one.",
+                     Run `tplr ssh-keys delete -y` first, then re-run this command to register a new one. \
+                     Existing rentals keep accepting only the key they were created with.",
                     existing.name
                 ),
             });
@@ -364,12 +365,16 @@ pub async fn handle_add_ssh_key(
             existing.name
         ));
         print_warning("Note: Only one SSH key is allowed per user.");
+        print_warning(
+            "Existing rentals keep accepting only the key they were created with; \
+             the new key applies to rentals you create from now on.",
+        );
 
         let confirmed = ask_confirm(
             "replace_existing",
             "Do you want to replace it with the new key?",
             false,
-            "Run `basilica ssh-keys delete -y` first, then re-run this command to register a new key.",
+            "Run `tplr ssh-keys delete -y` first, then re-run this command to register a new key.",
         )?;
         if !confirmed {
             println!("Operation cancelled.");
@@ -394,7 +399,7 @@ pub async fn handle_add_ssh_key(
 }
 
 /// Handle listing SSH keys
-pub async fn handle_list_ssh_keys(client: &BasilicaClient, json: bool) -> Result<(), CliError> {
+pub async fn handle_list_ssh_keys(client: &TemplarClient, json: bool) -> Result<(), CliError> {
     let key = client.get_ssh_key().await.map_err(CliError::Api)?;
 
     if json {
@@ -426,13 +431,13 @@ pub async fn handle_list_ssh_keys(client: &BasilicaClient, json: bool) -> Result
             println!();
             println!(
                 "{}",
-                style("Note: Only one SSH key is allowed per user.").dim()
+                style("Note: Only one SSH key is allowed per user. Each rental is created with only the key registered at that time.").dim()
             );
         }
         None => {
             println!("No SSH key registered.");
             println!();
-            println!("Add one with: {} ssh-keys add", style("basilica").cyan());
+            println!("Add one with: {} ssh-keys add", style("tplr").cyan());
         }
     }
 
@@ -441,7 +446,7 @@ pub async fn handle_list_ssh_keys(client: &BasilicaClient, json: bool) -> Result
 
 /// Handle deleting SSH key
 pub async fn handle_delete_ssh_key(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     skip_confirm: bool,
 ) -> Result<(), CliError> {
     // Check if SSH key exists

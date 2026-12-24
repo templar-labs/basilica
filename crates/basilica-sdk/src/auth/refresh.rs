@@ -168,8 +168,7 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_refusal_shows_the_provider_message() {
-        let denied =
-            "Please verify your email, then run 'basilica login' again. Help: contact@tplr.ai";
+        let denied = "Please verify your email, then run 'tplr login' again. Help: support@tplr.ai";
         // Status 500 is what Auth0 sends when a post-login Action denies a refresh
         for (status, code) in [
             (500, "access_denied"),
@@ -186,7 +185,7 @@ mod tests {
         let error = refresh_against(oauth_error(403, "access_denied", None)).await;
         assert_eq!(
             error.to_string(),
-            "Authorization denied: The login server refused to renew your session. Run 'basilica login' to sign in again."
+            "Authorization denied: The login server refused to renew your session. Run 'tplr login' to sign in again."
         );
 
         let error = refresh_against(oauth_error(
@@ -197,7 +196,7 @@ mod tests {
         .await;
         assert_eq!(
             error.to_string(),
-            "Authorization denied: user is [31mblocked. Run 'basilica login' to sign in again."
+            "Authorization denied: user is [31mblocked. Run 'tplr login' to sign in again."
         );
     }
 
@@ -212,7 +211,7 @@ mod tests {
         assert!(matches!(&error, AuthError::InvalidToken(_)), "{error}");
         assert_eq!(
             error.to_string(),
-            "Invalid token: Your saved login is no longer accepted: Unknown or invalid refresh token. Run 'basilica login' to sign in again."
+            "Invalid token: Your saved login is no longer accepted: Unknown or invalid refresh token. Run 'tplr login' to sign in again."
         );
     }
 

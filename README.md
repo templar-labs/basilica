@@ -1,11 +1,11 @@
-# Basilica
+# Templar
 
-On-demand access to the Basilica GPU cloud — via CLI, Python SDK, and programmatic APIs.
+On-demand access to the Templar GPU cloud — via CLI, Python SDK, and programmatic APIs.
 
-This repository is the public surface for Basilica users: the `basilica` CLI, the Python and Rust SDKs, and runnable examples.
+This repository is the public surface for Templar users: the `tplr` CLI, the Python and Rust SDKs, and runnable examples.
 
 This distribution is generated from `public/` in the
-[Basilica development monorepo](https://github.com/templar-labs/tplr).
+[Templar development monorepo](https://github.com/templar-labs/tplr).
 CLI/SDK releases and public issues remain here. Maintainers carry accepted
 community changes into the monorepo before regenerating this public tree;
 see [contributing](.github/CONTRIBUTING.md).
@@ -16,25 +16,25 @@ Building the Rust CLI, SDK, or other workspace crates from source requires Rust
 ---
 
 **Quick links:**
-[Getting Started](docs/GETTING-STARTED.md) · [Quickstart](docs/quickstart.md) · [Examples](examples/) · [Agent Cloud Ops](docs/agent-cloud-ops.md) · [Website](https://basilica.ai/) · [Discord](https://discord.gg/Cy7c9vPsNK)
+[Getting Started](docs/GETTING-STARTED.md) · [Quickstart](docs/quickstart.md) · [Examples](examples/) · [Agent Cloud Ops](docs/agent-cloud-ops.md) · [Website](https://tplr.ai/) · [Discord](https://discord.gg/Cy7c9vPsNK)
 
 ## Install the CLI
 
 ```bash
-curl -sSL https://basilica.ai/install.sh | bash
-basilica login
+curl -sSL https://tplr.ai/install.sh | bash
+tplr login
 ```
 
 For headless shells or remote servers:
 
 ```bash
-basilica login --device-code
+tplr login --device-code
 ```
 
 For coding agents:
 
 ```bash
-basilica skills install
+tplr skills install
 ```
 
 ## What you can do
@@ -42,31 +42,31 @@ basilica skills install
 - **Rent GPUs directly** — SSH-accessible machines (secure cloud or community cloud) for training, inference, and interactive work.
 - **Deploy services** — stand up public HTTP endpoints, inference servers (vLLM, SGLang), Tau agents, or custom containers.
 - **Drive it from Python** — provision, monitor, and tear down resources programmatically with the Python SDK.
-- **Fund with a card** — buy credits with `basilica fund --usd 25` or from the Python SDK (0.37.0 or newer), and track payments with `basilica fund list`.
+- **Fund with a card** — buy credits with `tplr fund --usd 25` or from the Python SDK (0.37.0 or newer), and track payments with `tplr fund list`.
 
-> **TAO deposits are no longer accepted.** Do not send TAO to a Basilica deposit address, including one issued earlier: it will not be credited automatically. Existing credits are not affected.
+> **Crypto deposits are no longer accepted.** Do not send funds to an old deposit address, including one issued earlier: it will not be credited automatically. Existing credits are not affected.
 
 ## CLI at a glance
 
 ```bash
 # Browse available GPUs
-basilica ls
+tplr ls
 
 # Rent a machine
-basilica up --gpu h100 --gpu-count 1
+tplr up --gpu h100 --gpu-count 1
 
 # List your active rentals
-basilica ps
+tplr ps
 
 # SSH into a rental
-basilica ssh <rental-id>
+tplr ssh <rental-id>
 
 # Deploy an HTTP service
-basilica deploy my-app nginx:latest --port 80 --ttl 3600
+tplr deploy my-app nginx:latest --port 80 --ttl 3600
 
 # Tear down
-basilica down <rental-id>
-basilica deploy delete my-app
+tplr down <rental-id>
+tplr deploy delete my-app
 ```
 
 See [`docs/quickstart.md`](docs/quickstart.md) for a full walkthrough.
@@ -74,14 +74,14 @@ See [`docs/quickstart.md`](docs/quickstart.md) for a full walkthrough.
 ## Python SDK
 
 ```bash
-pip install basilica-sdk
-export BASILICA_API_TOKEN="basilica_..."
+pip install tplr-sdk
+export TPLR_API_TOKEN="basilica_..."
 ```
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 health = client.health_check()
 print(health.status)
 ```
@@ -90,7 +90,7 @@ Full guide: [`docs/GETTING-STARTED.md`](docs/GETTING-STARTED.md). Working exampl
 
 ## Repository layout
 
-- `crates/basilica-cli/` — the `basilica` CLI
+- `crates/basilica-cli/` — the `tplr` CLI
 - `crates/basilica-sdk/` — Rust SDK for the public API
 - `crates/basilica-sdk-python/` — Python bindings for the SDK
 - `crates/basilica-common/` — shared types and utilities

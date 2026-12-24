@@ -1,17 +1,17 @@
-//! Volume management handlers for the Basilica CLI
+//! Volume management handlers for the Templar CLI
 
 use crate::error::CliError;
 use crate::output::{json_output, print_success, table_output};
 use crate::progress::{complete_spinner_and_clear, complete_spinner_error, create_spinner};
 use basilica_sdk::types::{AttachVolumeRequest, CreateVolumeRequest, VolumeResponse, VolumeStatus};
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use console::{style, Term};
 use dialoguer::{theme::ColorfulTheme, Confirm, Input, Select};
 
 /// Pricing constant: $0.000096774 per GB per hour (~$0.07/GB/month)
 const VOLUME_PRICE_PER_GB_HOUR: f64 = 0.000096774;
 
-/// Volume-capable availability zone roots and their public Basilica regions.
+/// Volume-capable availability zone roots and their public Templar regions.
 const VOLUME_PROVIDERS: &[(&str, &[&str])] =
     &[("cyan", &["us-texas-1", "ca-quebec-1", "no-vestland-1"])];
 
@@ -31,7 +31,7 @@ fn is_legacy_volume_provider(provider: &str) -> bool {
 
 fn warn_legacy_volume_provider(provider: &str) {
     eprintln!(
-        "Warning: '{}' is a legacy secure-cloud provider tag. Basilica secure-cloud \
+        "Warning: '{}' is a legacy secure-cloud provider tag. Templar secure-cloud \
          V2 uses public availability zone root names instead; update \
          provider/region inputs to public availability zone root and region \
          values.",
@@ -200,11 +200,11 @@ fn truncate(s: &str, max_len: usize) -> String {
 /// Select a volume interactively
 ///
 /// # Arguments
-/// * `client` - Basilica client
+/// * `client` - Templar client
 /// * `prompt` - Prompt text to display
 /// * `status_filter` - Optional filter for volume status (None = all statuses)
 async fn select_volume(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     prompt: &str,
     status_filter: Option<VolumeStatus>,
 ) -> Result<VolumeResponse, CliError> {
@@ -226,10 +226,10 @@ async fn select_volume(
     if filtered_volumes.is_empty() {
         let msg = match status_filter {
             Some(VolumeStatus::Available) => {
-                "No available volumes found.\nCreate one with: basilica volumes create"
+                "No available volumes found.\nCreate one with: tplr volumes create"
             }
             Some(VolumeStatus::Attached) => "No attached volumes found.",
-            _ => "No volumes found.\nCreate one with: basilica volumes create",
+            _ => "No volumes found.\nCreate one with: tplr volumes create",
         };
         return Err(CliError::Internal(color_eyre::eyre::eyre!(msg)));
     }
@@ -295,10 +295,10 @@ async fn select_volume(
 /// Select a rental compatible with a volume (same availability zone root and region)
 ///
 /// # Arguments
-/// * `client` - Basilica client
+/// * `client` - Templar client
 /// * `volume` - Volume to find compatible rentals for
 async fn select_rental_for_volume(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     volume: &VolumeResponse,
 ) -> Result<String, CliError> {
     // Fetch both GPU and CPU secure cloud rentals in parallel
@@ -348,7 +348,7 @@ async fn select_rental_for_volume(
             "No compatible rentals found.\n\n\
              Volume '{}' is in availability zone '{}/{}'.\n\
              You need an active rental in the same availability zone root and region to attach this volume.\n\n\
-             Start a new rental with: basilica up --compute secure-cloud",
+             Start a new rental with: tplr up --compute secure-cloud",
             volume.name,
             volume.provider,
             volume.region
@@ -413,7 +413,7 @@ async fn select_rental_for_volume(
 
 /// Find a volume by ID or name from the user's volumes
 async fn find_volume_by_id_or_name(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     volume_identifier: &str,
 ) -> Result<VolumeResponse, CliError> {
     let response = client.list_volumes().await.map_err(CliError::Api)?;
@@ -438,14 +438,14 @@ async fn find_volume_by_id_or_name(
     }
 
     Err(CliError::Internal(color_eyre::eyre::eyre!(
-        "Volume '{}' not found. Use 'basilica volumes list' to see your volumes.",
+        "Volume '{}' not found. Use 'tplr volumes list' to see your volumes.",
         volume_identifier
     )))
 }
 
 /// Handle creating a new volume
 pub async fn handle_create_volume(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     name: Option<String>,
     size: Option<u32>,
     provider: Option<String>,
@@ -551,7 +551,7 @@ pub async fn handle_create_volume(
 
 /// Handle listing volumes
 pub async fn handle_list_volumes(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     output: crate::cli::commands::ResolvedOutput,
 ) -> Result<(), CliError> {
     let response = client.list_volumes().await.map_err(CliError::Api)?;
@@ -564,10 +564,7 @@ pub async fn handle_list_volumes(
     if response.volumes.is_empty() {
         println!("No volumes found.");
         println!();
-        println!(
-            "Create one with: {}",
-            style("basilica volumes create").cyan()
-        );
+        println!("Create one with: {}", style("tplr volumes create").cyan());
         return Ok(());
     }
 
@@ -581,7 +578,7 @@ pub async fn handle_list_volumes(
 
 /// Handle deleting a volume
 pub async fn handle_delete_volume(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     volume_identifier: Option<String>,
     skip_confirm: bool,
     json: bool,
@@ -605,7 +602,7 @@ pub async fn handle_delete_volume(
         let message = match volume.status {
             VolumeStatus::Attached => {
                 format!(
-                    "Cannot delete volume '{}' because it is attached to rental '{}'.\nDetach it first with: basilica volumes detach {}",
+                    "Cannot delete volume '{}' because it is attached to rental '{}'.\nDetach it first with: tplr volumes detach {}",
                     volume.name,
                     volume.rental_id.as_deref().unwrap_or("unknown"),
                     volume.name
@@ -690,7 +687,7 @@ pub async fn handle_delete_volume(
 
 /// Handle attaching a volume to a rental
 pub async fn handle_attach_volume(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     volume_identifier: Option<String>,
     rental_id: Option<String>,
     json: bool,
@@ -712,7 +709,7 @@ pub async fn handle_attach_volume(
     // Check if volume is already attached
     if volume.status == VolumeStatus::Attached {
         return Err(CliError::Internal(color_eyre::eyre::eyre!(
-            "Volume '{}' is already attached to rental '{}'.\nDetach it first with: basilica volumes detach {}",
+            "Volume '{}' is already attached to rental '{}'.\nDetach it first with: tplr volumes detach {}",
             volume.name,
             volume.rental_id.as_deref().unwrap_or("unknown"),
             volume.name
@@ -773,7 +770,7 @@ pub async fn handle_attach_volume(
 
 /// Handle detaching a volume from a rental
 pub async fn handle_detach_volume(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     volume_identifier: Option<String>,
     skip_confirm: bool,
     json: bool,

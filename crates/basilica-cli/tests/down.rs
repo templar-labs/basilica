@@ -1,4 +1,4 @@
-//! `basilica down` reports success only for a rental that is not running (#4539).
+//! `tplr down` reports success only for a rental that is not running (#4539).
 //! The binary runs against a recorded API that answers the stop with an empty 404,
 //! as every API before #4539 does for a rental it does not have.
 
@@ -24,7 +24,7 @@ fn listed(rentals: &[&str]) -> Value {
     json!({"total_count": rentals.len(), "rentals": rentals})
 }
 
-/// `basilica down <args>`; the Bourse rental "r1" is listed at first, and after
+/// `tplr down <args>`; the Bourse rental "r1" is listed at first, and after
 /// that `later` is
 async fn down(args: &[&str], later: ResponseTemplate) -> (bool, String) {
     down_with(args, &["r1"], later, &[]).await
@@ -79,12 +79,13 @@ async fn down_with(
     }
     let config = home.path().join("config.toml");
     std::fs::write(&config, format!("[api]\nbase_url = \"{}\"\n", server.uri())).unwrap();
-    let mut command = Command::cargo_bin("basilica").unwrap();
+    let mut command = Command::cargo_bin("tplr").unwrap();
     command
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join("config"))
         .env("XDG_DATA_HOME", home.path().join("data"))
-        .env("BASILICA_NON_INTERACTIVE", "1")
+        .env("TPLR_NON_INTERACTIVE", "1")
+        .env_remove("TPLR_API_TOKEN")
         .env_remove("BASILICA_API_TOKEN")
         .env_remove("RUST_LOG")
         .arg("--config")

@@ -16,11 +16,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from basilica import _retry
-from basilica import session as session_mod
-from basilica._retry import call_with_retry, is_transient, retry_budget_s
-from basilica.rl import RlNamespace
-from basilica.session import RlSessionClient, SessionServingError
+from tplr import _retry
+from tplr import session as session_mod
+from tplr._retry import call_with_retry, is_transient, retry_budget_s
+from tplr.rl import RlNamespace
+from tplr.session import RlSessionClient, SessionServingError
 
 
 @pytest.fixture(autouse=True)
@@ -216,7 +216,7 @@ def test_creates_are_never_retried():
 
 
 def _handle(core, s3=None):
-    from basilica.publisher import PolicyStorage, RlPolicyHandle
+    from tplr.publisher import PolicyStorage, RlPolicyHandle
 
     h = RlPolicyHandle(
         core, "pol", storage=PolicyStorage(bucket="b", endpoint="https://acc.example")
@@ -264,7 +264,7 @@ def _upload_failures():
 
 @pytest.fixture()
 def no_upload_sleep(monkeypatch):
-    from basilica import publisher
+    from tplr import publisher
 
     slept = []
     monkeypatch.setattr(publisher.time, "sleep", slept.append)
@@ -290,9 +290,9 @@ def test_upload_restarts_after_a_closed_connection(tmp_path, no_upload_sleep):
 
 def test_upload_gives_up_after_the_restarts(tmp_path, monkeypatch, no_upload_sleep):
     botocore, _ = _upload_failures()
-    monkeypatch.setenv("BASILICA_UPLOAD_RESTARTS", "2")
+    monkeypatch.setenv("TPLR_UPLOAD_RESTARTS", "2")
     # give up on the count alone (the default also waits out a 30 min stall)
-    monkeypatch.setenv("BASILICA_UPLOAD_STALL_S", "0")
+    monkeypatch.setenv("TPLR_UPLOAD_STALL_S", "0")
     f = tmp_path / "anchor.safetensors"
     f.write_bytes(b"x" * 10)
     s3 = ScriptedS3(
@@ -385,13 +385,13 @@ class _Gateway(BaseHTTPRequestHandler):
 
 @pytest.fixture()
 def core_rl():
-    pytest.importorskip("basilica._basilica")
-    import basilica
+    pytest.importorskip("tplr._basilica")
+    import tplr
 
     _Gateway.script, _Gateway.hits = [], 0
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Gateway)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield basilica.BasilicaClient(
+    yield tplr.TemplarClient(
         base_url=f"http://127.0.0.1:{httpd.server_address[1]}", api_key="k"
     ).rl
     httpd.shutdown()
@@ -405,11 +405,11 @@ def test_core_gateway_502_is_retried(core_rl):
 
 
 def test_core_dns_failure_is_transient(monkeypatch):
-    pytest.importorskip("basilica._basilica")
-    import basilica
+    pytest.importorskip("tplr._basilica")
+    import tplr
 
     monkeypatch.setenv(_retry.RETRY_BUDGET_ENV, "0")
-    rl = basilica.BasilicaClient(base_url="http://byot-retry-test.invalid", api_key="k").rl
+    rl = tplr.TemplarClient(base_url="http://byot-retry-test.invalid", api_key="k").rl
     with pytest.raises(ConnectionError) as ei:
         rl.get_session("s-1")
     assert is_transient(ei.value)

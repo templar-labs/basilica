@@ -75,7 +75,7 @@ fn render_human(err: &CliError, w: &mut dyn Write) -> std::io::Result<()> {
 fn sandbox_delete_hint(id: &str) -> String {
     format!(
         "the sandbox is billed until it expires or you delete it: \
-         basilica sandbox delete {id} --yes"
+         tplr sandbox delete {id} --yes"
     )
 }
 
@@ -102,7 +102,7 @@ mod tests {
     fn json_render_missing_prerequisite() {
         let err = CliError::MissingPrerequisite {
             field: "ssh_key".into(),
-            hint: "Run `basilica ssh-keys add` first.".into(),
+            hint: "Run `tplr ssh-keys add` first.".into(),
         };
         let mut buf = Vec::new();
         render_error(&err, RenderMode::Json, &mut buf).unwrap();
@@ -126,13 +126,13 @@ mod tests {
         assert!(v["hint"]
             .as_str()
             .unwrap()
-            .contains("basilica sandbox delete sb-0123456789abcdef"));
+            .contains("tplr sandbox delete sb-0123456789abcdef"));
 
         let mut buf = Vec::new();
         render_error(&err, RenderMode::Human, &mut buf).unwrap();
         let s = String::from_utf8(buf).unwrap();
         assert!(s.contains("sandbox sb-0123456789abcdef was created but did not start"));
-        assert!(s.contains("basilica sandbox delete sb-0123456789abcdef --yes"));
+        assert!(s.contains("tplr sandbox delete sb-0123456789abcdef --yes"));
     }
 
     #[test]

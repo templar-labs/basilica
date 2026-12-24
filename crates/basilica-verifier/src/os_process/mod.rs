@@ -114,7 +114,11 @@ impl ProcessUtils {
     pub fn process_exists(pid: u32) -> bool {
         use sysinfo::{Pid, ProcessesToUpdate, System};
 
-        let mut system = System::new_all();
+        // sysinfo cannot list processes on an unsupported platform; report the
+        // process as absent there, as sysinfo 0.39's empty snapshot did.
+        let Ok(mut system) = System::new_all() else {
+            return false;
+        };
         system.refresh_processes(ProcessesToUpdate::All, true);
         system.process(Pid::from_u32(pid)).is_some()
     }

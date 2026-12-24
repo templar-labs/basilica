@@ -7,7 +7,7 @@ use crate::error::{CliError, DeployError};
 use crate::output::print_info;
 use crate::progress::{complete_spinner_and_clear, create_spinner};
 use basilica_sdk::types::{CreateDeploymentRequest, DeploymentResponse};
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -45,7 +45,7 @@ pub fn parse_env_vars(env: &[String]) -> Result<HashMap<String, String>, DeployE
 
 /// Create deployment with exponential backoff retry
 pub async fn create_with_retry(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     request: CreateDeploymentRequest,
 ) -> Result<DeploymentResponse, CliError> {
     use rand::RngExt;
@@ -103,12 +103,12 @@ pub fn extract_quota_message(error: &basilica_sdk::error::ApiError) -> String {
 /// Wait for deployment to become ready with status updates
 ///
 /// # Arguments
-/// * `client` - The Basilica API client
+/// * `client` - The Templar API client
 /// * `name` - The deployment name to monitor
 /// * `timeout_secs` - Maximum time to wait in seconds
 /// * `service_name` - Display name for the service (e.g., "vLLM", "SGLang")
 pub async fn wait_for_ready(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     name: &str,
     timeout_secs: u32,
     service_name: &str,

@@ -1,13 +1,13 @@
 """Seeded Python Deterministic Simulation Tests for BYOT publisher & KeepClient (Epic #3931 W12b).
 
 Exercises the real production modules:
-  - basilica.publisher (RlPolicyHandle, _register_refused, _is_register_conflict,
+  - tplr.publisher (RlPolicyHandle, _register_refused, _is_register_conflict,
     _publish_failed, _register, _upload, _landed, _sweep, _pay_cleanup_debt,
     wait_until_active, _parent_rejected)
-  - basilica._multipart (MultipartUpload, sweep, part_size_for)
-  - basilica._base_match (base_digest, descriptor_bytes)
-  - basilica._pulse.codec (Snapshot.encode_step, commit_step, rollback_last_encode)
-  - basilica.session (RlSessionClient, _keep_columns, Trajectory)
+  - tplr._multipart (MultipartUpload, sweep, part_size_for)
+  - tplr._base_match (base_digest, descriptor_bytes)
+  - tplr._pulse.codec (Snapshot.encode_step, commit_step, rollback_last_encode)
+  - tplr.session (RlSessionClient, _keep_columns, Trajectory)
 
 Honors BASILICA_DST_SEED (single-seed replay) and BASILICA_DST_SEEDS (default 20;
 nightly / verification runs 1,000). Enforces >=1 fault and >=1 invariant check per
@@ -32,16 +32,16 @@ pytest.importorskip("zstandard")
 safetensors_torch = pytest.importorskip("safetensors.torch")
 pytest.importorskip("botocore")
 
-from basilica import _base_match, _multipart, publisher as pub_mod, session as sess_mod  # noqa: E402
-from basilica._pulse import codec as pulse_codec  # noqa: E402
-from basilica.publisher import (  # noqa: E402
+from tplr import _base_match, _multipart, publisher as pub_mod, session as sess_mod  # noqa: E402
+from tplr._pulse import codec as pulse_codec  # noqa: E402
+from tplr.publisher import (  # noqa: E402
     NonFiniteWeights,
     PolicyStorage,
     PublishError,
     RevisionRejected,
     RlPolicyHandle,
 )
-from basilica.session import (  # noqa: E402
+from tplr.session import (  # noqa: E402
     RETRYABLE_503_TYPES,
     RlSessionClient,
     SessionServingError,
@@ -479,7 +479,7 @@ def test_dst_publisher_lost_201_409_and_rollback(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 2. Multipart upload resume DST (basilica._multipart + RlPolicyHandle._upload)
+# 2. Multipart upload resume DST (tplr._multipart + RlPolicyHandle._upload)
 # ---------------------------------------------------------------------------
 
 

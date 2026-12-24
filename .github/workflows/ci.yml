@@ -76,8 +76,6 @@ jobs:
           sudo unzip -q -o /tmp/${PROTOC_ZIP} -d /usr/local
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
-      - name: Refresh the apt package index
-        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
@@ -95,17 +93,9 @@ jobs:
         # Guard: maturin uses pyproject.toml for the wheel version, while the
         # Rust crate reads Cargo.toml. When these drift, a tag-triggered
         # release can build wheels matching the pyproject version and get
-        # silently skipped by PyPI's `skip-existing`.
-        run: |
-          set -euo pipefail
-          cargo_ver=$(awk -F\" '/^version = / {print $2; exit}' crates/basilica-sdk-python/Cargo.toml)
-          pyproject_ver=$(awk -F\" '/^version = / {print $2; exit}' crates/basilica-sdk-python/pyproject.toml)
-          echo "Cargo.toml    version: $cargo_ver"
-          echo "pyproject.toml version: $pyproject_ver"
-          if [ "$cargo_ver" != "$pyproject_ver" ]; then
-            echo "::error file=crates/basilica-sdk-python/pyproject.toml::basilica-sdk-python version drift: Cargo.toml=$cargo_ver, pyproject.toml=$pyproject_ver"
-            exit 1
-          fi
+        # silently skipped by PyPI's `skip-existing`. The same check pins the
+        # basilica-sdk transition metapackage (compat/) to tplr-sdk==<version>.
+        run: python3 crates/basilica-sdk-python/check-version-lockstep.py
       - name: Quick check builds
         run: |
           cargo check --locked -p basilica-common -p basilica-protocol
@@ -195,8 +185,6 @@ jobs:
           sudo unzip -q -o /tmp/${PROTOC_ZIP} -d /usr/local
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
-      - name: Refresh the apt package index
-        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
@@ -245,8 +233,6 @@ jobs:
           sudo unzip -q -o /tmp/${PROTOC_ZIP} -d /usr/local
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
-      - name: Refresh the apt package index
-        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
@@ -256,8 +242,6 @@ jobs:
         uses: taiki-e/install-action@76c2e6406e52637deed7160d77bded76bd83e06e # v2.87.14
         with:
           tool: nextest
-      - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@ac083cc84672d01c60d5e8561d0a939b697de542 # v1
       - name: Build and test verifier
         run: |
           cargo build --locked -p basilica-verifier
@@ -316,8 +300,6 @@ jobs:
           sudo unzip -q -o /tmp/${PROTOC_ZIP} -d /usr/local
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
-      - name: Refresh the apt package index
-        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
@@ -331,6 +313,7 @@ jobs:
         run: |
           cargo build --locked -p basilica-cli
           cargo nextest run --locked -p basilica-cli --all-features --no-fail-fast
+          ./target/debug/tplr --help
           ./target/debug/basilica --help
 
   # Build and test Python SDK
@@ -384,8 +367,6 @@ jobs:
           rm -f /tmp/${PROTOC_ZIP}
           protoc --version
 
-      - name: Refresh the apt package index
-        run: for _ in 1 2 3; do sudo apt-get update -qq && exit 0; sleep 5; done; exit 1
       - name: Cache and install system dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
@@ -406,6 +387,24 @@ jobs:
         run: |
           rustup component add clippy
           cargo clippy --locked -p basilica-sdk-python --all-targets -- -D warnings
+
+      - name: Verify source distribution resolves standalone
+        if: matrix.python-version == '3.12'
+        working-directory: crates/basilica-sdk-python
+        # The sdist must carry every [patch.crates-io] vendor (crates/vendor/):
+        # resolve the unpacked sdist outside the checkout so a missing path
+        # dependency fails here instead of on a user's `pip install`.
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sdist"
+          rm -rf "$out"
+          uv run --no-sync maturin sdist --out "$out/dist"
+          tar -xzf "$out"/dist/*.tar.gz -C "$out"
+          sdist_root=$(find "$out" -mindepth 1 -maxdepth 1 -type d -name 'basilica_sdk-*')
+          test -f "$sdist_root/crates/vendor/sqlx-core/Cargo.toml"
+          test -f "$sdist_root/crates/vendor/sqlx-sqlite/Cargo.toml"
+          cargo metadata --format-version 1 \
+            --manifest-path "$sdist_root/crates/basilica-sdk-python/Cargo.toml" > /dev/null
 
       - name: Build and install Python SDK
         working-directory: crates/basilica-sdk-python
@@ -436,7 +435,9 @@ jobs:
       - name: Test import
         working-directory: crates/basilica-sdk-python
         run: |
-          uv run --no-sync python -c 'import basilica; print(f"SDK imported successfully. API URL: {basilica.DEFAULT_API_URL}")'
+          uv run --no-sync python -c 'import tplr; print(f"SDK imported successfully. API URL: {tplr.DEFAULT_API_URL}")'
+          # The deprecated `basilica` alias must resolve to the same package.
+          uv run --no-sync python -W ignore::DeprecationWarning -c 'import basilica, tplr; assert basilica is tplr; from basilica.exceptions import BasilicaError'
 
   # Final status check
   ci-success:

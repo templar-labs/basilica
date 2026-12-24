@@ -1,9 +1,9 @@
 # FSDP2 GRPO trainer for BYOT
 
 `byot_grpo_fsdp.py` is the trainer that produced our Qwen3-30B-A3B BYOT runs:
-GRPO against a Basilica rollout fleet, with the trainer sharded across the
+GRPO against a Templar rollout fleet, with the trainer sharded across the
 eight GPUs of one box by FSDP2. `selftest_fsdp.py` is its CPU self-test, so the
-whole thing can be reviewed and exercised without a GPU and without a Basilica
+whole thing can be reviewed and exercised without a GPU and without a Templar
 account. `router_replay.py` holds the MoE router replay and fp32 router that two
 of its flags switch on, kept beside it because that is one of the off-policy
 corrections this example exists to be built on. One warning if router replay is
@@ -72,7 +72,7 @@ uv run --no-project -q --with torch --with "transformers>=4.51,<5" --with safete
 ```
 
 `GLOO_SOCKET_IFNAME=lo` on Linux (`lo0` is the macOS loopback). No GPU, no
-network, no Basilica account, no model download: it builds a tiny random
+network, no Templar account, no model download: it builds a tiny random
 Qwen3-MoE checkpoint in a temporary directory and shards that. It prints one
 `PASS` line per check and `SELFTEST OK` at the end, and exits non-zero on the
 first failure.
@@ -390,7 +390,7 @@ the parent [`README.md`](../README.md) and
 invocation, once a box has the dependencies and the environment:
 
 ```bash
-pip install "basilica-sdk[publisher]>=0.36.1" "transformers>=4.51,<5" datasets
+pip install "basilica-sdk[publisher]>=0.37.0" "transformers>=4.51,<5" datasets
 torchrun --nproc-per-node 8 byot_grpo_fsdp.py
 ```
 

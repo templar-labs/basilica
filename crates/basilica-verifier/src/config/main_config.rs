@@ -598,7 +598,7 @@ pub struct BillingConfig {
     /// Optional service credential presented to the billing service. When set,
     /// every billing gRPC call carries it as `x-basilica-service-token`
     /// metadata. Unset keeps the previous (no credential) behaviour.
-    /// Set via `BASILCA_BILLING__SERVICE_TOKEN`; never logged.
+    /// Set via `TPLR_BILLING__SERVICE_TOKEN` (or the old `BASILCA_BILLING__SERVICE_TOKEN`); never logged.
     #[serde(default)]
     pub service_token: Option<super::SecretString>,
 }

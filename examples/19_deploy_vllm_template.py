@@ -9,12 +9,12 @@ This example demonstrates the new deploy_vllm() method which provides:
 - OpenAI-compatible API endpoints
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 19_deploy_vllm_template.py
 """
-import basilica
+import tplr
 
-client = basilica.BasilicaClient()
+client = tplr.TemplarClient()
 
 # Deploy vLLM with minimal configuration - uses defaults
 print("Deploying vLLM with Qwen/Qwen3-0.6B (default model)...")

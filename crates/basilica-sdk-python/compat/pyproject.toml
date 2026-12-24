@@ -1,0 +1,50 @@
+# `basilica-sdk` transition metapackage.
+#
+# The Templar Python SDK is published as `tplr-sdk` (import `tplr`; the
+# `basilica` import name ships inside tplr-sdk as a deprecated alias). This
+# project keeps `pip install basilica-sdk` working: it ships NO modules, only
+# a dependency on the identically versioned `tplr-sdk`, so it can never
+# conflict with tplr-sdk's files. Released from the same workflow as tplr-sdk
+# (`.github/workflows/release-python-sdk.yml`), after it.
+#
+# Version and pins are kept in lockstep with ../pyproject.toml by
+# ../bump-version.sh; tests/test_compat_metapackage.py and CI enforce it.
+
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "basilica-sdk"
+version = "0.38.0"
+description = "Transition package: the Basilica Python SDK is now tplr-sdk (import tplr). Installs tplr-sdk."
+readme = "README.md"
+license = { text = "MIT OR Apache-2.0" }
+authors = [{ name = "Templar", email = "info@tplr.ai" }]
+requires-python = ">=3.10"
+keywords = ["templar", "tplr", "basilica", "gpu", "cloud", "deployment"]
+classifiers = [
+  "Development Status :: 7 - Inactive",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+]
+dependencies = ["tplr-sdk==0.38.0"]
+
+[project.optional-dependencies]
+# Keeps `pip install 'basilica-sdk[publisher]'` meaning what it did.
+publisher = ["tplr-sdk[publisher]==0.38.0"]
+
+[project.urls]
+Homepage = "https://tplr.ai"
+Documentation = "https://docs.tplr.ai"
+Repository = "https://github.com/templar-labs/basilica"
+"Replacement package" = "https://pypi.org/project/tplr-sdk/"
+
+[tool.hatch.build.targets.wheel]
+# Metadata-only wheel: the code (including the `basilica` alias) is in tplr-sdk.
+bypass-selection = true
+
+[tool.hatch.build.targets.sdist]
+include = ["pyproject.toml", "README.md"]

@@ -5,12 +5,12 @@ Deploy containers with GPU flavour preferences (interconnect, geo, spot).
 Shows all deployment methods: create_deployment, deploy, deploy_vllm, deploy_sglang.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 35_deploy_with_flavour.py
 """
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # --- create_deployment with flavour (returns immediately) ---
 print("create_deployment with flavour...")

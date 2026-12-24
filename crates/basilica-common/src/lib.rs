@@ -38,6 +38,7 @@ pub mod persistence;
 pub mod rental;
 pub mod ssh;
 pub mod storage;
+pub mod tplr_env;
 pub mod types;
 pub mod utils;
 pub mod validation;

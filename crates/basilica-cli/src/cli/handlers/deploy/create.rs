@@ -11,7 +11,7 @@ use basilica_sdk::types::{
     PersistentStorageSpec, ProbeConfig, ResourceRequirements, SpreadMode, StorageBackend,
     StorageSpec, TopologySpreadConfig, WebSocketConfig,
 };
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use std::time::{Duration, Instant};
 
 /// Maximum retries for transient failures
@@ -22,7 +22,7 @@ const INITIAL_RETRY_DELAY_MS: u64 = 500;
 
 /// Create a new deployment
 pub async fn handle_create(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     source: &str,
     cmd: DeployCommand,
 ) -> Result<(), CliError> {
@@ -177,7 +177,7 @@ pub async fn handle_create(
         crate::output::json_output(&response)?;
     } else {
         print_success(&format!("Summons '{}' created (detached mode)", display));
-        println!("  Check status: basilica summon status {}", display);
+        println!("  Check status: tplr summon status {}", display);
         if !is_public {
             match (&initial_share_token, &initial_share_url) {
                 (Some(token), Some(share_url)) => {
@@ -210,7 +210,7 @@ fn preserve_initial_share_token(
 
 /// Create deployment with exponential backoff retry and jitter
 async fn create_with_retry(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     request: CreateDeploymentRequest,
 ) -> Result<DeploymentResponse, CliError> {
     use rand::RngExt;
@@ -277,7 +277,7 @@ enum WaitResult {
 
 /// Wait for deployment with phase-aware progress display
 async fn wait_for_ready_with_phases(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     name: &str,
     timeout_secs: u32,
     verbose: bool,
@@ -388,7 +388,7 @@ fn format_phase_message(phase: &str, status: &DeploymentResponse) -> String {
 }
 
 /// Fetch and print summons events for debugging failures
-async fn fetch_and_print_events(client: &BasilicaClient, name: &str) {
+async fn fetch_and_print_events(client: &TemplarClient, name: &str) {
     match client.get_deployment_events(name, Some(10)).await {
         Ok(response) if !response.events.is_empty() => {
             eprintln!("\nRecent events for summons '{}':", name);

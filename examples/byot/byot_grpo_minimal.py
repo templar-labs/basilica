@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Minimal GRPO through a Basilica BYOT session: the training loop, nothing else.
+"""Minimal GRPO through a Templar BYOT session: the training loop, nothing else.
 
-Your trainer (this script, on a CUDA GPU) keeps fp32 master weights. Basilica
+Your trainer (this script, on a CUDA GPU) keeps fp32 master weights. Templar
 serves your rollouts from a private vLLM fleet that runs the weights you just
 published. Each step: sample -> score -> PPO-clip update against the trainer's
 own recomputed logprobs, with a capped importance weight for the sampler's ->
 publish the new weights as a sparse patch.
 
-    pip install "basilica-sdk[publisher]>=0.36.7" transformers datasets
+    pip install "tplr-sdk[publisher]>=0.38.0" transformers datasets
     export BASILICA_STAGING_API_KEY=... BYOT_BUCKET=... BYOT_ENDPOINT=... \
            BYOT_ACCESS_KEY_ID=... BYOT_SECRET_ACCESS_KEY=...
     python byot_grpo_minimal.py            # STEPS=50 python ... for a longer run
@@ -21,8 +21,8 @@ from datasets import load_dataset
 from huggingface_hub import snapshot_download
 from safetensors import safe_open
 from transformers import AutoModelForCausalLM, AutoTokenizer
-from basilica import BasilicaClient
-from basilica.publisher import NonFiniteWeights, PolicyStorage
+from tplr import TemplarClient
+from tplr.publisher import NonFiniteWeights, PolicyStorage
 
 # The no-gradient recompute of the old logprobs runs through gradient
 # checkpointing, which warns that no input needs a gradient: none should.
@@ -37,7 +37,7 @@ ASK = "\nSolve step by step. Put the final numeric answer on the last line as '#
 bucket = dict(bucket=os.environ["BYOT_BUCKET"], endpoint=os.environ["BYOT_ENDPOINT"],
               access_key_id=os.environ["BYOT_ACCESS_KEY_ID"],
               secret_access_key=os.environ["BYOT_SECRET_ACCESS_KEY"])
-rl = BasilicaClient(base_url=os.environ.get("BASILICA_API_URL", "https://api-staging.basilica.ai"),
+rl = TemplarClient(base_url=os.environ.get("BASILICA_API_URL", "https://api-staging.basilica.ai"),
                     api_key=os.environ["BASILICA_STAGING_API_KEY"]).rl
 
 

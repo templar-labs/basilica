@@ -1377,20 +1377,50 @@ mod tests {
         Ok(())
     }
 
+    /// Writes an executable script at `path` from a child process, so this
+    /// process never holds `path` open for writing. A child that another test
+    /// thread forks while `std::fs::write` holds it open keeps that descriptor
+    /// until it execs, and exec of the script fails with ETXTBSY ("Text file
+    /// busy") until then (the race #4764 fixed in basilica-common's SSH tests).
+    #[cfg(unix)]
+    fn write_executable(path: &std::path::Path, body: &str) {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("cat > \"$1\"")
+            .arg("sh")
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn /bin/sh to write the script");
+        child
+            .stdin
+            .take()
+            .expect("stdin is piped")
+            .write_all(body.as_bytes())
+            .expect("write the script");
+        let status = child.wait().expect("wait for /bin/sh");
+        assert!(
+            status.success(),
+            "writing {} failed: {status}",
+            path.display()
+        );
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod script");
+    }
+
     /// A pinned client whose `ssh` always reports a host key mismatch
     #[cfg(unix)]
     fn mismatching_client(dir: &std::path::Path) -> (Arc<VerifierSshClient>, SshConnectionDetails) {
         use basilica_common::identity::NodeId;
         use basilica_common::ssh::{SshConnectionConfig, StandardSshClient};
-        use std::os::unix::fs::PermissionsExt;
 
         let fake = dir.join("fake-ssh");
-        std::fs::write(
+        write_executable(
             &fake,
             "#!/bin/sh\necho 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!' >&2\necho 'Host key verification failed.' >&2\nexit 255\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let node_dir = dir.join("ssh/nodes").join(NodeId::generate().to_string());
         std::fs::create_dir_all(&node_dir).unwrap();
         let key = node_dir.join("id_ed25519");

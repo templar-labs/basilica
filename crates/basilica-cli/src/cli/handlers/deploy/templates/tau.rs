@@ -10,7 +10,7 @@ use basilica_sdk::types::{
     CreateDeploymentRequest, HealthCheckConfig, PersistentStorageSpec, ProbeConfig,
     ResourceRequirements, StorageBackend, StorageSpec,
 };
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use std::collections::HashMap;
 use std::env as std_env;
 
@@ -24,7 +24,7 @@ const TAU_PORT: u32 = 8080;
 
 /// Handle Tau deployment
 pub async fn handle_tau_deploy(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     common: TemplateCommonOptions,
     tau: TauOptions,
 ) -> Result<(), CliError> {
@@ -129,7 +129,7 @@ pub async fn handle_tau_deploy(
             "Tau summons '{}' created (detached mode)",
             display
         ));
-        println!("  Check status: basilica summon status {}", display);
+        println!("  Check status: tplr summon status {}", display);
     }
 
     Ok(())
@@ -204,5 +204,5 @@ fn print_tau_success(deployment: &basilica_sdk::types::DeploymentResponse) {
     print_success(&format!("Tau summons '{}' is ready!", label));
     println!("  URL: {}", deployment.url);
     println!("  Next: send a message to your Telegram bot to initialize chat_id.txt");
-    println!("  Logs: basilica summon logs {}", label);
+    println!("  Logs: tplr summon logs {}", label);
 }

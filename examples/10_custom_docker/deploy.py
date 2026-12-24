@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Deploy a custom Docker image to Basilica.
+Deploy a custom Docker image to Templar.
 
 For multi-file projects, build a Docker image and push to a registry,
-then deploy the image to Basilica.
+then deploy the image to Templar.
 
 Prerequisites:
     1. Build and push your image:
@@ -11,7 +11,7 @@ Prerequisites:
        docker push ghcr.io/yourusername/my-api:latest
 
     2. Set your API token:
-       export BASILICA_API_TOKEN="your-token"
+       export TPLR_API_TOKEN="your-token"
 
     3. Run this script:
        python3 deploy.py
@@ -21,7 +21,7 @@ Usage:
     python3 deploy.py ghcr.io/myuser/my-api:latest
 """
 import sys
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 if len(sys.argv) < 2:
     print("Usage: python3 deploy.py <image-name>")
@@ -30,7 +30,7 @@ if len(sys.argv) < 2:
 
 image = sys.argv[1]
 
-client = BasilicaClient()
+client = TemplarClient()
 
 print(f"Deploying image: {image}")
 

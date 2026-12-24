@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch, PropertyMock
 
 import pytest
 
-from basilica import Deployment, DeploymentStatus
+from tplr import Deployment, DeploymentStatus
 
 
 class TestDnsResolutionInWaitUntilReady:
@@ -127,7 +127,7 @@ class TestDnsResolutionInWaitUntilReady:
         def mock_gethostbyname(hostname):
             raise socket.gaierror(-5, "No address associated with hostname")
 
-        from basilica.exceptions import DeploymentTimeout
+        from tplr.exceptions import DeploymentTimeout
 
         with patch("socket.gethostbyname", side_effect=mock_gethostbyname):
             with patch("time.sleep"):

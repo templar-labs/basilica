@@ -11,7 +11,7 @@ use basilica_sdk::types::{
     CreateDeploymentRequest, DeploymentResponse, GpuRequirementsSpec, HealthCheckConfig,
     PersistentStorageSpec, ProbeConfig, ResourceRequirements, StorageBackend, StorageSpec,
 };
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 
 use super::common::{create_with_retry, parse_env_vars, wait_for_ready, WaitResult};
 use super::model_size::estimate_gpu_requirements;
@@ -27,7 +27,7 @@ const VLLM_PORT: u32 = 8000;
 
 /// Handle vLLM deployment
 pub async fn handle_vllm_deploy(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     model: Option<String>,
     common: TemplateCommonOptions,
     vllm: VllmOptions,
@@ -149,7 +149,7 @@ pub async fn handle_vllm_deploy(
             "vLLM summons '{}' created (detached mode)",
             display
         ));
-        println!("  Check status: basilica summon status {}", display);
+        println!("  Check status: tplr summon status {}", display);
     }
 
     Ok(())
@@ -340,7 +340,7 @@ fn print_vllm_success(deployment: &DeploymentResponse, model: &str) {
     println!("    -d '{{\"model\": \"{}\", \"messages\": [{{\"role\": \"user\", \"content\": \"Hello!\"}}]}}'", model);
     println!();
     println!("Commands:");
-    println!("  View status:  basilica summon status {}", label);
-    println!("  View logs:    basilica summon logs {}", label);
-    println!("  Delete:       basilica summon delete {}", label);
+    println!("  View status:  tplr summon status {}", label);
+    println!("  View logs:    tplr summon logs {}", label);
+    println!("  Delete:       tplr summon delete {}", label);
 }

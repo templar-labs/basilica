@@ -9,23 +9,23 @@ This example deploys a complete self-hosted AI stack:
 The result is a fully private ChatGPT-like experience with no external API calls.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 13_lobe_chat_vllm.py
 
 Repository:
   - LobeChat: https://github.com/lobehub/lobe-chat
   - vLLM: https://github.com/vllm-project/vllm
 """
-import basilica
+import tplr
 
 
-def deploy_vllm(client: basilica.BasilicaClient) -> basilica.Deployment:
+def deploy_vllm(client: tplr.TemplarClient) -> tplr.Deployment:
     """Deploy vLLM server with Qwen model."""
     print("Deploying vLLM server (this may take a few minutes)...")
 
-    cache = basilica.Volume.from_name("vllm-cache", create_if_missing=True)
+    cache = tplr.Volume.from_name("vllm-cache", create_if_missing=True)
 
-    @basilica.deployment(
+    @tplr.deployment(
         name="vllm-backend",
         image="vllm/vllm-openai:latest",
         port=8000,
@@ -44,7 +44,7 @@ def deploy_vllm(client: basilica.BasilicaClient) -> basilica.Deployment:
     return serve()
 
 
-def deploy_lobechat(client: basilica.BasilicaClient, vllm_url: str) -> basilica.Deployment:
+def deploy_lobechat(client: tplr.TemplarClient, vllm_url: str) -> tplr.Deployment:
     """Deploy LobeChat configured to use vLLM backend."""
     print("Deploying LobeChat UI...")
 
@@ -66,7 +66,7 @@ def deploy_lobechat(client: basilica.BasilicaClient, vllm_url: str) -> basilica.
 
 
 def main():
-    client = basilica.BasilicaClient()
+    client = tplr.TemplarClient()
 
     vllm = deploy_vllm(client)
     print(f"  vLLM API: {vllm.url}")

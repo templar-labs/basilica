@@ -1,10 +1,10 @@
-//! Token management handlers for the Basilica CLI
+//! Token management handlers for the Templar CLI
 
 use crate::cli::commands::TrustModeArg;
 use crate::error::CliError;
 use crate::output::{json_output, print_success, table_output};
 use basilica_common::{ApiKeyName, ApiKeyNameError};
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use console::style;
 use dialoguer::{theme::ColorfulTheme, Confirm, Input, Select};
@@ -48,7 +48,7 @@ fn compute_expires_at(now: DateTime<Utc>, delta: TimeDelta) -> Option<DateTime<U
 
 /// Handle creating a new token
 pub async fn handle_create_token(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     name: Option<String>,
     inference: Option<InferenceCreateOptions>,
 ) -> Result<(), CliError> {
@@ -151,14 +151,18 @@ pub async fn handle_create_token(
     );
     println!();
     println!("To use this token:");
-    println!("export BASILICA_API_TOKEN=\"{}\"", response.token);
+    println!("export TPLR_API_TOKEN=\"{}\"", response.token);
+    println!(
+        "{}",
+        style("(SDK releases before 0.37 read TPLR_API_TOKEN instead.)").dim()
+    );
 
     Ok(())
 }
 
 /// Handle listing all tokens
 pub async fn handle_list_tokens(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     output: crate::cli::commands::ResolvedOutput,
 ) -> Result<(), CliError> {
     let keys = client.list_api_keys().await.map_err(CliError::Api)?;
@@ -172,7 +176,7 @@ pub async fn handle_list_tokens(
         println!("No API keys exist.");
         println!(
             "Create one with: {} tokens create [name]",
-            style("basilica").cyan()
+            style("tplr").cyan()
         );
     } else {
         table_output::display_api_keys(&keys, output).map_err(|e| {
@@ -185,7 +189,7 @@ pub async fn handle_list_tokens(
 
 /// Handle revoking a token
 pub async fn handle_revoke_token(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     name: Option<String>,
     skip_confirm: bool,
 ) -> Result<(), CliError> {

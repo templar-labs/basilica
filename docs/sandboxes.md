@@ -2,7 +2,7 @@
 
 A sandbox is a short-lived, isolated container for running untrusted or
 agent-generated code: tool calls of a coding agent, rollouts of an RL
-environment, test runs. You create it through the Basilica API, then run
+environment, test runs. You create it through the Templar API, then run
 commands and move files over a WebSocket data plane. It is deleted when
 you delete it, when its TTL ends, or (agent profile) after it has been idle
 for its idle timeout.
@@ -18,8 +18,8 @@ for its idle timeout.
    sandbox scopes (`sandboxes:read`, `sandboxes:write`):
 
    ```bash
-   export BASILICA_EXPERIMENTAL_SANDBOX=1
-   basilica logout && basilica login
+   export TPLR_EXPERIMENTAL_SANDBOX=1
+   tplr logout && tplr login
    ```
 
    API tokens used by the SDK need the same two scopes.
@@ -30,10 +30,10 @@ for its idle timeout.
    token anywhere else.
 
    ```bash
-   export BASILICA_SANDBOX_DOMAIN=<sandbox domain of your deployment>
+   export TPLR_SANDBOX_DOMAIN=<sandbox domain of your deployment>
    ```
 
-   or, for the CLI, in `~/.config/basilica/config.toml`:
+   or, for the CLI, in `~/.config/tplr/config.toml`:
 
    ```toml
    [sandbox]
@@ -41,36 +41,36 @@ for its idle timeout.
    ```
 
 3. **Check your balance.** Sandboxes are billed while they exist
-   (`basilica balance`, `basilica fund --usd 25`). A create without enough
+   (`tplr balance`, `tplr fund --usd 25`). A create without enough
    credit fails with HTTP 402 / `InsufficientBalanceError`.
 
 ## CLI
 
 ```bash
 # Create, wait until running, print the id
-basilica sandbox create --ttl 1800 --cpu 2 --memory 4Gi --wait
+tplr sandbox create --ttl 1800 --cpu 2 --memory 4Gi --wait
 
 # Run a command (argv, no shell); output streams, exit status passes through
-basilica sandbox exec sb-0123456789abcdef -- python -c 'print(6 * 7)'
+tplr sandbox exec sb-0123456789abcdef -- python -c 'print(6 * 7)'
 
 # A shell command line
-basilica sandbox exec sb-0123456789abcdef --shell 'ls -la /workspace | wc -l'
+tplr sandbox exec sb-0123456789abcdef --shell 'ls -la /workspace | wc -l'
 
 # Feed local stdin to the command
-cat data.csv | basilica sandbox exec sb-0123456789abcdef --stdin -- wc -l
+cat data.csv | tplr sandbox exec sb-0123456789abcdef --stdin -- wc -l
 
 # Copy files in and out (one side is <sandbox id>:<path>)
-basilica sandbox cp ./train.py sb-0123456789abcdef:/workspace/
-basilica sandbox cp sb-0123456789abcdef:/workspace/out.json ./out.json
+tplr sandbox cp ./train.py sb-0123456789abcdef:/workspace/
+tplr sandbox cp sb-0123456789abcdef:/workspace/out.json ./out.json
 
 # Interactive, line-based shell (no TTY: full-screen programs do not work)
-basilica sandbox shell sb-0123456789abcdef
+tplr sandbox shell sb-0123456789abcdef
 
 # Inspect and clean up
-basilica sandbox list
-basilica sandbox status sb-0123456789abcdef
-basilica sandbox delete sb-0123456789abcdef --yes
-basilica sandbox delete --job-id my-eval-run --yes
+tplr sandbox list
+tplr sandbox status sb-0123456789abcdef
+tplr sandbox delete sb-0123456789abcdef --yes
+tplr sandbox delete --job-id my-eval-run --yes
 ```
 
 | Command | Notes |
@@ -91,10 +91,10 @@ methods for blocking code.
 
 ```python
 import asyncio
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 async def main() -> None:
-    client = BasilicaClient()
+    client = TemplarClient()
     sb = await client.sandboxes.create(ttl_seconds=900, cpu="1", memory="2Gi", wait=True)
     try:
         async with await client.sandboxes.connect(sb.id) as session:
@@ -119,7 +119,7 @@ asyncio.run(main())
   makes a retried create return the same sandbox; `job_id=` groups
   sandboxes so `delete_by_job(job_id)` removes them together.
 - `connect(id, domain=...)` opens a session (domain defaults to
-  `BASILICA_SANDBOX_DOMAIN`). A session runs up to 16 long-running ops at
+  `TPLR_SANDBOX_DOMAIN`). A session runs up to 16 long-running ops at
   once (exec, file reads/writes, transfers); more wait for a free slot.
 - `run(...)` returns an `ExecResult` (`stdout`, `stderr`, `exit_code`,
   `ok`, `exited.truncated`). A non-zero exit is a result, not an exception.
@@ -135,7 +135,7 @@ asyncio.run(main())
 - Errors: `SandboxNotFound`, `SandboxOperationError` (`code` such as
   `not_found`, `permission_denied`, `too_many_ops`), `SandboxDisconnected`,
   `SandboxTimeout`, `InsufficientBalanceError`, plus the SDK's
-  `AuthorizationError` / `ValidationError`. All derive from `BasilicaError`.
+  `AuthorizationError` / `ValidationError`. All derive from `TemplarError`.
   If `create(wait=True)` fails after the sandbox was created, the exception's
   `sandbox_id` names it; delete it, it is billed until deleted or expired.
 
@@ -145,7 +145,7 @@ Runnable: [`examples/37_sandbox_exec.py`](../examples/37_sandbox_exec.py),
 
 ## Rust SDK
 
-`basilica_sdk::sandbox` has the REST methods on `BasilicaClient`
+`basilica_sdk::sandbox` has the REST methods on `TemplarClient`
 (`create_sandbox`, `get_sandbox`, `list_all_sandboxes`, `delete_sandbox`,
 `delete_sandboxes_by_job`, `create_sandbox_token`, `revoke_sandbox_tokens`)
 and, behind the opt-in feature `sandbox`, `SandboxSession` for the data
@@ -180,7 +180,7 @@ Either way a timeout may be shortened to what the connection can carry;
 If your application installs a `tracing` subscriber, switch off the targets
 in `sandbox::SENSITIVE_LOG_TARGETS` (`tungstenite`, `tokio_tungstenite`)
 whatever `RUST_LOG` says: at `trace` level they log the WebSocket upgrade
-request, token included. The `basilica` CLI always does.
+request, token included. The `tplr` CLI always does.
 
 ```rust
 let filter = tracing_subscriber::EnvFilter::from_default_env()
@@ -190,7 +190,7 @@ let filter = tracing_subscriber::EnvFilter::from_default_env()
 
 ## Security model
 
-- The control plane uses your normal Basilica authentication. Data-plane
+- The control plane uses your normal Templar authentication. Data-plane
   tokens are short-lived, scoped (`exec`, `fs:read`, `fs:write`,
   `transfer`) and bound to one sandbox; `token --revoke` /
   `revoke_tokens` invalidates all of them.
@@ -199,7 +199,7 @@ let filter = tracing_subscriber::EnvFilter::from_default_env()
   host that is exactly `<sandbox id>.<configured sandbox domain>`. TLS is
   always verified.
 - Tokens are redacted in `Debug`/`repr` output. A token you reveal
-  (`basilica sandbox token`, `SandboxToken.reveal()`) is a password for
+  (`tplr sandbox token`, `SandboxToken.reveal()`) is a password for
   that sandbox until it expires.
 - `network none` (the default) has no egress at all, not even DNS. The
   agent profile may also use `internet` (TCP 80/443 to public addresses,
@@ -231,9 +231,9 @@ let filter = tracing_subscriber::EnvFilter::from_default_env()
   result. Work that must survive a disconnect still belongs detached:
 
   ```bash
-  basilica sandbox exec "$ID" --shell 'nohup python3 train.py > /workspace/train.log 2>&1 & echo $! > /workspace/train.pid'
-  basilica sandbox exec "$ID" --shell 'kill -0 "$(cat /workspace/train.pid)" && echo running || echo done'
-  basilica sandbox exec "$ID" -- tail -n 20 /workspace/train.log
+  tplr sandbox exec "$ID" --shell 'nohup python3 train.py > /workspace/train.log 2>&1 & echo $! > /workspace/train.pid'
+  tplr sandbox exec "$ID" --shell 'kill -0 "$(cat /workspace/train.pid)" && echo running || echo done'
+  tplr sandbox exec "$ID" -- tail -n 20 /workspace/train.log
   ```
 - A sandbox past its TTL, or idle past its idle timeout, is deleted with
   everything in it. Copy results out first.

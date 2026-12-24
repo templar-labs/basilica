@@ -1,10 +1,10 @@
-# Basilica SDK
+# Templar SDK
 
-Official Rust SDK for interacting with the Basilica GPU rental network.
+Official Rust SDK for interacting with the Templar GPU rental network.
 
 ## Overview
 
-This SDK provides a type-safe, async Rust client for the Basilica API. It was extracted from the `basilica-api` crate to enable code reuse across multiple consumers:
+This SDK provides a type-safe, async Rust client for the Templar API. It was extracted from the `basilica-api` crate to enable code reuse across multiple consumers:
 
 - **basilica-api**: Re-exports the SDK for backward compatibility
 - **basilica-cli**: Uses the SDK directly for all API interactions

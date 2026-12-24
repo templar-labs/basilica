@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This directory is the customer-facing surface for Basilica: the `basilica` CLI, the Python and Rust SDKs, and runnable examples. Paths in this guide resolve from this directory, whether it is `public/` in the monorepo or the root of the public distribution repository.
+This directory is the customer-facing surface for Templar: the `tplr` CLI, the Python and Rust SDKs, and runnable examples. Paths in this guide resolve from this directory, whether it is `public/` in the monorepo or the root of the public distribution repository.
 
 Start here:
 
@@ -17,11 +17,11 @@ Use these repo-local skills for agent work:
 - [Rentals operations](.claude/skills/basilica-rentals-ops/SKILL.md)
   - machine discovery, SSH keys, direct rentals, volumes, copy/exec/ssh, teardown
 - [Serverless operations](.claude/skills/basilica-serverless-ops/SKILL.md)
-  - `basilica deploy`, `summon`, vLLM, SGLang, Tau, scale/logs/share-token
+  - `tplr deploy`, `summon`, vLLM, SGLang, Tau, scale/logs/share-token
 - [SDK operations](.claude/skills/basilica-sdk-ops/SKILL.md)
   - Python automation, SDK caveats, blocking deploy semantics, low-level API gaps
 - [Sandbox operations (beta)](.claude/skills/basilica-sandbox-ops/SKILL.md)
-  - isolated sandboxes for agent tool calls and RL rollouts: `basilica sandbox`, `client.sandboxes`, cleanup by job id
+  - isolated sandboxes for agent tool calls and RL rollouts: `tplr sandbox`, `client.sandboxes`, cleanup by job id
 
 For a single end-to-end playbook with copyable flows, use:
 
@@ -37,20 +37,20 @@ If the request is about:
 - HTTP services, inference endpoints, public URLs, or self-hosted apps: use `basilica-serverless-ops`
 - Python code, notebooks, scripts, CI automation, or typed programmatic access: use `basilica-sdk-ops`
 - running untrusted or agent-generated code in an isolated, short-lived container (agent tools, RL rollouts, test runs): use `basilica-sandbox-ops` (beta; see `docs/sandboxes.md`)
-- distributed PyTorch / NCCL collective workloads (DDP, DiLoCo, FSDP), multi-rank training with `torch.distributed`: use the `@basilica.distributed` SDK surface (see "Distributed Training" below)
+- distributed PyTorch / NCCL collective workloads (DDP, DiLoCo, FSDP), multi-rank training with `torch.distributed`: use the `@tplr.distributed` SDK surface (see "Distributed Training" below)
 
 ## Distributed Training
 
 When the user wants multi-rank PyTorch training (DDP, DiLoCo, FSDP, any
 NCCL-collective workload), the canonical SDK surface is the
-`@basilica.distributed` decorator. ONE entry point handles both shapes:
+`@tplr.distributed` decorator. ONE entry point handles both shapes:
 
 ```python
-import basilica
-from basilica import ProviderFilter, WorldSize
+import tplr
+from tplr import ProviderFilter, WorldSize
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="dlc-...",
     image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=4, max=4),
@@ -73,20 +73,20 @@ with train() as training:               # auto-cleanup on scope exit
 ```
 
 For BYO launchers (torchrun, mpirun, accelerate), pass `command=[...]`
-and `basilica.distributed(...)` returns a `DistributedTraining` directly
+and `tplr.distributed(...)` returns a `DistributedTraining` directly
 (factory mode):
 
 ```python
-training = basilica.distributed(
+training = tplr.distributed(
     name="dlc-byo-launcher",
     image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     command=[
         "torchrun",
         "--rdzv-backend=etcd",
-        "--rdzv-endpoint=$BASILICA_RDZV_ENDPOINT",
-        "--rdzv-id=$BASILICA_RDZV_ID",
-        "--nnodes=$BASILICA_WORLD_TARGET",
-        "--nproc-per-node=$BASILICA_GPUS_PER_POD",
+        "--rdzv-endpoint=$TPLR_RDZV_ENDPOINT",
+        "--rdzv-id=$TPLR_RDZV_ID",
+        "--nnodes=$TPLR_WORLD_TARGET",
+        "--nproc-per-node=$TPLR_GPUS_PER_POD",
         "/workspace/my_training.py",
     ],
     world_size=WorldSize(min=2, target=2, max=4),
@@ -101,8 +101,8 @@ with training:
 
 Rules:
 
-- ONE canonical surface: `@basilica.distributed` (decorator) or
-  `basilica.distributed(command=[...])` (factory). Both return a
+- ONE canonical surface: `@tplr.distributed` (decorator) or
+  `tplr.distributed(command=[...])` (factory). Both return a
   `DistributedTraining` context manager.
 - Use `with training:` for mid-run orchestration (`scale()`,
   `wait_until_*`, `logs()`, `bench`). Bare call is fire-and-forget with
@@ -115,7 +115,7 @@ Rules:
   `training.bench_status`, or `training.wait_until_bench_complete()` --
   all four were REMOVED in 0.30.0 (SDK-S7) and now raise
   `AttributeError` / `ImportError` / `ValidationError`. The
-  `@basilica.distributed` decorator is the ONE canonical surface; see
+  `@tplr.distributed` decorator is the ONE canonical surface; see
   the SDK README's "Migration from the legacy surface" table for the
   per-symbol mapping.
 - Worked examples: `examples/20_distributed_diloco.py` (decorator +
@@ -139,44 +139,44 @@ Rules:
 - For CLI usage, the canonical path is:
 
 ```bash
-curl -sSL https://basilica.ai/install.sh | bash
-basilica login
+curl -sSL https://tplr.ai/install.sh | bash
+tplr login
 ```
 
 - For headless terminals, SSH boxes, or remote shells, use:
 
 ```bash
-basilica login --device-code
+tplr login --device-code
 ```
 
 - Use API tokens mainly for SDK/programmatic work:
 
 ```bash
-basilica tokens create my-agent-token
-export BASILICA_API_TOKEN="basilica_..."
+tplr tokens create my-agent-token
+export TPLR_API_TOKEN="basilica_..."
 ```
 
 ### 3. Treat cost-bearing actions as explicit
 
 Do not create chargeable resources unless the user asked for it. These usually incur cost:
 
-- `basilica up ...`
-- `basilica deploy ...`
-- `basilica deploy vllm ...`
-- `basilica deploy sglang ...`
-- `basilica summon ...`
+- `tplr up ...`
+- `tplr deploy ...`
+- `tplr deploy vllm ...`
+- `tplr deploy sglang ...`
+- `tplr summon ...`
 - SDK equivalents like `start_secure_cloud_rental()` and `deploy()`
 
 Safe read-mostly operations include:
 
-- `basilica balance`
-- `basilica fund --usd <amount>` (creates a checkout; nothing is charged until someone pays it)
-- `basilica fund list`
-- `basilica ls`
-- `basilica ps`
-- `basilica status <id>`
-- `basilica deploy ls`
-- `basilica deploy status <name>`
+- `tplr balance`
+- `tplr fund --usd <amount>` (creates a checkout; nothing is charged until someone pays it)
+- `tplr fund list`
+- `tplr ls`
+- `tplr ps`
+- `tplr status <id>`
+- `tplr deploy ls`
+- `tplr deploy status <name>`
 - SDK health/list/get calls
 
 ### 4. Always include cleanup intent
@@ -185,13 +185,13 @@ When you create resources, prefer cleanup-friendly defaults:
 
 - set `--ttl` / `ttl_seconds` for deployments unless the user explicitly wants persistence
 - call out whether the resource will persist after the current task
-- tear down rentals with `basilica down <rental-id>` when the task is finished unless the user asked to keep them
+- tear down rentals with `tplr down <rental-id>` when the task is finished unless the user asked to keep them
 
 ### 5. Use current command names
 
 The current CLI uses:
 
-- `basilica deploy delete ...`
+- `tplr deploy delete ...`
 - not `basilica deployments delete ...`
 
 Be careful with stale examples in old docs or transcripts.
@@ -204,8 +204,8 @@ Be careful with stale examples in old docs or transcripts.
 ### 7. Know the current gaps
 
 - CLI exposes balance + card funding, but not a rich spend-history surface
-- Python SDK exposes balance, usage history and card purchases (`create_card_purchase`, `get_card_purchase`, `list_card_purchases`). The card methods need basilica-sdk 0.37.0 or newer; before that, use `basilica fund --usd <amount>`
-- TAO deposits are no longer accepted: never direct a user to send TAO
+- Python SDK exposes balance, usage history and card purchases (`create_card_purchase`, `get_card_purchase`, `list_card_purchases`). The card methods need tplr-sdk 0.37.0 or newer; before that, use `tplr fund --usd <amount>`
+- Crypto deposits are no longer accepted: never direct a user to send crypto
 
 ## Repo Pointers
 
@@ -221,10 +221,10 @@ These files are the best source of truth for agent docs and command behavior:
 - `crates/basilica-cli/src/cli/commands.rs`
 - `crates/basilica-cli/src/cli/handlers/`
 - `crates/basilica-sdk-python/README.md`
-- `crates/basilica-sdk-python/python/basilica/__init__.py`
-- `crates/basilica-sdk-python/python/basilica/_deployment.py`
-- `crates/basilica-sdk-python/python/basilica/distributed.py` (distributed-training types + DistributedTraining facade)
-- `crates/basilica-sdk-python/python/basilica/decorators.py` (`@basilica.distributed` + `@basilica.deployment` decorators)
+- `crates/basilica-sdk-python/python/tplr/__init__.py`
+- `crates/basilica-sdk-python/python/tplr/_deployment.py`
+- `crates/basilica-sdk-python/python/tplr/distributed.py` (distributed-training types + DistributedTraining facade)
+- `crates/basilica-sdk-python/python/tplr/decorators.py` (`@tplr.distributed` + `@tplr.deployment` decorators)
 
 ## Fast Decision Table
 
@@ -232,7 +232,7 @@ These files are the best source of truth for agent docs and command behavior:
 - User wants a public API or app URL: serverless deploy
 - User wants to top up credits: account ops
 - User wants programmatic provisioning in Python: SDK ops
-- User wants multi-rank distributed training (DDP, DiLoCo, FSDP, NCCL collectives): `@basilica.distributed` decorator (see "Distributed Training" above)
+- User wants multi-rank distributed training (DDP, DiLoCo, FSDP, NCCL collectives): `@tplr.distributed` decorator (see "Distributed Training" above)
 - User wants Tau specifically: serverless deploy skill
 - User wants huge multi-GPU model serving with lots of manual control: rentals first, deploy second
 

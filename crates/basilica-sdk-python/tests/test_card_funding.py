@@ -13,8 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-basilica = pytest.importorskip("basilica")
-pytest.importorskip("basilica._basilica")
+tplr = pytest.importorskip("tplr")
+pytest.importorskip("tplr._basilica")
 
 CHECKOUT = "https://checkout.stripe.test/cs_test"
 CREATED = {
@@ -67,7 +67,7 @@ def api():
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    client = basilica.BasilicaClient(
+    client = tplr.TemplarClient(
         base_url=f"http://127.0.0.1:{httpd.server_address[1]}", api_key="test-key"
     )
     yield client, requests, responses

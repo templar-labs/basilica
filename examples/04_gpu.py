@@ -3,12 +3,12 @@
 GPU deployment - PyTorch with CUDA.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 04_gpu.py
 """
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 deployment = client.deploy(
     name="gpu-test",

@@ -18,7 +18,7 @@ pub struct GitHubConfig {
 }
 
 impl GitHubConfig {
-    /// Default configuration for Basilica repository
+    /// Default configuration for Templar repository
     pub const fn basilica() -> Self {
         Self {
             owner: "templar-labs",
@@ -89,11 +89,11 @@ pub fn is_version_supported(version: &Version) -> bool {
 /// Check if update checks should be performed
 ///
 /// Returns false if:
-/// - BASILICA_NO_UPDATE_CHECK environment variable is set
+/// - TPLR_NO_UPDATE_CHECK (or the legacy BASILICA_NO_UPDATE_CHECK) environment variable is set
 /// - Not running in a TTY (to avoid polluting scripts/CI output)
 pub fn should_check_for_updates() -> bool {
     // Skip if explicitly disabled
-    if std::env::var("BASILICA_NO_UPDATE_CHECK").is_ok() {
+    if basilica_sdk::env::is_present("TPLR_NO_UPDATE_CHECK") {
         return false;
     }
 

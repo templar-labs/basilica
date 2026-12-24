@@ -1,22 +1,22 @@
-# Basilica
+# Templar
 
-Agent-facing Basilica cloud ops bundle for coding agents.
+Agent-facing Templar cloud ops bundle for coding agents.
 
 Install the local skills bundle:
 
 ```bash
-basilica skills install
+tplr skills install
 ```
 
-Funding: buy credits with a card, `basilica fund --usd 25`. TAO deposits are
-no longer accepted; never send TAO to a Basilica deposit address.
+Funding: buy credits with a card, `tplr fund --usd 25`. Crypto deposits are
+no longer accepted; never send funds to an old deposit address.
 
 Primary resources:
 
-- Full bundle: `https://basilica.ai/llms-full.txt`
-- Cloud ops playbook: `https://basilica.ai/agents/cloud-ops.md`
-- Repo agent guide: `https://basilica.ai/agents/AGENTS.md`
-- Sandboxes (beta): `docs/sandboxes.md` in the public repository (`basilica sandbox`, `client.sandboxes`, protocol `basilica.sandbox.v1`)
+- Full bundle: `https://tplr.ai/llms-full.txt`
+- Cloud ops playbook: `https://tplr.ai/agents/cloud-ops.md`
+- Repo agent guide: `https://tplr.ai/agents/AGENTS.md`
+- Sandboxes (beta): `docs/sandboxes.md` in the public repository (`tplr sandbox`, `client.sandboxes`, protocol `basilica.sandbox.v1`)
 - Skills repo: `https://github.com/templar-labs/basilica-skills`
 
 Skill files:

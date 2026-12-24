@@ -2,8 +2,8 @@
 
 use crate::error::CliError;
 use crate::github_releases::{
-    find_latest_cli_release, format_cli_tag, is_version_supported, GitHubConfig,
-    MIN_SUPPORTED_VERSION,
+    extract_version_from_tag, find_latest_cli_release, format_cli_tag, is_version_supported,
+    GitHubConfig, MIN_SUPPORTED_VERSION,
 };
 use color_eyre::eyre::{eyre, Result as EyreResult};
 use console::style;
@@ -12,17 +12,23 @@ use self_update::Checksum;
 use semver::Version;
 use std::time::Duration;
 
-/// Short alias name for the CLI binary
-const CLI_ALIAS: &str = "bs";
-const BINARY_NAME: &str = "basilica";
+/// Command names kept next to the real binary as symlinks: the CLI itself
+/// (`tplr`, for installs whose binary file is still called `basilica`) and the
+/// pre-rename names `basilica` and `bs`.
+const CLI_ALIASES: &[&str] = &["tplr", "basilica", "bs"];
+/// Release archives are `<prefix>-<version>-<target>.tar.gz` (plus `.sha256`)
+/// and hold a binary called `<prefix>`. Releases since the rename carry both
+/// `tplr-*` and, for older installers and `basilica upgrade` of older CLIs,
+/// `basilica-*` archives; earlier releases carry only `basilica-*`.
+const ARCHIVE_PREFIXES: &[&str] = &["tplr", "basilica"];
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Resolve the actual binary path by following symlinks.
 ///
 /// `std::env::current_exe()` on macOS does NOT resolve symlinks — when invoked
-/// as `bs` (a symlink to `basilica`), it returns `.../bin/bs`. This helper
-/// canonicalizes the path so we always operate on the real `basilica` binary.
+/// as `bs` (a symlink to `tplr`), it returns `.../bin/bs`. This helper
+/// canonicalizes the path so we always operate on the real binary.
 fn resolve_binary_path() -> Option<std::path::PathBuf> {
     let current_exe = std::env::current_exe().ok()?;
     Some(std::fs::canonicalize(&current_exe).unwrap_or(current_exe))
@@ -51,7 +57,7 @@ fn download_url_to_string(url: &str) -> EyreResult<String> {
     let response = client
         .get(url)
         .header("Accept", "application/octet-stream")
-        .header("User-Agent", "basilica-cli")
+        .header("User-Agent", "tplr-cli")
         .send()
         .map_err(|e| eyre!("Failed to download checksum file: {}", e))?;
 
@@ -67,12 +73,39 @@ fn download_url_to_string(url: &str) -> EyreResult<String> {
         .map_err(|e| eyre!("Failed to read checksum file: {}", e))
 }
 
+/// The archive to install from a release: the first of [`ARCHIVE_PREFIXES`]
+/// that has an archive and a checksum for `target`.
+#[derive(Debug, Clone)]
+struct ReleaseArchive {
+    /// Binary name inside the archive.
+    bin_name: &'static str,
+    archive: self_update::ReleaseAsset,
+    checksum: self_update::ReleaseAsset,
+}
+
+fn select_release_archive(
+    assets: &[self_update::ReleaseAsset],
+    version: &str,
+    target: &str,
+) -> Option<ReleaseArchive> {
+    let version = version.trim_start_matches('v');
+    let find = |name: &str| assets.iter().find(|a| a.name() == name).cloned();
+    ARCHIVE_PREFIXES.iter().find_map(|prefix| {
+        let archive_name = format!("{prefix}-{version}-{target}.tar.gz");
+        Some(ReleaseArchive {
+            bin_name: prefix,
+            checksum: find(&format!("{archive_name}.sha256"))?,
+            archive: find(&archive_name)?,
+        })
+    })
+}
+
 fn map_update_error(error: self_update::errors::Error, config: &GitHubConfig) -> CliError {
     let error_msg = format!("{}", error);
     if error_msg.contains("permission") || error_msg.contains("Permission") {
         CliError::Internal(eyre!(
             "Failed to replace binary: {}. You may need elevated permissions.\n\
-             Try running: sudo -E basilica upgrade",
+             Try running: sudo -E tplr upgrade",
             error
         ))
     } else if error.http_status() == Some(404) {
@@ -125,8 +158,8 @@ pub fn handle_upgrade(version: Option<String>, dry_run: bool) -> Result<(), CliE
     println!("Current version: {}", style(current_version).cyan());
     println!("Checking for updates...");
 
-    // Ensure alias symlink exists even when already up to date
-    ensure_alias_symlink();
+    // Ensure the command links exist even when already up to date
+    ensure_alias_symlinks();
 
     // Determine target tag
     let target_tag = if let Some(ref ver) = version {
@@ -157,7 +190,6 @@ pub fn handle_upgrade(version: Option<String>, dry_run: bool) -> Result<(), CliE
     update_builder
         .repo_owner(config.owner)
         .repo_name(config.repo)
-        .bin_name(BINARY_NAME)
         .bin_install_path(&resolved_exe)
         .current_version(current_version)
         .show_download_progress(true)
@@ -176,14 +208,23 @@ pub fn handle_upgrade(version: Option<String>, dry_run: bool) -> Result<(), CliE
         .get_release_version(&target_tag)
         .map_err(|e| map_update_error(e, &config))?;
 
-    let checksum_asset = release.asset_for(target, Some(".sha256")).ok_or_else(|| {
-        CliError::Internal(eyre!(
-            "No `.sha256` checksum asset found for target `{}`",
-            target
-        ))
-    })?;
+    let release_version = extract_version_from_tag(&target_tag)
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| release.version().to_string());
+    let selected =
+        select_release_archive(release.assets(), &release_version, target).ok_or_else(|| {
+            CliError::Internal(eyre!(
+                "No release archive with a `.sha256` checksum found for target `{}` in {}",
+                target,
+                target_tag
+            ))
+        })?;
+    let archive_name = selected.archive.name().to_string();
+    update_builder
+        .bin_name(selected.bin_name)
+        .asset_matcher(move |assets| assets.iter().find(|a| a.name() == archive_name).cloned());
     let checksum_contents =
-        download_url_to_string(checksum_asset.download_url()).map_err(CliError::Internal)?;
+        download_url_to_string(selected.checksum.download_url()).map_err(CliError::Internal)?;
     let expected_checksum = parse_sha256_file(&checksum_contents).ok_or_else(|| {
         CliError::Internal(eyre!(
             "Release checksum file did not contain a valid SHA-256 digest"
@@ -222,10 +263,10 @@ pub fn handle_upgrade(version: Option<String>, dry_run: bool) -> Result<(), CliE
                 style(v).green().bold()
             );
 
+            ensure_alias_symlinks();
             println!(
-                "\nRun {} or {} to verify the new version",
-                style("basilica --version").cyan(),
-                style("bs --version").cyan()
+                "\nRun {} to verify the new version",
+                style("tplr --version").cyan()
             );
         }
         _ => {
@@ -238,40 +279,60 @@ pub fn handle_upgrade(version: Option<String>, dry_run: bool) -> Result<(), CliE
     Ok(())
 }
 
-/// Ensure the 'bs' alias symlink exists alongside the main binary
+/// Ensure the command links (`tplr`, `basilica`, `bs`) exist next to the
+/// real binary. A link is (re)created when the name is missing or already a
+/// symlink; a regular file with that name is left alone.
 #[cfg(unix)]
-fn ensure_alias_symlink() {
-    use std::os::unix::fs::symlink;
-
+fn ensure_alias_symlinks() {
     let Some(resolved) = resolve_binary_path() else {
         return;
     };
-    let Some(parent) = resolved.parent() else {
+    let (Some(parent), Some(binary_name)) = (resolved.parent(), resolved.file_name()) else {
         return;
     };
-    let Some(binary_name) = resolved.file_name() else {
-        return;
-    };
-
-    // If the resolved binary name is already the alias, skip to avoid a self-referencing symlink
-    if binary_name == CLI_ALIAS {
-        return;
-    }
-
-    let alias_path = parent.join(CLI_ALIAS);
-
-    // Remove existing symlink/file if present (ignore errors)
-    let _ = std::fs::remove_file(&alias_path);
-
-    // Create new symlink (relative, so it survives directory moves)
-    match symlink(binary_name, &alias_path) {
-        Ok(_) => println!("Created '{}' alias", CLI_ALIAS),
-        Err(e) => eprintln!("Failed to create '{}' alias: {}", CLI_ALIAS, e),
+    for alias in CLI_ALIASES {
+        match ensure_alias_symlink(parent, binary_name, alias) {
+            Ok(true) => println!("Created '{}' command link", alias),
+            Ok(false) => {}
+            Err(e) => eprintln!("Failed to create '{}' command link: {}", alias, e),
+        }
     }
 }
 
+/// Make `dir/alias` a relative symlink to `binary_name`. Returns whether a
+/// link was created or changed.
+#[cfg(unix)]
+fn ensure_alias_symlink(
+    dir: &std::path::Path,
+    binary_name: &std::ffi::OsStr,
+    alias: &str,
+) -> std::io::Result<bool> {
+    use std::os::unix::fs::symlink;
+
+    // Never make the binary a link to itself.
+    if binary_name == alias {
+        return Ok(false);
+    }
+    let alias_path = dir.join(alias);
+    match std::fs::symlink_metadata(&alias_path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            if std::fs::read_link(&alias_path)?.as_os_str() == binary_name {
+                return Ok(false);
+            }
+            std::fs::remove_file(&alias_path)?;
+        }
+        // A real file (for example an older binary someone installed by hand).
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    // Relative, so it survives directory moves.
+    symlink(binary_name, &alias_path)?;
+    Ok(true)
+}
+
 #[cfg(not(unix))]
-fn ensure_alias_symlink() {
+fn ensure_alias_symlinks() {
     // Symlinks on Windows require special permissions
     // Skip for now - Windows not currently supported
 }
@@ -288,10 +349,7 @@ fn handle_dry_run(current_version: &str) -> Result<(), CliError> {
                 "Latest version available: {}",
                 style(&release.version).green()
             );
-            println!(
-                "\nRun {} to upgrade",
-                style("basilica upgrade").cyan().bold()
-            );
+            println!("\nRun {} to upgrade", style("tplr upgrade").cyan().bold());
         }
         None => {
             println!("{}", style("Already up to date!").green());
@@ -304,6 +362,82 @@ fn handle_dry_run(current_version: &str) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn asset(name: &str) -> self_update::ReleaseAsset {
+        self_update::ReleaseAsset::new(name, format!("https://example.invalid/{name}"))
+    }
+
+    const TARGET: &str = "aarch64-apple-darwin";
+
+    #[test]
+    fn select_prefers_the_tplr_archive() {
+        let assets = [
+            asset("basilica-0.37.0-aarch64-apple-darwin.tar.gz"),
+            asset("basilica-0.37.0-aarch64-apple-darwin.tar.gz.sha256"),
+            asset("tplr-0.37.0-x86_64-apple-darwin.tar.gz"),
+            asset("tplr-0.37.0-aarch64-apple-darwin.tar.gz"),
+            asset("tplr-0.37.0-aarch64-apple-darwin.tar.gz.sha256"),
+        ];
+        let selected = select_release_archive(&assets, "0.37.0", TARGET).unwrap();
+        assert_eq!(selected.bin_name, "tplr");
+        assert_eq!(
+            selected.archive.name(),
+            "tplr-0.37.0-aarch64-apple-darwin.tar.gz"
+        );
+        assert_eq!(
+            selected.checksum.name(),
+            "tplr-0.37.0-aarch64-apple-darwin.tar.gz.sha256"
+        );
+    }
+
+    #[test]
+    fn select_falls_back_to_pre_rename_archives() {
+        let assets = [
+            asset("basilica-0.36.0-aarch64-apple-darwin.tar.gz.sha256"),
+            asset("basilica-0.36.0-aarch64-apple-darwin.tar.gz"),
+            // A tplr archive without its checksum is not installable.
+            asset("tplr-0.36.0-aarch64-apple-darwin.tar.gz"),
+        ];
+        let selected = select_release_archive(&assets, "v0.36.0", TARGET).unwrap();
+        assert_eq!(selected.bin_name, "basilica");
+        assert_eq!(
+            selected.archive.name(),
+            "basilica-0.36.0-aarch64-apple-darwin.tar.gz"
+        );
+    }
+
+    #[test]
+    fn select_needs_the_exact_target() {
+        let assets = [
+            asset("tplr-0.37.0-x86_64-apple-darwin.tar.gz"),
+            asset("tplr-0.37.0-x86_64-apple-darwin.tar.gz.sha256"),
+        ];
+        assert!(select_release_archive(&assets, "0.37.0", TARGET).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn alias_links_point_at_the_binary_and_spare_real_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = std::ffi::OsStr::new("basilica");
+        std::fs::write(dir.path().join("basilica"), b"binary").unwrap();
+        std::fs::write(dir.path().join("bs"), b"someone else's file").unwrap();
+        std::os::unix::fs::symlink("old-target", dir.path().join("tplr")).unwrap();
+
+        assert!(!ensure_alias_symlink(dir.path(), bin, "basilica").unwrap());
+        assert!(ensure_alias_symlink(dir.path(), bin, "tplr").unwrap());
+        assert!(!ensure_alias_symlink(dir.path(), bin, "tplr").unwrap());
+        assert!(!ensure_alias_symlink(dir.path(), bin, "bs").unwrap());
+
+        assert_eq!(
+            std::fs::read_link(dir.path().join("tplr")).unwrap(),
+            std::path::Path::new("basilica")
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("bs")).unwrap(),
+            b"someone else's file"
+        );
+    }
 
     #[test]
     fn parse_sha256_file_accepts_shasum_format() {

@@ -3,12 +3,12 @@
 Public Deployment Metadata - Enroll deployments so others can verify what they run.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 31_public_metadata.py
 """
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # Create a deployment with public metadata enabled
 deployment = client.create_deployment(

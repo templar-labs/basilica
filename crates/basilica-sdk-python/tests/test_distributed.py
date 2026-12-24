@@ -5,7 +5,7 @@ Coverage:
 - Dataclass __post_init__ validation (WorldSize bounds).
 - DistributedTraining.scale rejects target<1 BEFORE the network call.
 - wait_until_min_world(timeout=0) raises BelowMinimumWorld immediately.
-- NEGATIVE TEST: BasilicaClient has NO preflight / nccl_baseline. This
+- NEGATIVE TEST: TemplarClient has NO preflight / nccl_baseline. This
   pins the SDK arch § 7 tenancy contract -- a future agent restoring
   those helpers would not break tests without explicit removal of the
   assertion.
@@ -23,8 +23,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from basilica import (
-    BasilicaClient,
+from tplr import (
+    TemplarClient,
     BelowMinimumWorld,
     BenchResult,
     DistributedError,
@@ -95,27 +95,27 @@ class TestProviderFilterDefaults:
 
 class TestNoStandaloneBenchHelpers:
     def test_basilica_client_has_no_preflight(self) -> None:
-        assert not hasattr(BasilicaClient, "preflight"), (
-            "BasilicaClient.preflight was removed in Phase 5b -- it implied "
+        assert not hasattr(TemplarClient, "preflight"), (
+            "TemplarClient.preflight was removed in Phase 5b -- it implied "
             "a shared cross-tenant cache, violating SDK arch § 7. Bench data "
             "is per-UD via training.bench. Do NOT restore this method."
         )
 
     def test_basilica_client_has_no_nccl_baseline(self) -> None:
-        assert not hasattr(BasilicaClient, "nccl_baseline"), (
-            "BasilicaClient.nccl_baseline was removed in Phase 5b for the "
+        assert not hasattr(TemplarClient, "nccl_baseline"), (
+            "TemplarClient.nccl_baseline was removed in Phase 5b for the "
             "same SDK arch § 7 reason as preflight. Per-UD bench probes "
             "(bench=True + training.bench) are the supported path."
         )
 
     def test_basilica_client_has_no_preflight_async(self) -> None:
-        assert not hasattr(BasilicaClient, "preflight_async")
-        assert not hasattr(BasilicaClient, "nccl_baseline_async")
+        assert not hasattr(TemplarClient, "preflight_async")
+        assert not hasattr(TemplarClient, "nccl_baseline_async")
 
     def test_basilica_module_does_not_expose_preflight(self) -> None:
-        import basilica
-        assert not hasattr(basilica, "preflight")
-        assert not hasattr(basilica, "nccl_baseline")
+        import tplr
+        assert not hasattr(tplr, "preflight")
+        assert not hasattr(tplr, "nccl_baseline")
 
 
 # =============================================================================
@@ -130,7 +130,7 @@ def _make_mock_training(
 ) -> DistributedTraining:
     """Build a DistributedTraining whose backing client is fully mocked.
 
-    Uses a plain MagicMock (no spec) because BasilicaClient's `_client`
+    Uses a plain MagicMock (no spec) because TemplarClient's `_client`
     is a private attribute holding the PyO3 binding -- spec-based mocks
     refuse to materialize private attrs lazily, and tests need to read
     `training._client._client.scale_distributed_deployment` to assert
@@ -339,7 +339,7 @@ class TestIssue495ScaleStaleTargetGate:
         sleeps: list = []
         import sys
 
-        _dist_mod = sys.modules["basilica.distributed"]
+        _dist_mod = sys.modules["tplr.distributed"]
         monkeypatch.setattr(_dist_mod.time, "sleep", lambda s: sleeps.append(s))
 
         training.scale(target=3)
@@ -432,7 +432,7 @@ class TestIssue495ScaleStaleTargetGate:
         )
         import sys
 
-        _dist_mod = sys.modules["basilica.distributed"]
+        _dist_mod = sys.modules["tplr.distributed"]
         monkeypatch.setattr(_dist_mod.time, "sleep", lambda s: None)
 
         training.scale(target=4)
@@ -518,14 +518,14 @@ class TestAsyncParity:
 
     def test_basilica_client_has_private_distributed_impl(self) -> None:
         # Post-S7 (0.30.0): the public deploy_distributed* methods are
-        # removed; the decorator (`@basilica.distributed`) routes
+        # removed; the decorator (`@tplr.distributed`) routes
         # through the private `_deploy_distributed_impl[_async]` pair.
-        assert hasattr(BasilicaClient, "_deploy_distributed_impl")
-        assert hasattr(BasilicaClient, "_deploy_distributed_impl_async")
-        assert not hasattr(BasilicaClient, "deploy_distributed"), (
+        assert hasattr(TemplarClient, "_deploy_distributed_impl")
+        assert hasattr(TemplarClient, "_deploy_distributed_impl_async")
+        assert not hasattr(TemplarClient, "deploy_distributed"), (
             "deploy_distributed must be removed in 0.30.0 (SDK-S7)"
         )
-        assert not hasattr(BasilicaClient, "deploy_distributed_async"), (
+        assert not hasattr(TemplarClient, "deploy_distributed_async"), (
             "deploy_distributed_async must be removed in 0.30.0 (SDK-S7)"
         )
 
@@ -568,15 +568,15 @@ class TestBenchResult:
 
 
 # =============================================================================
-# CreateDistributedDeploymentRequest build path (BasilicaClient internal).
+# CreateDistributedDeploymentRequest build path (TemplarClient internal).
 # =============================================================================
 
 
 class TestBuildDistributedRequest:
-    def _client(self) -> BasilicaClient:
+    def _client(self) -> TemplarClient:
         # Construct a client without trying to authenticate. We only
         # exercise the internal `_build_distributed_request` helper.
-        client = BasilicaClient.__new__(BasilicaClient)
+        client = TemplarClient.__new__(TemplarClient)
         client._base_url = "https://api.basilica.ai"
         return client
 
@@ -623,7 +623,7 @@ class TestBuildDistributedRequest:
         assert "train.py" in d["command"]
 
     def test_neither_source_nor_command_raises(self) -> None:
-        from basilica.exceptions import ValidationError
+        from tplr.exceptions import ValidationError
 
         client = self._client()
         with pytest.raises(ValidationError) as exc_info:
@@ -694,8 +694,67 @@ class TestBuildDistributedRequest:
         d_cmd = req["distributed"]["command"]
         assert "base64 -d > /tmp/__basilica_source.py" in d_cmd
         assert "exec torchrun" in d_cmd
-        assert "$BASILICA_RDZV_ENDPOINT" in d_cmd
+        # TPLR_* first, BASILICA_* for platforms that predate the TPLR_ names.
+        for name in ("RDZV_ENDPOINT", "RDZV_ID", "WORLD_MIN", "WORLD_MAX", "GPUS_PER_POD"):
+            assert f"${{TPLR_{name}:-$BASILICA_{name}}}" in d_cmd, name
         assert d_cmd != "auto"
+
+    def test_source_launcher_resolves_tplr_first_then_basilica_in_a_shell(self) -> None:
+        # Templar rename: run the generated torchrun line through `sh` (with
+        # torchrun swapped for printf) and check which variable each flag
+        # takes: TPLR_* when set, BASILICA_* otherwise.
+        import os
+        import shutil
+        import subprocess
+
+        sh = shutil.which("sh")
+        if sh is None:
+            pytest.skip("no POSIX shell")
+        client = self._client()
+
+        def _train() -> None:
+            print("hello")
+
+        req = client._build_distributed_request(
+            name="dlc-env-test",
+            source=_train,
+            image="my-image",
+            port=18789,
+            env=None,
+            cpu="1",
+            memory="1Gi",
+            gpu_count=1,
+            gpu_models=None,
+            min_gpu_memory_gb=None,
+            world_size=WorldSize(min=1, target=1, max=1),
+            provider_filter=None,
+            topology_spread="provider-aware",
+            nccl_env=None,
+            bench="off",
+            rendezvous_backend="etcd-v2",
+            command=None,
+            args=None,
+            pip_packages=None,
+            ttl_seconds=None,
+            enable_billing=True,
+        )
+        d_cmd = req["distributed"]["command"]
+        launch = d_cmd[d_cmd.index("exec torchrun ") :].replace("exec torchrun ", "printf '%s\\n' ", 1)
+
+        def args_with(env: Dict[str, str]) -> list:
+            out = subprocess.run([sh, "-c", launch], env={"PATH": os.environ.get("PATH", ""), **env},
+                                 capture_output=True, text=True, check=True)
+            return out.stdout.splitlines()
+
+        names = ("RDZV_ENDPOINT", "RDZV_ID", "WORLD_MIN", "WORLD_MAX", "GPUS_PER_POD")
+        old = {f"BASILICA_{n}": f"old-{n}" for n in names}
+        new = {f"TPLR_{n}": f"new-{n}" for n in names}
+        for env, tag in ((old, "old"), (new, "new"), ({**old, **new}, "new")):
+            args = args_with(env)
+            assert f"--rdzv-endpoint={tag}-RDZV_ENDPOINT" in args, (tag, args)
+            assert f"--rdzv-id={tag}-RDZV_ID" in args, (tag, args)
+            assert f"--nnodes={tag}-WORLD_MIN:{tag}-WORLD_MAX" in args, (tag, args)
+            assert f"--nproc-per-node={tag}-GPUS_PER_POD" in args, (tag, args)
 
     def test_source_shipping_writes_to_tmp_not_workspace(self) -> None:
         # Issue #448 regression guard. The pytorch base image has
@@ -825,7 +884,7 @@ class TestBuildDistributedRequest:
     def test_invalid_bench_placement_rejected(self) -> None:
         # Negative: only "preferred" / "strict" are accepted. Anything
         # else raises ValidationError before the request leaves the SDK.
-        from basilica.exceptions import ValidationError
+        from tplr.exceptions import ValidationError
 
         client = self._client()
         with pytest.raises(ValidationError) as exc_info:
@@ -856,7 +915,7 @@ class TestBuildDistributedRequest:
         assert exc_info.value.field == "bench_placement"
 
     def test_invalid_bench_mode_rejected(self) -> None:
-        from basilica.exceptions import ValidationError
+        from tplr.exceptions import ValidationError
 
         client = self._client()
         with pytest.raises(ValidationError) as exc_info:
@@ -896,7 +955,7 @@ class TestBuildDistributedRequest:
     # -------------------------------------------------------------------------
 
     def _build_with_command(
-        self, client: BasilicaClient, command: list
+        self, client: TemplarClient, command: list
     ) -> Dict[str, Any]:
         return client._build_distributed_request(
             name="dlc-452",
@@ -1257,7 +1316,7 @@ class TestBuildDistributedRequest:
         # torch.distributed.elastic.rendezvous.utils._parse_rendezvous_config
         # (`,`-separated, then `=`-split with key.strip()/value.strip()).
         # Replicated inline instead of importing torch so this test
-        # works in the SDK's CI venv (torch is not a basilica-sdk dep).
+        # works in the SDK's CI venv (torch is not a tplr-sdk dep).
         # This guards against accidentally regressing to two
         # `--rdzv-conf=` flags or a malformed combined value.
         def _parse_rdzv_conf(value: str) -> Dict[str, str]:
@@ -1599,7 +1658,7 @@ class TestIssue449DeploymentResponseDistributed:
         `distributed` getter (or stops walking it in `_coerce_to_dict`)
         would fail this test loudly.
         """
-        from basilica.distributed import _coerce_to_dict
+        from tplr.distributed import _coerce_to_dict
 
         d = _coerce_to_dict(self._fake_pyo3_response())
         # The fields the original bug-report logged as missing:
@@ -1644,9 +1703,9 @@ class TestIssue449DeploymentResponseDistributed:
 
 
 class TestIssue454DeploymentWrapperCarriesDistributed:
-    """End-to-end: `BasilicaClient(...).get(name)` -> `Deployment` wrapper
+    """End-to-end: `TemplarClient(...).get(name)` -> `Deployment` wrapper
     -> `_coerce_to_dict` -> facade reads. The mock injects at the lowest
-    layer (`_BasilicaClient.get_deployment`) so the assertion exercises
+    layer (`_TemplarClient.get_deployment`) so the assertion exercises
     the real `Deployment._from_response` factory.
     """
 
@@ -1723,16 +1782,16 @@ class TestIssue454DeploymentWrapperCarriesDistributed:
 
         return FakeDeployment()
 
-    def _build_client(self) -> BasilicaClient:
-        """Construct a real `BasilicaClient` with a mocked `_BasilicaClient`
+    def _build_client(self) -> TemplarClient:
+        """Construct a real `TemplarClient` with a mocked `_TemplarClient`
         underneath so the wrapper path (`get` -> `get_deployment` ->
         `Deployment._from_response`) executes for real.
         """
         # Bypass the real PyO3 constructor: this is a wrapper unit test and must
         # not initialize network clients or inspect host proxy configuration.
-        client = BasilicaClient.__new__(BasilicaClient)
+        client = TemplarClient.__new__(TemplarClient)
         client._base_url = "https://api.test.invalid"
-        # `BasilicaClient.get_deployment` delegates to `self._client.get_deployment`.
+        # `TemplarClient.get_deployment` delegates to `self._client.get_deployment`.
         client._client = MagicMock()
         client._client.get_deployment.return_value = self._fake_pyo3_response()
         return client
@@ -1812,7 +1871,7 @@ class TestIssue454DeploymentWrapperCarriesDistributed:
         is the `Deployment` wrapper produced by `client.get(name)`. If
         the wrapper drops a field, this assertion fails.
         """
-        from basilica.distributed import _coerce_to_dict
+        from tplr.distributed import _coerce_to_dict
 
         client = self._build_client()
         deployment = client.get("dlc-454-mock")
@@ -2291,19 +2350,19 @@ def _noop_train() -> None:
     print("x")
 
 
-def _build_minimal_client() -> BasilicaClient:
-    """Construct a real BasilicaClient with a mocked PyO3 inner client.
+def _build_minimal_client() -> TemplarClient:
+    """Construct a real TemplarClient with a mocked PyO3 inner client.
 
     Bypasses real auth via `__new__` so tests don't need credentials.
     """
-    client = BasilicaClient.__new__(BasilicaClient)
+    client = TemplarClient.__new__(TemplarClient)
     client._base_url = "https://api.test.invalid"
     client._client = MagicMock()
     return client
 
 
 class TestDeployDistributedLegacyProviderWarnings:
-    def _wire_ready(self, client: BasilicaClient) -> MagicMock:
+    def _wire_ready(self, client: TemplarClient) -> MagicMock:
         response = _pyo3_response(
             "dlc-provider-warning",
             "u-test",
@@ -2388,7 +2447,7 @@ class TestDeployDistributedCleanupOnFailure:
     `deploy -> use -> delete()` flow doesn't leak the UD on the failure
     path."""
 
-    def _wire_below_min(self, client: BasilicaClient) -> MagicMock:
+    def _wire_below_min(self, client: TemplarClient) -> MagicMock:
         response = _below_min_pyo3_response()
         client._client.create_distributed_deployment.return_value = response
         client._client.get_deployment.return_value = response
@@ -2753,7 +2812,7 @@ def _ready_pyo3_response_with_bench(
     """Workers Ready (2/2). Bench published with the supplied phase.
 
     Built on the same PyO3-shape used by the issue #486 tests so the
-    BasilicaClient.deploy_distributed -> training.refresh path works
+    TemplarClient.deploy_distributed -> training.refresh path works
     identically.
     """
     bench: Dict[str, Any] = {"mode": "on-start", "phase": bench_phase}

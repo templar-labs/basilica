@@ -3,13 +3,13 @@
 Decorator-based FastAPI deployment.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 05_decorator_fastapi.py
 """
-import basilica
+import tplr
 
 
-@basilica.deployment(
+@tplr.deployment(
     name="decorator-api",
     port=8000,
     pip_packages=["fastapi", "uvicorn"],

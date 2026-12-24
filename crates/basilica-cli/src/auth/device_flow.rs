@@ -255,7 +255,7 @@ impl DeviceFlow {
                         .unwrap_or_else(|| "The device code is no longer valid".to_string());
                     return Err(AuthError::DeviceFlowError(format!(
                         "{}. If the browser page gave a reason, fix that first, then run \
-                         'basilica login --device-code' again.\n{PRIVATE_WINDOW_HINT}",
+                         'tplr login --device-code' again.\n{PRIVATE_WINDOW_HINT}",
                         reason.trim_end_matches('.')
                     )));
                 }
@@ -308,7 +308,7 @@ mod tests {
     use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
 
     const DENIED: &str =
-        "Please verify your email, then run 'basilica login' again. Help: contact@tplr.ai";
+        "Please verify your email, then run 'tplr login' again. Help: support@tplr.ai";
 
     fn flow(token_endpoint: String) -> DeviceFlow {
         DeviceFlow::new(AuthConfig {
@@ -366,7 +366,7 @@ mod tests {
         assert!(error.to_string().contains(DENIED), "{error}");
         let error = poll_until(serde_json::json!({ "error": "access_denied" })).await;
         assert!(matches!(&error, AuthError::AuthorizationDenied(_)));
-        assert!(error.to_string().contains("run 'basilica login' again"));
+        assert!(error.to_string().contains("run 'tplr login' again"));
     }
 
     #[tokio::test]
@@ -379,7 +379,7 @@ mod tests {
             error.to_string(),
             format!(
                 "Device flow error: Invalid or expired device code. If the browser page gave a \
-                 reason, fix that first, then run 'basilica login --device-code' again.\n\
+                 reason, fix that first, then run 'tplr login --device-code' again.\n\
                  {PRIVATE_WINDOW_HINT}"
             )
         );

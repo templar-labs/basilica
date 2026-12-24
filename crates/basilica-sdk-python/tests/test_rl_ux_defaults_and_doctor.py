@@ -14,31 +14,31 @@ from typing import Any
 import pytest
 
 try:
-    import basilica.rl as rl_mod
-    from basilica.rl import (
+    import tplr.rl as rl_mod
+    from tplr.rl import (
         RL_MODEL_PRESETS,
         RlNamespace,
         resolve_hf_model_pins,
         suggest_session_config,
     )
 except ImportError:
-    _pkg_dir = pathlib.Path(__file__).resolve().parents[1] / "python" / "basilica"
-    _pkg = sys.modules.get("basilica")
+    _pkg_dir = pathlib.Path(__file__).resolve().parents[1] / "python" / "tplr"
+    _pkg = sys.modules.get("tplr")
     if _pkg is None:
-        _pkg = types.ModuleType("basilica")
+        _pkg = types.ModuleType("tplr")
         _pkg.__path__ = [str(_pkg_dir)]
-        sys.modules["basilica"] = _pkg
+        sys.modules["tplr"] = _pkg
     for _sub in ("exceptions", "_retry", "_multipart", "publisher", "rl"):
-        if f"basilica.{_sub}" not in sys.modules:
+        if f"tplr.{_sub}" not in sys.modules:
             _spec = importlib.util.spec_from_file_location(
-                f"basilica.{_sub}", _pkg_dir / f"{_sub}.py"
+                f"tplr.{_sub}", _pkg_dir / f"{_sub}.py"
             )
             assert _spec is not None and _spec.loader is not None
             _mod = importlib.util.module_from_spec(_spec)
             sys.modules[_spec.name] = _mod
             setattr(_pkg, _sub, _mod)
             _spec.loader.exec_module(_mod)
-    rl_mod = sys.modules["basilica.rl"]
+    rl_mod = sys.modules["tplr.rl"]
     RL_MODEL_PRESETS = rl_mod.RL_MODEL_PRESETS
     RlNamespace = rl_mod.RlNamespace
     resolve_hf_model_pins = rl_mod.resolve_hf_model_pins

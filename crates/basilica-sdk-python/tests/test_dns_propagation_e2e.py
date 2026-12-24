@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 # Add the SDK to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
-from basilica import BasilicaClient, Deployment
+from tplr import TemplarClient, Deployment
 
 
 pytestmark = pytest.mark.skipif(
@@ -47,7 +47,7 @@ def test_dns_resolves_after_wait_until_ready():
 
     # Generate unique deployment name
     deployment_name = f"dns-test-{int(time.time())}"
-    client = BasilicaClient()
+    client = TemplarClient()
     deployment = None
 
     try:

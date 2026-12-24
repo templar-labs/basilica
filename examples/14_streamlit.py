@@ -11,7 +11,7 @@ This example deploys streamlit_app.py which demonstrates:
   - Session state management
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 14_streamlit.py
 
 Documentation: https://docs.streamlit.io
@@ -19,11 +19,11 @@ Documentation: https://docs.streamlit.io
 import base64
 from pathlib import Path
 
-from basilica import BasilicaClient, Deployment
+from tplr import TemplarClient, Deployment
 
 
 def main():
-    client = BasilicaClient()
+    client = TemplarClient()
 
     print("Deploying Streamlit app...")
 

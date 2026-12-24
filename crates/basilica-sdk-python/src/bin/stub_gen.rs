@@ -11,7 +11,7 @@ fn main() -> Result<()> {
     // Get the stub information from the basilica module
     let stub = basilica::stub_info()?;
 
-    // Generate the stub file to python/basilica/_basilica.pyi
+    // Generate the stub file to python/tplr/_basilica.pyi
     stub.generate()?;
 
     println!("Successfully generated Python stub file!");

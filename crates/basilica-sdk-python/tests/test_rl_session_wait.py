@@ -12,23 +12,23 @@ import types
 from typing import Any
 
 try:
-    import basilica.rl as rl_mod
-    from basilica.rl import RlNamespace
-    from basilica.session import RlSessionClient
+    import tplr.rl as rl_mod
+    from tplr.rl import RlNamespace
+    from tplr.session import RlSessionClient
 except ImportError:
-    _pkg_dir = pathlib.Path(__file__).resolve().parents[1] / "python" / "basilica"
-    _pkg = types.ModuleType("basilica")
+    _pkg_dir = pathlib.Path(__file__).resolve().parents[1] / "python" / "tplr"
+    _pkg = types.ModuleType("tplr")
     _pkg.__path__ = [str(_pkg_dir)]
-    sys.modules["basilica"] = _pkg
+    sys.modules["tplr"] = _pkg
     for _sub in ("exceptions", "_retry", "rl", "session"):
-        _spec = importlib.util.spec_from_file_location(f"basilica.{_sub}", _pkg_dir / f"{_sub}.py")
+        _spec = importlib.util.spec_from_file_location(f"tplr.{_sub}", _pkg_dir / f"{_sub}.py")
         assert _spec is not None and _spec.loader is not None
         _mod = importlib.util.module_from_spec(_spec)
         sys.modules[_spec.name] = _mod
         _spec.loader.exec_module(_mod)
-    rl_mod = sys.modules["basilica.rl"]
+    rl_mod = sys.modules["tplr.rl"]
     RlNamespace = rl_mod.RlNamespace
-    RlSessionClient = sys.modules["basilica.session"].RlSessionClient
+    RlSessionClient = sys.modules["tplr.session"].RlSessionClient
 
 
 def _assert_raises(exc_type: type[BaseException], pattern: str, fn: Any) -> None:

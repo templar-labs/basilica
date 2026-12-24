@@ -5,7 +5,7 @@ Unit tests pinning the canonical distributed-training SDK surface
 WHY this file exists (read the issue body for the full plan):
 
 Today the SDK exposes THREE deploy paths for a distributed UD:
-- `@basilica.distributed(...)` -- decorator-call returns DistributedTraining
+- `@tplr.distributed(...)` -- decorator-call returns DistributedTraining
    (fire-and-forget) but the returned object is NOT itself a
    context-manager, so the user cannot write
    `with train() as training:` to orchestrate mid-run.
@@ -28,10 +28,10 @@ Target after S1:
   expire), `with train() as training:` opens the context.
 - `deploy_distributed_managed` + `deploy_distributed_managed_async`
   remain available for two minor versions but emit
-  `DeprecationWarning` on use, pointing at `@basilica.distributed`.
+  `DeprecationWarning` on use, pointing at `@tplr.distributed`.
 - `deploy_distributed` + `deploy_distributed_async` remain available
   for two minor versions but emit `DeprecationWarning` on use,
-  pointing at `@basilica.distributed`.
+  pointing at `@tplr.distributed`.
 
 These tests:
 1. PRE-FIX: fail (they assert the post-fix shape, which today's SDK
@@ -39,7 +39,7 @@ These tests:
 2. POST-FIX: pass.
 
 Stubbing pattern mirrors `test_deploy_distributed_managed.py`: bypass
-`BasilicaClient.__init__` and stub the PyO3 binding so no auth /
+`TemplarClient.__init__` and stub the PyO3 binding so no auth /
 network calls fire.
 """
 
@@ -48,9 +48,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import basilica
-from basilica import (
-    BasilicaClient,
+import tplr
+from tplr import (
+    TemplarClient,
     DistributedTraining,
     WorldSize,
 )
@@ -66,9 +66,9 @@ from basilica import (
 def _make_client_with_stub(
     name: str = "dlc-s1-canonical-test",
     namespace: str = "u-test",
-) -> BasilicaClient:
-    """BasilicaClient with PyO3 binding fully stubbed; bypasses __init__."""
-    client = BasilicaClient.__new__(BasilicaClient)
+) -> TemplarClient:
+    """TemplarClient with PyO3 binding fully stubbed; bypasses __init__."""
+    client = TemplarClient.__new__(TemplarClient)
     inner = MagicMock()
 
     create_response = MagicMock()
@@ -210,7 +210,7 @@ class TestDistributedTrainingIsContextManagerable:
 
 
 # =============================================================================
-# Target 2: @basilica.distributed decorator-call returns a DistributedTraining
+# Target 2: @tplr.distributed decorator-call returns a DistributedTraining
 # directly (the wrapper class -- DistributedFunction -- still exists, but the
 # returned object FROM __call__ is the Training, not a separate wrapper).
 #
@@ -225,12 +225,12 @@ class TestDecoratorReturnsContextManagerableTraining:
     def test_decorator_call_returns_distributed_training(self) -> None:
         """Decorator-call returns Training (not a wrapper) -- pin against regression."""
         # We do NOT actually invoke the decorator-call here (that would
-        # require a stubbed BasilicaClient + the whole deploy plumbing).
+        # require a stubbed TemplarClient + the whole deploy plumbing).
         # We pin the return-type annotation instead. The behavioural test
         # lives in the post-fix examples and the runtime verification.
         import inspect
 
-        from basilica.decorators import DistributedFunction
+        from tplr.decorators import DistributedFunction
 
         sig = inspect.signature(DistributedFunction.__call__)
         # The return annotation IS DistributedTraining today; this test
@@ -254,8 +254,8 @@ class TestDecoratorReturnsContextManagerableTraining:
 # Post-S7 (0.30.0): the deprecated factories from S1 are REMOVED, not
 # just warn-and-still-callable. Per basilica-backend issue 666 / SDK-S7,
 # the public surfaces below are gone; users must use the
-# @basilica.distributed decorator (canonical) or the
-# basilica.distributed(command=[...]) factory.
+# @tplr.distributed decorator (canonical) or the
+# tplr.distributed(command=[...]) factory.
 # =============================================================================
 
 
@@ -264,14 +264,14 @@ class TestRemovedManagedSurfaceIsAttributeError:
         client = _make_client_with_stub()
         assert not hasattr(client, "deploy_distributed_managed"), (
             "deploy_distributed_managed must be removed in 0.30.0 "
-            "(SDK-S7); use @basilica.distributed instead."
+            "(SDK-S7); use @tplr.distributed instead."
         )
 
     def test_deploy_distributed_managed_async_is_removed(self) -> None:
         client = _make_client_with_stub()
         assert not hasattr(client, "deploy_distributed_managed_async"), (
             "deploy_distributed_managed_async must be removed in 0.30.0 "
-            "(SDK-S7); use @basilica.distributed instead."
+            "(SDK-S7); use @tplr.distributed instead."
         )
 
 
@@ -280,14 +280,14 @@ class TestRemovedExplicitDeploySurfaceIsAttributeError:
         client = _make_client_with_stub()
         assert not hasattr(client, "deploy_distributed"), (
             "deploy_distributed must be removed in 0.30.0 (SDK-S7); use "
-            "@basilica.distributed instead."
+            "@tplr.distributed instead."
         )
 
     def test_deploy_distributed_async_is_removed(self) -> None:
         client = _make_client_with_stub()
         assert not hasattr(client, "deploy_distributed_async"), (
             "deploy_distributed_async must be removed in 0.30.0 "
-            "(SDK-S7); use @basilica.distributed instead."
+            "(SDK-S7); use @tplr.distributed instead."
         )
 
 
@@ -311,7 +311,7 @@ class TestDecoratorInternalPathDoesNotWarn:
         """
         client = _make_client_with_stub()
 
-        @basilica.distributed(
+        @tplr.distributed(
             name="dlc-s1-canonical-test",
             image="ghcr.io/example/trainer:latest",
             world_size=WorldSize(min=2, target=2, max=4),
@@ -336,7 +336,7 @@ class TestDecoratorInternalPathDoesNotWarn:
         assert not deprecation_warnings, (
             f"Decorator internal deploy path emitted DeprecationWarning(s): "
             f"{[str(w.message) for w in deprecation_warnings]}. "
-            f"Users of @basilica.distributed must not see deprecation warnings "
+            f"Users of @tplr.distributed must not see deprecation warnings "
             f"from the underlying deploy_distributed call -- only direct "
             f"callers of deploy_distributed[_managed] should."
         )

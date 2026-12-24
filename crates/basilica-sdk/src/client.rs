@@ -1,6 +1,6 @@
-//! HTTP client for the Basilica API
+//! HTTP client for the Templar API
 //!
-//! This module provides a type-safe client for interacting with the Basilica API.
+//! This module provides a type-safe client for interacting with the Templar API.
 //! It supports both authenticated and unauthenticated requests.
 //!
 //! # Authentication
@@ -15,7 +15,7 @@
 //! # Usage Examples
 //!
 //! ```rust,no_run
-//! use basilica_sdk::{BasilicaClient, ClientBuilder};
+//! use basilica_sdk::{TemplarClient, ClientBuilder};
 //! use std::sync::Arc;
 //!
 //! # async fn example() -> basilica_sdk::Result<()> {
@@ -25,7 +25,7 @@
 //!     .with_tokens("access_token", "refresh_token")
 //!     .build()?;
 //!
-//! // Or use file-based authentication (reads from ~/.local/share/basilica/)
+//! // Or use file-based authentication (reads from ~/.local/share/tplr/)
 //! let client = ClientBuilder::default()
 //!     .base_url("https://api.basilica.ai")
 //!     .with_file_auth()
@@ -80,13 +80,17 @@ use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// HTTP client for interacting with the Basilica API
+/// HTTP client for interacting with the Templar API
 #[derive(Debug)]
-pub struct BasilicaClient {
+pub struct TemplarClient {
     pub(crate) http_client: reqwest::Client,
     pub(crate) base_url: String,
     token_manager: Arc<TokenManager>,
 }
+
+/// Pre-rename name of [`TemplarClient`]; the same type.
+#[deprecated(since = "0.37.0", note = "renamed to `TemplarClient`")]
+pub type BasilicaClient = TemplarClient;
 
 // Keep the public opaque-key request unchanged. U19 keys have one gateway
 // capability and should not inherit the human caller's control-plane scopes.
@@ -110,7 +114,7 @@ fn inference_key_request(
     Ok(request)
 }
 
-impl BasilicaClient {
+impl TemplarClient {
     /// Create a new client (private - use ClientBuilder instead)
     fn new(
         base_url: impl Into<String>,
@@ -956,6 +960,19 @@ impl BasilicaClient {
         Ok(response.nodes)
     }
 
+    /// List every secure cloud GPU offering the catalog holds, including the
+    /// ones that cannot be rented right now (`availability == false`: out of
+    /// stock, or refused by the provider at a recent create).
+    ///
+    /// [`Self::list_secure_cloud_gpus`] lists only rentable offerings; use this
+    /// to tell an offering id that is temporarily unavailable from one that is
+    /// no longer offered.
+    pub async fn list_all_secure_cloud_gpus(&self) -> Result<Vec<crate::types::GpuOffering>> {
+        let response: crate::types::ListSecureCloudGpusResponse =
+            self.get("/v2/secure-cloud/gpu-prices").await?;
+        Ok(response.nodes)
+    }
+
     /// List secure cloud rentals for the authenticated user
     ///
     /// Returns all secure cloud (datacenter) rentals including their GPU details,
@@ -1073,6 +1090,14 @@ impl BasilicaClient {
         let response: crate::types::ListCpuOfferingsResponse = self
             .get("/v2/secure-cloud/cpu-prices?available_only=true")
             .await?;
+        Ok(response.nodes)
+    }
+
+    /// List every CPU-only offering the catalog holds, including the ones
+    /// that cannot be rented right now. See [`Self::list_all_secure_cloud_gpus`].
+    pub async fn list_all_cpu_offerings(&self) -> Result<Vec<crate::types::CpuOffering>> {
+        let response: crate::types::ListCpuOfferingsResponse =
+            self.get("/v2/secure-cloud/cpu-prices").await?;
         Ok(response.nodes)
     }
 
@@ -2007,7 +2032,7 @@ impl BasilicaClient {
 
 /// Map a non-success API response to an [`ApiError`].
 pub(crate) fn api_error_from_status(status: StatusCode, error_text: String) -> ApiError {
-    BasilicaClient::classify_error_response(status, &error_text)
+    TemplarClient::classify_error_response(status, &error_text)
 }
 
 /// Format human-readable phase message for progress output
@@ -2028,7 +2053,7 @@ fn format_phase_message(phase: &str) -> &'static str {
     }
 }
 
-/// Builder for constructing a BasilicaClient with custom configuration
+/// Builder for constructing a TemplarClient with custom configuration
 #[derive(Default)]
 pub struct ClientBuilder {
     base_url: Option<String>,
@@ -2065,7 +2090,7 @@ impl ClientBuilder {
         self
     }
 
-    /// Use file-based authentication (reads tokens from ~/.local/share/basilica/)
+    /// Use file-based authentication (reads tokens from ~/.local/share/tplr/)
     pub fn with_file_auth(mut self) -> Self {
         self.use_file_auth = true;
         self.access_token = None;
@@ -2099,7 +2124,7 @@ impl ClientBuilder {
 
     /// Build the client with automatic authentication detection
     /// This will automatically find and use CLI tokens if available
-    pub async fn build_auto(self) -> Result<BasilicaClient> {
+    pub async fn build_auto(self) -> Result<TemplarClient> {
         let base_url = self.base_url.unwrap_or_else(|| DEFAULT_API_URL.to_string());
 
         // Always try file-based auth for auto mode
@@ -2111,11 +2136,11 @@ impl ClientBuilder {
             .timeout
             .unwrap_or(Duration::from_secs(DEFAULT_TIMEOUT_SECS));
 
-        BasilicaClient::new(base_url, timeout, Arc::new(token_manager))
+        TemplarClient::new(base_url, timeout, Arc::new(token_manager))
     }
 
     /// Build the client
-    pub fn build(self) -> Result<BasilicaClient> {
+    pub fn build(self) -> Result<TemplarClient> {
         let base_url = self.base_url.unwrap_or_else(|| DEFAULT_API_URL.to_string());
 
         // Create token manager based on auth configuration
@@ -2142,7 +2167,7 @@ impl ClientBuilder {
             .timeout
             .unwrap_or(Duration::from_secs(DEFAULT_TIMEOUT_SECS));
 
-        BasilicaClient::new(base_url, timeout, Arc::new(token_manager))
+        TemplarClient::new(base_url, timeout, Arc::new(token_manager))
     }
 }
 
@@ -2170,7 +2195,7 @@ mod tests {
     #[test]
     fn gone_keeps_its_status_and_message() {
         let body = r#"{"error":{"code":"BASILICA_API_GONE","message":"This route has been removed.","timestamp":"2026-12-20T08:00:00Z","retryable":false}}"#;
-        let error = BasilicaClient::classify_error_response(StatusCode::GONE, body);
+        let error = TemplarClient::classify_error_response(StatusCode::GONE, body);
         assert!(!error.is_retryable());
         assert!(matches!(
             error,
@@ -2575,7 +2600,7 @@ mod tests {
             .and(path("/token"))
             .respond_with(ResponseTemplate::new(500).set_body_json(json!({
                 "error": "access_denied",
-                "error_description": "Verify, then run 'basilica login' again",
+                "error_description": "Verify, then run 'tplr login' again",
             })))
             .mount(&server)
             .await;
@@ -2583,13 +2608,13 @@ mod tests {
         let tokens = TokenManager::new_direct(expired, "refresh-token".to_string())
             .with_token_endpoint(format!("{}/token", server.uri()));
         let client =
-            BasilicaClient::new(server.uri(), Duration::from_secs(5), Arc::new(tokens)).unwrap();
+            TemplarClient::new(server.uri(), Duration::from_secs(5), Arc::new(tokens)).unwrap();
 
         let error = client.health_check().await.unwrap_err();
         assert!(matches!(
             error,
             ApiError::Authentication { message }
-                if message == "Verify, then run 'basilica login' again"
+                if message == "Verify, then run 'tplr login' again"
         ));
     }
 

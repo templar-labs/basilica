@@ -1,4 +1,4 @@
-//! `basilica sandbox ...` (beta).
+//! `tplr sandbox ...` (beta).
 //!
 //! UI only: the REST calls and the data-plane protocol live in
 //! `basilica_sdk::sandbox`. Tokens are minted on demand from the user's
@@ -17,9 +17,9 @@ use basilica_sdk::sandbox::{
     phase_str, CreateSandboxRequest, CreateTokenRequest, ExecEvent, ExecHandle, ExecOp, Exited,
     SandboxError, SandboxNetwork, SandboxPhase, SandboxProfile, SandboxResponse, SandboxSession,
     SessionOptions, Signal, TokenScope, DEFAULT_FILE_CHUNK_BYTES, MAX_EXEC_TIMEOUT_SECONDS,
-    SUBPROTOCOL,
+    SUBPROTOCOL, SUBPROTOCOLS,
 };
-use basilica_sdk::{ApiError, BasilicaClient, SandboxErrorCode};
+use basilica_sdk::{ApiError, SandboxErrorCode, TemplarClient};
 use color_eyre::eyre::eyre;
 use console::style;
 use tabled::settings::Style;
@@ -35,10 +35,10 @@ use crate::client::create_client;
 use crate::config::CliConfig;
 use crate::error::{CliError, Result};
 
-/// Runtime gate for the beta command.
-pub const SANDBOX_FLAG_ENV: &str = "BASILICA_EXPERIMENTAL_SANDBOX";
-/// Overrides `sandbox.domain` in the CLI config.
-pub const SANDBOX_DOMAIN_ENV: &str = "BASILICA_SANDBOX_DOMAIN";
+/// Runtime gate for the beta command (legacy name `BASILICA_EXPERIMENTAL_SANDBOX`).
+pub const SANDBOX_FLAG_ENV: &str = "TPLR_EXPERIMENTAL_SANDBOX";
+/// Overrides `sandbox.domain` in the CLI config (legacy name `BASILICA_SANDBOX_DOMAIN`).
+pub const SANDBOX_DOMAIN_ENV: &str = "TPLR_SANDBOX_DOMAIN";
 
 /// How long exec/shell/cp wait for a pending sandbox to start.
 const START_WAIT: Duration = Duration::from_secs(180);
@@ -56,9 +56,9 @@ pub(crate) fn flag_set(value: Option<&str>) -> bool {
     )
 }
 
-/// Whether the sandbox beta is enabled (`BASILICA_EXPERIMENTAL_SANDBOX=1`).
+/// Whether the sandbox beta is enabled (`TPLR_EXPERIMENTAL_SANDBOX=1`).
 pub fn sandbox_enabled() -> bool {
-    flag_set(std::env::var(SANDBOX_FLAG_ENV).ok().as_deref())
+    flag_set(basilica_sdk::env::var(SANDBOX_FLAG_ENV).as_deref())
 }
 
 fn internal(message: impl std::fmt::Display) -> CliError {
@@ -71,14 +71,14 @@ fn api_error(error: ApiError) -> CliError {
         ApiError::Authorization { .. } => CliError::MissingPrerequisite {
             field: "sandbox scopes".into(),
             hint: format!(
-                "Your login lacks the sandbox scopes. Run `basilica logout` and then \
-                 `basilica login` with {SANDBOX_FLAG_ENV}=1 set, or use an API token \
+                "Your login lacks the sandbox scopes. Run `tplr logout` and then \
+                 `tplr login` with {SANDBOX_FLAG_ENV}=1 set, or use an API token \
                  that has sandboxes:read and sandboxes:write."
             ),
         },
         ApiError::InsufficientBalance { message } => CliError::MissingPrerequisite {
             field: "balance".into(),
-            hint: format!("{message}. Add credits with `basilica fund --usd <amount>`."),
+            hint: format!("{message}. Add credits with `tplr fund --usd <amount>`."),
         },
         ApiError::Sandbox {
             code: SandboxErrorCode::SandboxesDisabled,
@@ -94,8 +94,8 @@ fn api_error(error: ApiError) -> CliError {
 /// How to run work longer than one connection allows.
 fn detached_hint(id: &str) -> String {
     format!(
-        "run it detached and poll for the result: basilica sandbox exec {id} --shell \
-         'nohup CMD > /tmp/out.log 2>&1 &', then basilica sandbox exec {id} -- cat /tmp/out.log"
+        "run it detached and poll for the result: tplr sandbox exec {id} --shell \
+         'nohup CMD > /tmp/out.log 2>&1 &', then tplr sandbox exec {id} -- cat /tmp/out.log"
     )
 }
 
@@ -128,8 +128,7 @@ fn session_error(error: SandboxError) -> CliError {
 
 /// The configured data-plane domain, required before any token is sent.
 fn sandbox_domain(config: &CliConfig) -> Result<String> {
-    std::env::var(SANDBOX_DOMAIN_ENV)
-        .ok()
+    basilica_sdk::env::var(SANDBOX_DOMAIN_ENV)
         .filter(|v| !v.trim().is_empty())
         .or_else(|| config.sandbox.domain.clone())
         .ok_or_else(|| CliError::MissingPrerequisite {
@@ -225,8 +224,8 @@ pub async fn handle_sandbox(cmd: SandboxCommand, json: bool, config: &CliConfig)
         return Err(CliError::MissingPrerequisite {
             field: "sandbox beta".into(),
             hint: format!(
-                "Sandboxes are in beta. Set {SANDBOX_FLAG_ENV}=1 to use `basilica sandbox`, \
-                 then run `basilica logout` and `basilica login` so your login includes the \
+                "Sandboxes are in beta. Set {SANDBOX_FLAG_ENV}=1 to use `tplr sandbox`, \
+                 then run `tplr logout` and `tplr login` so your login includes the \
                  sandbox scopes."
             ),
         });
@@ -351,7 +350,7 @@ fn not_ready(id: &str, error: ApiError) -> CliError {
     }
 }
 
-async fn create(client: &BasilicaClient, args: SandboxCreateArgs, json: bool) -> Result<()> {
+async fn create(client: &TemplarClient, args: SandboxCreateArgs, json: bool) -> Result<()> {
     let request = build_create_request(&args)?;
     let created = client
         .create_sandbox(&request, args.idempotency_key.as_deref())
@@ -388,9 +387,9 @@ async fn create(client: &BasilicaClient, args: SandboxCreateArgs, json: bool) ->
         sandbox.expires_at.to_rfc3339()
     );
     println!();
-    println!("  basilica sandbox exec {} -- <command>", sandbox.id);
-    println!("  basilica sandbox shell {}", sandbox.id);
-    println!("  basilica sandbox delete {}", sandbox.id);
+    println!("  tplr sandbox exec {} -- <command>", sandbox.id);
+    println!("  tplr sandbox shell {}", sandbox.id);
+    println!("  tplr sandbox delete {}", sandbox.id);
     Ok(())
 }
 
@@ -412,7 +411,7 @@ struct SandboxRow {
     job: String,
 }
 
-async fn list(client: &BasilicaClient, job_id: Option<&str>, json: bool) -> Result<()> {
+async fn list(client: &TemplarClient, job_id: Option<&str>, json: bool) -> Result<()> {
     let sandboxes = client.list_all_sandboxes(job_id).await.map_err(api_error)?;
     if json {
         return print_json(&sandboxes);
@@ -436,7 +435,7 @@ async fn list(client: &BasilicaClient, job_id: Option<&str>, json: bool) -> Resu
     Ok(())
 }
 
-async fn status(client: &BasilicaClient, id: &str, json: bool) -> Result<()> {
+async fn status(client: &TemplarClient, id: &str, json: bool) -> Result<()> {
     check_id(id)?;
     let sandbox = client.get_sandbox(id).await.map_err(api_error)?;
     if json {
@@ -447,7 +446,7 @@ async fn status(client: &BasilicaClient, id: &str, json: bool) -> Result<()> {
 }
 
 async fn delete(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     ids: Vec<String>,
     job_id: Option<&str>,
     yes: bool,
@@ -497,7 +496,7 @@ async fn delete(
 
 /// Wait for the sandbox to run, then open a session.
 async fn connect(
-    client: Arc<BasilicaClient>,
+    client: Arc<TemplarClient>,
     id: &str,
     config: &CliConfig,
 ) -> Result<(SandboxSession, SandboxResponse)> {
@@ -551,7 +550,7 @@ struct ExecJson {
 }
 
 async fn exec(
-    client: Arc<BasilicaClient>,
+    client: Arc<TemplarClient>,
     args: SandboxExecArgs,
     json: bool,
     config: &CliConfig,
@@ -747,7 +746,7 @@ async fn stream_exec(mut handle: ExecHandle, forward_stdin: bool, json: bool) ->
 }
 
 async fn interactive_shell(
-    client: Arc<BasilicaClient>,
+    client: Arc<TemplarClient>,
     id: &str,
     shell: String,
     cwd: Option<String>,
@@ -791,7 +790,7 @@ async fn interactive_shell(
 }
 
 async fn copy(
-    client: Arc<BasilicaClient>,
+    client: Arc<TemplarClient>,
     source: &str,
     destination: &str,
     json: bool,
@@ -1002,7 +1001,7 @@ where
 }
 
 async fn token(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     id: &str,
     scopes: Vec<SandboxScopeArg>,
     ttl: Option<u32>,
@@ -1042,17 +1041,21 @@ async fn token(
             "expires_at": grant.token.expires_at(),
             "host": grant.host,
             "url": format!("wss://{}/v1/ws", grant.host),
+            // Every server accepts the original name; `subprotocols` lists
+            // both names in the order a client should offer them.
             "subprotocol": SUBPROTOCOL,
+            "subprotocols": SUBPROTOCOLS,
         }));
     }
     // The token alone on stdout (for `$(...)`); guidance on stderr.
     let mut out = std::io::stdout();
     writeln!(out, "{}", grant.token.expose_secret()).map_err(internal)?;
     eprintln!(
-        "Token for wss://{}/v1/ws, expires {}. Send it as the WebSocket subprotocol \
-         `{SUBPROTOCOL}, bearer.<token>`; never put it in a URL. Treat it as a password.",
+        "Token for wss://{}/v1/ws, expires {}. Send it in the WebSocket subprotocol offer \
+         `{}, bearer.<token>`; never put it in a URL. Treat it as a password.",
         grant.host,
-        grant.token.expires_at().to_rfc3339()
+        grant.token.expires_at().to_rfc3339(),
+        SUBPROTOCOLS.join(", ")
     );
     Ok(())
 }
@@ -1064,8 +1067,82 @@ mod tests {
     use crate::cli::Args;
     use clap::Parser;
 
+    /// Sets (or clears, with `None`) environment variables for one test and
+    /// restores them on drop.
+    struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl EnvGuard {
+        fn set(vars: &[(&'static str, Option<&str>)]) -> Self {
+            let saved = vars
+                .iter()
+                .map(|(name, value)| {
+                    let previous = std::env::var_os(name);
+                    match value {
+                        Some(v) => std::env::set_var(name, v),
+                        None => std::env::remove_var(name),
+                    }
+                    (*name, previous)
+                })
+                .collect();
+            Self(saved)
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (name, previous) in &self.0 {
+                match previous {
+                    Some(v) => std::env::set_var(name, v),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn sandbox_flag_reads_tplr_then_the_legacy_name() {
+        let _env = EnvGuard::set(&[
+            ("TPLR_EXPERIMENTAL_SANDBOX", None),
+            ("BASILICA_EXPERIMENTAL_SANDBOX", Some("1")),
+        ]);
+        assert!(sandbox_enabled(), "legacy BASILICA_ name still enables");
+        drop(_env);
+
+        let _env = EnvGuard::set(&[
+            ("TPLR_EXPERIMENTAL_SANDBOX", Some("0")),
+            ("BASILICA_EXPERIMENTAL_SANDBOX", Some("1")),
+        ]);
+        assert!(!sandbox_enabled(), "TPLR_ wins when both are set");
+        drop(_env);
+
+        let _env = EnvGuard::set(&[
+            ("TPLR_EXPERIMENTAL_SANDBOX", Some("1")),
+            ("BASILICA_EXPERIMENTAL_SANDBOX", None),
+        ]);
+        assert!(sandbox_enabled());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn sandbox_domain_env_prefers_tplr_and_falls_back_to_basilica() {
+        let config = CliConfig::default();
+        let _env = EnvGuard::set(&[
+            ("TPLR_SANDBOX_DOMAIN", Some("new.example")),
+            ("BASILICA_SANDBOX_DOMAIN", Some("old.example")),
+        ]);
+        assert_eq!(sandbox_domain(&config).unwrap(), "new.example");
+        drop(_env);
+
+        let _env = EnvGuard::set(&[
+            ("TPLR_SANDBOX_DOMAIN", None),
+            ("BASILICA_SANDBOX_DOMAIN", Some("old.example")),
+        ]);
+        assert_eq!(sandbox_domain(&config).unwrap(), "old.example");
+    }
+
     fn parse(args: &[&str]) -> SandboxAction {
-        let mut argv = vec!["basilica", "sandbox"];
+        let mut argv = vec!["tplr", "sandbox"];
         argv.extend_from_slice(args);
         match Args::try_parse_from(argv).unwrap().command {
             Commands::Sandbox(cmd) => cmd.action,
@@ -1097,7 +1174,7 @@ mod tests {
         assert!(hidden);
         assert!(!command.render_long_help().to_string().contains("sandbox"));
         assert!(matches!(
-            Args::try_parse_from(["basilica", "sb", "list"])
+            Args::try_parse_from(["tplr", "sb", "list"])
                 .unwrap()
                 .command,
             Commands::Sandbox(_)
@@ -1221,10 +1298,9 @@ mod tests {
         assert_eq!(args.shell.as_deref(), Some("echo $HOME | wc -c"));
         assert!(args.command.is_empty());
 
-        assert!(Args::try_parse_from(["basilica", "sandbox", "exec", ID]).is_err());
+        assert!(Args::try_parse_from(["tplr", "sandbox", "exec", ID]).is_err());
         assert!(
-            Args::try_parse_from(["basilica", "sandbox", "exec", ID, "--shell", "x", "ls"])
-                .is_err()
+            Args::try_parse_from(["tplr", "sandbox", "exec", ID, "--shell", "x", "ls"]).is_err()
         );
     }
 
@@ -1239,10 +1315,8 @@ mod tests {
         };
         assert!(ids.is_empty());
         assert_eq!(job_id.as_deref(), Some("j"));
-        assert!(Args::try_parse_from(["basilica", "sandbox", "delete"]).is_err());
-        assert!(
-            Args::try_parse_from(["basilica", "sandbox", "delete", ID, "--job-id", "j"]).is_err()
-        );
+        assert!(Args::try_parse_from(["tplr", "sandbox", "delete"]).is_err());
+        assert!(Args::try_parse_from(["tplr", "sandbox", "delete", ID, "--job-id", "j"]).is_err());
     }
 
     #[test]
@@ -1261,9 +1335,7 @@ mod tests {
         ])
         .is_err());
         // There is no flag that takes a secret.
-        assert!(
-            Args::try_parse_from(["basilica", "sandbox", "token", ID, "--secret", "x"]).is_err()
-        );
+        assert!(Args::try_parse_from(["tplr", "sandbox", "token", ID, "--secret", "x"]).is_err());
     }
 
     #[test]
@@ -1547,9 +1619,10 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn domain_comes_from_config_when_env_is_unset() {
         // The env override is exercised by the binary; here only the config path.
-        if std::env::var(SANDBOX_DOMAIN_ENV).is_ok() {
+        if basilica_sdk::env::is_set(SANDBOX_DOMAIN_ENV) {
             return;
         }
         let mut config = CliConfig::default();

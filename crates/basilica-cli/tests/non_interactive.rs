@@ -1,5 +1,5 @@
 //! Integration tests: every cost-bearing or state-mutating command in
-//! `BASILICA_NON_INTERACTIVE` mode must surface a structured `MissingInput` /
+//! `TPLR_NON_INTERACTIVE` mode must surface a structured `MissingInput` /
 //! `MissingPrerequisite` JSON error on stderr rather than blocking on stdin.
 
 use assert_cmd::Command;
@@ -19,9 +19,16 @@ fn parse_stderr_json(bytes: &[u8]) -> serde_json::Value {
 #[test]
 fn ssh_keys_add_with_invalid_file_in_non_interactive_emits_json_error() {
     // Pass --json globally; expect a single JSON object on stderr.
-    let assert = Command::cargo_bin("basilica")
+    // Keep the CLI away from the real home directory.
+    let home = tempfile::tempdir().unwrap();
+    let assert = Command::cargo_bin("tplr")
         .unwrap()
-        .env("BASILICA_NON_INTERACTIVE", "1")
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env("XDG_DATA_HOME", home.path().join(".local/share"))
+        .env("XDG_CACHE_HOME", home.path().join(".cache"))
+        .env("TPLR_NO_UPDATE_CHECK", "1")
+        .env("TPLR_NON_INTERACTIVE", "1")
         .env_remove("RUST_LOG")
         .args([
             "--json",
@@ -42,15 +49,16 @@ fn ssh_keys_add_with_invalid_file_in_non_interactive_emits_json_error() {
     assert!(v["error"].is_string());
 }
 
-/// `basilica fund <args>` as a user who has never logged in.
+/// `tplr fund <args>` as a user who has never logged in.
 fn fund_logged_out(args: &[&str]) -> String {
     let home = tempfile::tempdir().unwrap();
-    let assert = Command::cargo_bin("basilica")
+    let assert = Command::cargo_bin("tplr")
         .unwrap()
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path())
         .env("XDG_DATA_HOME", home.path())
-        .env("BASILICA_NON_INTERACTIVE", "1")
+        .env("TPLR_NON_INTERACTIVE", "1")
+        .env_remove("TPLR_API_TOKEN")
         .env_remove("BASILICA_API_TOKEN")
         .env_remove("RUST_LOG")
         .args(["--json", "fund"])
@@ -63,18 +71,19 @@ fn fund_logged_out(args: &[&str]) -> String {
 #[test]
 fn fund_usd_requires_login() {
     let error = fund_logged_out(&["--usd", "25"]);
-    assert!(error.contains("basilica login"), "{error}");
+    assert!(error.contains("tplr login"), "{error}");
 }
 
 #[test]
 fn fund_no_longer_accepts_tao() {
     let home = tempfile::tempdir().unwrap();
-    let assert = Command::cargo_bin("basilica")
+    let assert = Command::cargo_bin("tplr")
         .unwrap()
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path())
         .env("XDG_DATA_HOME", home.path())
-        .env("BASILICA_NON_INTERACTIVE", "1")
+        .env("TPLR_NON_INTERACTIVE", "1")
+        .env_remove("TPLR_API_TOKEN")
         .env_remove("BASILICA_API_TOKEN")
         .env_remove("RUST_LOG")
         .args(["fund", "--tao"])

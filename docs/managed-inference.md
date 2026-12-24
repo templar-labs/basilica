@@ -1,19 +1,19 @@
 # Call managed inference
 
 Use this guide once your account has been approved and the service has
-announced the model. Check that `basilica tokens create --help` lists
+announced the model. Check that `tplr tokens create --help` lists
 `--inference`. Sign in with the account that will own the key.
 
 ```bash
-basilica login
-basilica tokens create first-chat --inference --expires-in 1h
+tplr login
+tplr tokens create first-chat --inference --expires-in 1h
 ```
 
 Save the key when it appears. The gateway takes this signed key as a bearer
 token. Use a separate key for each application to keep their prompt caches
 isolated. Omit `--expires-in` only if you intend to manage expiry by revocation.
 If creation is denied, ask for inference access. If the connection drops
-during creation, check `basilica tokens list` before retrying and revoke any
+during creation, check `tplr tokens list` before retrying and revoke any
 new key whose value you did not receive.
 
 This Python 3 example prompts for the key without saving it in shell history.
@@ -51,5 +51,5 @@ Revoke the example key when finished. Revocation can take time to reach
 the gateway.
 
 ```bash
-basilica tokens revoke first-chat
+tplr tokens revoke first-chat
 ```

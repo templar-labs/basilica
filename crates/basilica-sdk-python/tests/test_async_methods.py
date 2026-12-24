@@ -13,8 +13,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from basilica import Deployment, DeploymentStatus, ProgressInfo
-from basilica.exceptions import DeploymentFailed, DeploymentTimeout
+from tplr import Deployment, DeploymentStatus, ProgressInfo
+from tplr.exceptions import DeploymentFailed, DeploymentTimeout
 
 
 class TestDeploymentAsyncMethods:

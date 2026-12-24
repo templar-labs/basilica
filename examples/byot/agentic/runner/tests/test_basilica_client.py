@@ -1,4 +1,4 @@
-"""The sandbox client (8.5) against a fake Basilica API and fake exec agents that speak the exec
+"""The sandbox client (8.5) against a fake Templar API and fake exec agents that speak the exec
 protocol of templar-labs/tplr#272 with the 8.3 additions (templar-labs/tplr#2731),
 then a whole episode (rollout + grading) through it.
 

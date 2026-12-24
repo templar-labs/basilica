@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-Start Rental Example for Basilica SDK
+Start Rental Example for Templar SDK
 
 Demonstrates how to start GPU rentals with various configurations.
 """
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 from ssh_utils import print_ssh_instructions
 
 
 def main():
-    print("Starting Basilica GPU rental...")
+    print("Starting Templar GPU rental...")
     print("Initializing client...")
 
     # Initialize client (uses BASILICA_API_URL and BASILICA_API_TOKEN from environment)
-    # Create a token using: basilica tokens create
-    client = BasilicaClient()
+    # Create a token using: tplr tokens create
+    client = TemplarClient()
 
     print("\nConfiguration:")
     print("  GPU Type: h100")

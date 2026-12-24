@@ -1,5 +1,5 @@
 """
-Distributed training example: BYO torchrun via ``basilica.distributed(command=...)``.
+Distributed training example: BYO torchrun via ``tplr.distributed(command=...)``.
 
 Demonstrates the canonical factory shape for users who want to control
 the torchrun invocation explicitly (custom rdzv config, nproc-per-node
@@ -8,16 +8,16 @@ tweaks, or a non-standard launcher entirely).
 Contrast with example 20 (decorator path): there, the operator's
 ``command="auto"`` builds the torchrun command around the decorated
 function body. Here, you pass ``command=`` explicitly and the operator
-passes it through verbatim. Env vars ``BASILICA_RDZV_ENDPOINT`` /
-``BASILICA_WORLD_TARGET`` / ``BASILICA_RANK`` are still injected by the
+passes it through verbatim. Env vars ``TPLR_RDZV_ENDPOINT`` /
+``TPLR_WORLD_TARGET`` / ``BASILICA_RANK`` are still injected by the
 init container so your launcher can consume them.
 
-When ``command`` is set, ``basilica.distributed(...)`` short-circuits
+When ``command`` is set, ``tplr.distributed(...)`` short-circuits
 the decorator path and returns a :class:`DistributedTraining` directly
 (factory mode). Use it under a ``with`` block to get auto-cleanup.
 
 Prereqs:
-- ``BASILICA_API_TOKEN`` set.
+- ``TPLR_API_TOKEN`` set.
 - A training script accessible to the trainer image (here we use the
   basilica-distributed-trainer image which ships an
   ``all_reduce_smoke.py`` fixture for exactly this purpose).
@@ -25,8 +25,8 @@ Prereqs:
 
 import time
 
-import basilica
-from basilica import ProviderFilter, WorldSize
+import tplr
+from tplr import ProviderFilter, WorldSize
 
 
 def main() -> None:
@@ -36,7 +36,7 @@ def main() -> None:
     the coding guidelines, deploy/start_*_rental calls are cost-bearing
     and must be tied to an explicit script run.
     """
-    # BYO launcher: pass ``command=`` to ``basilica.distributed(...)``.
+    # BYO launcher: pass ``command=`` to ``tplr.distributed(...)``.
     # The operator's CRD has no "use image ENTRYPOINT, just pass args"
     # mode -- distributed UDs must specify either an auto-torchrun-wrapped
     # function body (decorator path; see example 20) or ``command=``
@@ -67,17 +67,17 @@ def main() -> None:
     # (success OR exception) -- so an intermediate wait such as
     # ``wait_until_target_world`` after ``scale()`` raising before the
     # explicit cleanup line does not leak the UD.
-    training = basilica.distributed(
+    training = tplr.distributed(
         name="dlc-example-torchrun",
         image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
         command=[
             "torchrun",
             "--rdzv-backend=etcd",
-            "--rdzv-endpoint=$BASILICA_RDZV_ENDPOINT",
-            "--rdzv-id=$BASILICA_RDZV_ID",
+            "--rdzv-endpoint=$TPLR_RDZV_ENDPOINT",
+            "--rdzv-id=$TPLR_RDZV_ID",
             "--rdzv-conf=timeout=1500",
-            "--nnodes=$BASILICA_WORLD_TARGET",
-            "--nproc-per-node=$BASILICA_GPUS_PER_POD",
+            "--nnodes=$TPLR_WORLD_TARGET",
+            "--nproc-per-node=$TPLR_GPUS_PER_POD",
             "--max-restarts=10",
             "/workspace/all_reduce_smoke.py",
         ],

@@ -3,12 +3,12 @@
 Topology Spread - Deploy pods across different nodes.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 22_topology_spread.py
 """
-from basilica import BasilicaClient, TopologySpreadConfig
+from tplr import TemplarClient, TopologySpreadConfig
 
-client = BasilicaClient()
+client = TemplarClient()
 
 deployment = client.create_deployment(
     instance_name="spread-demo",

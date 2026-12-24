@@ -1,4 +1,4 @@
-"""basilica.rl contract tests, run against the COMPILED core transport: a
+"""tplr.rl contract tests, run against the COMPILED core transport: a
 real stdlib HTTP server receives what the Rust client actually sends,
 asserting the exact wire shapes the RL API's deny-unknown-fields DTOs
 enforce — key casing, the nested `ref` renames, auth header, escape-hatch
@@ -14,8 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-basilica = pytest.importorskip("basilica")
-pytest.importorskip("basilica._basilica")
+tplr = pytest.importorskip("tplr")
+pytest.importorskip("tplr._basilica")
 
 
 class _Recorder(BaseHTTPRequestHandler):
@@ -68,7 +68,7 @@ def server():
 
 
 def rl(base):
-    return basilica.BasilicaClient(base_url=base, api_key="test-key").rl
+    return tplr.TemplarClient(base_url=base, api_key="test-key").rl
 
 
 def test_create_cluster_wire_shape(server):

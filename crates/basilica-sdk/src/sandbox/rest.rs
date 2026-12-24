@@ -1,4 +1,4 @@
-//! `/v1/sandboxes` REST methods on [`BasilicaClient`] (contract section 4).
+//! `/v1/sandboxes` REST methods on [`TemplarClient`] (contract section 4).
 
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use super::{
     ListSandboxesQuery, ListSandboxesResponse, PresignRequest, PresignResponse, SandboxPhase,
     SandboxResponse, TokenGrant, IDEMPOTENCY_KEY_HEADER,
 };
-use crate::client::{api_error_from_status, BasilicaClient};
+use crate::client::{api_error_from_status, TemplarClient};
 use crate::error::{ApiError, Result, SandboxErrorCode};
 
 /// Largest `Idempotency-Key` the client sends.
@@ -81,7 +81,7 @@ fn list_path(query: &ListSandboxesQuery) -> String {
     }
 }
 
-impl BasilicaClient {
+impl TemplarClient {
     async fn sandbox_send(&self, request: RequestBuilder) -> Result<Response> {
         let request = self.apply_auth(request).await?;
         let response = request.send().await.map_err(ApiError::HttpClient)?;
@@ -311,7 +311,7 @@ mod tests {
         json!({"error": {"code": code, "message": message, "request_id": "req-1"}})
     }
 
-    async fn client(server: &MockServer) -> BasilicaClient {
+    async fn client(server: &MockServer) -> TemplarClient {
         ClientBuilder::default()
             .base_url(server.uri())
             .with_api_key("basilica_test")

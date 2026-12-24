@@ -104,9 +104,7 @@ pub async fn handle_deploy(cmd: DeployCommand, config: &CliConfig) -> Result<(),
             if let Some(source) = cmd.source.clone() {
                 create::handle_create(&client, &source, cmd).await
             } else {
-                print_error(
-                    "No source specified. Use 'basilica summon <source>' or 'basilica summon ls'",
-                );
+                print_error("No source specified. Use 'tplr summon <source>' or 'tplr summon ls'");
                 Ok(())
             }
         }
@@ -115,7 +113,7 @@ pub async fn handle_deploy(cmd: DeployCommand, config: &CliConfig) -> Result<(),
 
 /// List all deployments
 async fn handle_list(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     output: ResolvedOutput,
 ) -> Result<(), CliError> {
     let spinner = create_spinner("Fetching summons...");
@@ -134,7 +132,7 @@ async fn handle_list(
 
 /// Get deployment status with phase tracking
 async fn handle_status(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     resolved: &helpers::ResolvedDeployment,
     json: bool,
     verbose: bool,
@@ -168,7 +166,7 @@ async fn handle_status(
 
 /// Show token status for a deployment
 async fn handle_show_token_status(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     name: &str,
 ) -> Result<(), CliError> {
     match client.get_share_token_status(name).await {
@@ -207,7 +205,7 @@ async fn handle_show_token_status(
 
 /// Stream deployment logs
 async fn handle_logs(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     name: &str,
     follow: bool,
     tail: Option<u32>,
@@ -222,7 +220,7 @@ async fn handle_logs(
 
 /// Delete a deployment
 async fn handle_delete(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     resolved: &helpers::ResolvedDeployment,
     skip_confirm: bool,
 ) -> Result<(), CliError> {
@@ -256,7 +254,7 @@ async fn handle_delete(
 
 /// Scale deployment replicas
 async fn handle_scale(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     resolved: &helpers::ResolvedDeployment,
     replicas: u32,
 ) -> Result<(), CliError> {
@@ -283,7 +281,7 @@ async fn handle_scale(
 
 /// Restart a deployment (rolling restart)
 async fn handle_restart(
-    client: &basilica_sdk::BasilicaClient,
+    client: &basilica_sdk::TemplarClient,
     resolved: &helpers::ResolvedDeployment,
 ) -> Result<(), CliError> {
     let display = &resolved.display_name;

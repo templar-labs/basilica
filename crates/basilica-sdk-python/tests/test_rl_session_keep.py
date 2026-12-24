@@ -9,9 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from basilica import session as session_mod
-from basilica.rl import RlNamespace
-from basilica.session import (
+from tplr import session as session_mod
+from tplr.rl import RlNamespace
+from tplr.session import (
     RETRYABLE_503_TYPES,
     GenerateResult,
     RevisionSpan,

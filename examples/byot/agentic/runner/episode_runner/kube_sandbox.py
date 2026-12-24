@@ -1,4 +1,4 @@
-"""Sandboxes straight from a Kubernetes cluster that runs the sandbox operator (no Basilica API):
+"""Sandboxes straight from a Kubernetes cluster that runs the sandbox operator (no Templar API):
 for development rigs such as a single-node k3s box. Creates `BasilicaSandbox` objects with
 kubectl, waits for `Running`, and talks to the exec agent at the pod IP (the runner must be able to
 reach pod IPs, e.g. on the node itself)."""

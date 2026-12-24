@@ -248,7 +248,7 @@ pub enum AuthError {
     Timeout,
 
     /// User is not logged in / no tokens found
-    #[error("Authentication required. Please use one of the following methods:\n  • Run 'basilica login' to authenticate via CLI\n  • Provide access_token and refresh_token to the client\n  • Set BASILICA_API_TOKEN and BASILICA_REFRESH_TOKEN environment variables")]
+    #[error("Authentication required. Please use one of the following methods:\n  • Run 'tplr login' to authenticate via CLI\n  • Provide access_token and refresh_token to the client\n  • Set the TPLR_API_TOKEN environment variable")]
     UserNotLoggedIn,
 
     /// Generic IO error
@@ -261,14 +261,16 @@ pub enum AuthError {
 }
 
 /// Get the default data directory for SDK token storage
-/// Returns platform-specific data directory (e.g., ~/.local/share/basilica on Linux)
+/// Returns the platform-specific data directory (e.g. `~/.local/share/tplr` on
+/// Linux), moving the pre-rename `~/.local/share/basilica` there first if only
+/// it exists (see [`crate::paths::app_dir`]).
 pub fn get_sdk_data_dir() -> AuthResult<PathBuf> {
     let strategy = choose_base_strategy().map_err(|e| {
         AuthError::ConfigError(format!("Failed to determine base directories: {}", e))
     })?;
 
     // Use the same path as the CLI for consistency
-    Ok(strategy.data_dir().join("basilica"))
+    Ok(crate::paths::app_dir(&strategy.data_dir()))
 }
 
 #[cfg(test)]

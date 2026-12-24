@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """
-Health Check Example for Basilica SDK
+Health Check Example for Templar SDK
 """
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 
 def main():
     # Initialize client using environment variables
     # BASILICA_API_URL and BASILICA_API_TOKEN
-    client = BasilicaClient()
+    client = TemplarClient()
 
     # Or initialize with explicit configuration
-    # client = BasilicaClient(
+    # client = TemplarClient(
     #     base_url="https://api.basilica.ai",
-    #     api_key="basilica_..."  # Your token from 'basilica tokens create'
+    #     api_key="basilica_..."  # Your token from 'tplr tokens create'
     # )
     
     # Perform health check

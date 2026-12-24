@@ -1,4 +1,4 @@
-"""Parity tests for the vendored PULSE codec (basilica._pulse, #1666).
+"""Parity tests for the vendored PULSE codec (tplr._pulse, #1666).
 
 The NORMATIVE implementation lives in basilica-backend
 (python/pulse-verl/src/pulse_verl, contracts doc C2.4-C2.5). The fixtures in
@@ -36,8 +36,8 @@ def _new_state():
 
 
 def test_digests_match_the_normative_implementation():
-    from basilica._pulse.codec import Snapshot
-    from basilica._pulse.digest import format_digest, tensor_digest
+    from tplr._pulse.codec import Snapshot
+    from tplr._pulse.digest import format_digest, tensor_digest
 
     base = _base_state()
     assert format_digest(tensor_digest(base["w.a"])) == GOLDEN["tensorDigest_w.a"]
@@ -47,7 +47,7 @@ def test_digests_match_the_normative_implementation():
 def test_patch_bytes_match_the_normative_implementation():
     # Byte-for-byte: same inputs -> the SAME envelope pulse_verl produced,
     # including header JSON ordering and zstd framing.
-    from basilica._pulse.codec import ModelMeta, Snapshot
+    from tplr._pulse.codec import ModelMeta, Snapshot
 
     snap = Snapshot(_base_state())
     anchor_digest = snap.digest()
@@ -68,7 +68,7 @@ def test_patch_bytes_match_the_normative_implementation():
 def test_the_golden_patch_applies_and_verifies():
     # The consumer half: pulse_verl's own bytes reconstruct the new state
     # through the vendored apply path, digest gate included (I3).
-    from basilica._pulse.codec import Snapshot, parse_patch
+    from tplr._pulse.codec import Snapshot, parse_patch
 
     consumer = Snapshot(_base_state())
     parsed = parse_patch(bytes.fromhex(GOLDEN["patch_hex"]))
@@ -79,7 +79,7 @@ def test_the_golden_patch_applies_and_verifies():
 
 def test_v2_patch_bytes_match_the_normative_implementation():
     # Format v2 (#2156): same inputs, format_version=2 -> pulse_verl's v2 bytes.
-    from basilica._pulse.codec import FORMAT_VERSION_V2, ModelMeta, Snapshot
+    from tplr._pulse.codec import FORMAT_VERSION_V2, ModelMeta, Snapshot
 
     snap = Snapshot(_base_state())
     anchor_digest = snap.digest()
@@ -98,7 +98,7 @@ def test_v2_patch_bytes_match_the_normative_implementation():
 
 
 def test_the_golden_v2_patch_applies_and_verifies():
-    from basilica._pulse.codec import Snapshot, parse_patch
+    from tplr._pulse.codec import Snapshot, parse_patch
 
     consumer = Snapshot(_base_state())
     parsed = parse_patch(bytes.fromhex(GOLDEN["patch_v2_hex"]))
@@ -111,9 +111,9 @@ def test_the_golden_v2_patch_applies_and_verifies():
 def test_v3_patch_bytes_match_the_normative_implementation(monkeypatch, native):
     # Format v3 (C2.4.2): same inputs, format_version=3 -> pulse_verl's v3
     # bytes, through both the native and the numpy index coder.
-    from basilica._pulse.codec import FORMAT_VERSION_V3, ModelMeta, Snapshot
+    from tplr._pulse.codec import FORMAT_VERSION_V3, ModelMeta, Snapshot
 
-    monkeypatch.setenv("BASILICA_PULSE_EXPCTX_NATIVE", native)
+    monkeypatch.setenv("TPLR_PULSE_EXPCTX_NATIVE", native)
     snap = Snapshot(_base_state())
     anchor_digest = snap.digest()
     meta = ModelMeta(id="test@deadbeef", digest=anchor_digest, param_count=snap.param_count())
@@ -131,7 +131,7 @@ def test_v3_patch_bytes_match_the_normative_implementation(monkeypatch, native):
 
 
 def test_the_golden_v3_patch_applies_and_verifies():
-    from basilica._pulse.codec import Snapshot, parse_patch
+    from tplr._pulse.codec import Snapshot, parse_patch
 
     consumer = Snapshot(_base_state())
     parsed = parse_patch(bytes.fromhex(GOLDEN["patch_v3_hex"]))
@@ -142,8 +142,8 @@ def test_the_golden_v3_patch_applies_and_verifies():
 
 def test_anchor_roundtrip_preserves_digest(tmp_path):
     pytest.importorskip("safetensors")
-    from basilica._pulse.anchor import load_anchor, save_anchor
-    from basilica._pulse.codec import Snapshot
+    from tplr._pulse.anchor import load_anchor, save_anchor
+    from tplr._pulse.codec import Snapshot
 
     snap = Snapshot(_base_state())
     path = tmp_path / "anchor.safetensors"
@@ -179,7 +179,7 @@ def _varied_update(base):
 
 
 def _encode(base, update, model_id="t@0", **kw):
-    from basilica._pulse.codec import ModelMeta, Snapshot
+    from tplr._pulse.codec import ModelMeta, Snapshot
 
     snap = Snapshot(dict(base))
     meta = ModelMeta(id=model_id, digest=snap.digest(), param_count=snap.param_count())
@@ -198,7 +198,7 @@ def _encode(base, update, model_id="t@0", **kw):
 @pytest.mark.parametrize("threads", [1, 3, None])
 @pytest.mark.parametrize("workers", [1, 2, 4])
 def test_workers_and_torch_threads_give_identical_patch_bytes(monkeypatch, workers, threads):
-    from basilica._pulse import codec
+    from tplr._pulse import codec
 
     base = _varied_state(0)
     update = _varied_update(base)
@@ -219,7 +219,7 @@ def test_workers_and_torch_threads_give_identical_patch_bytes(monkeypatch, worke
 
 
 def test_golden_patch_is_reproduced_through_the_pool(monkeypatch):
-    from basilica._pulse import codec
+    from tplr._pulse import codec
 
     monkeypatch.setattr(codec, "POOL_MIN_NUMEL", 0)
     patch, sdig, _ = _encode(_base_state(), _new_state(), model_id="test@deadbeef", workers=3)
@@ -228,7 +228,7 @@ def test_golden_patch_is_reproduced_through_the_pool(monkeypatch):
 
 
 def test_numpy_diff_matches_the_torch_formulation():
-    from basilica._pulse.codec import diff_tensor
+    from tplr._pulse.codec import diff_tensor
 
     base = _varied_state(1)
     update = _varied_update(base)
@@ -243,7 +243,7 @@ def test_numpy_diff_matches_the_torch_formulation():
 
 @pytest.mark.parametrize("workers", [1, 4])
 def test_parallel_encode_stays_atomic_when_the_update_raises(monkeypatch, workers):
-    from basilica._pulse import codec
+    from tplr._pulse import codec
 
     monkeypatch.setattr(codec, "POOL_MIN_NUMEL", 0)
     base = _varied_state(2)
@@ -265,7 +265,7 @@ def test_parallel_encode_stays_atomic_when_the_update_raises(monkeypatch, worker
 
 
 def test_workers_below_one_are_refused():
-    from basilica._pulse.codec import ModelMeta, Snapshot
+    from tplr._pulse.codec import ModelMeta, Snapshot
 
     snap = Snapshot(_base_state())
     meta = ModelMeta(id="t@0", digest=snap.digest(), param_count=snap.param_count())

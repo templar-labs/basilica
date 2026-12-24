@@ -1,20 +1,20 @@
 ---
 name: basilica-cloud-operator
-description: Use when the user broadly wants to operate Basilica as a cloud platform customer, including account setup, funding, rentals, deployments, inference, Tau, or SDK automation.
+description: Use when the user broadly wants to operate Templar as a cloud platform customer, including account setup, funding, rentals, deployments, inference, Tau, or SDK automation.
 ---
 
-# Basilica Cloud Operator
+# Templar Cloud Operator
 
-This is the top-level routing skill for Basilica customer operations.
+This is the top-level routing skill for Templar customer operations.
 
 Use it when the user says things like:
 
-- "use Basilica"
-- "deploy this on Basilica"
+- "use Templar"
+- "deploy this on Templar"
 - "rent a GPU"
 - "fund my account"
 - "check my balance"
-- "do this from Python with Basilica"
+- "do this from Python with Templar"
 
 ## Routing
 
@@ -22,7 +22,7 @@ Delegate to the narrower skill that matches the task. Links resolve in both
 the monorepo `public/` directory and its standalone public distribution:
 
 - [Account operations](../basilica-account-ops/SKILL.md)
-  - auth, tokens, balance, card funding
+  - auth, tokens, balance, card funding, payment history
 - [Rentals operations](../basilica-rentals-ops/SKILL.md)
   - direct machines, SSH, volumes, file copy, teardown
 - [Serverless operations](../basilica-serverless-ops/SKILL.md)
@@ -41,7 +41,7 @@ Pick one of these control planes first:
 
 ## Guardrails
 
-- treat `basilica up`, `basilica deploy`, `basilica summon`, and SDK create calls as chargeable actions
+- treat `tplr up`, `tplr deploy`, `tplr summon`, and SDK create calls as chargeable actions
 - prefer read-only inspection first: balance, ls, ps, deploy status, logs
 - when creating a deployment, set a TTL unless the user explicitly wants persistence
 - when creating a rental, tear it down after the task unless the user explicitly wants to keep it

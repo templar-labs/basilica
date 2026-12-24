@@ -42,8 +42,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use basilica_protocol::sandbox::token::EXPIRED_CONNECTION_GRACE_SECONDS;
 use basilica_protocol::sandbox::wire::{
-    CancelOp, Event, EventKind, ListDirOp, MkdirOp, Op, ReadFileOp, ReauthOp, RemoveOp, RenameOp,
-    Request, SignalOp, StatOp, StdinOp, WriteFileOp, BEARER_SUBPROTOCOL_PREFIX,
+    client_subprotocol_offer, is_v1_subprotocol, CancelOp, Event, EventKind, ListDirOp, MkdirOp,
+    Op, ReadFileOp, ReauthOp, RemoveOp, RenameOp, Request, SignalOp, StatOp, StdinOp, WriteFileOp,
     CLOSE_TOKEN_EXPIRED, CONNECTION_EVENT_ID, DEFAULT_EXEC_TIMEOUT_SECONDS, MAX_CONCURRENT_OPS,
     WS_PATH,
 };
@@ -61,9 +61,9 @@ use super::host::{normalize_sandbox_domain, validate_sandbox_host, SandboxHostEr
 use super::{
     wire_code_str, CreateTokenRequest, DirEntry, ExecOp, Exited, FileStat, PresignDirection,
     PresignRequest, Signal, TokenGrant, TokenScope, TransferDirection, TransferOp, WireErrorCode,
-    MAX_EXEC_TIMEOUT_SECONDS, SUBPROTOCOL,
+    MAX_EXEC_TIMEOUT_SECONDS,
 };
-use crate::client::BasilicaClient;
+use crate::client::TemplarClient;
 use crate::error::ApiError;
 
 /// Bytes per `read_file`/`write_file` frame the session uses. A 4 MiB chunk
@@ -102,8 +102,11 @@ pub enum SandboxError {
     Unauthorized { status: u16 },
     #[error("could not connect to the sandbox: {0}")]
     Connect(String),
-    /// The server did not select `basilica.sandbox.v1`.
-    #[error("the sandbox did not accept protocol {SUBPROTOCOL} (selected: {0:?})")]
+    /// The server selected neither `tplr.sandbox.v1` nor `basilica.sandbox.v1`.
+    #[error(
+        "the sandbox did not accept protocol tplr.sandbox.v1 or basilica.sandbox.v1 \
+         (selected: {0:?})"
+    )]
     UnsupportedProtocol(Option<String>),
     /// The agent answered the op with an `error` event.
     #[error("sandbox op failed ({}): {message}", wire_code_str(*code))]
@@ -273,7 +276,7 @@ impl SessionOptions {
 enum TokenSource {
     /// Minted on demand from the control plane.
     Api {
-        client: Arc<BasilicaClient>,
+        client: Arc<TemplarClient>,
         request: CreateTokenRequest,
     },
     /// One token supplied by the caller; no refresh.
@@ -838,11 +841,11 @@ async fn open_connection(
         .as_str()
         .into_client_request()
         .map_err(map_handshake_error)?;
-    let mut protocols = HeaderValue::from_str(&format!(
-        "{SUBPROTOCOL}, {BEARER_SUBPROTOCOL_PREFIX}{}",
-        grant.token.expose_secret()
-    ))
-    .map_err(|_| SandboxError::Protocol("the token is not a valid header value".into()))?;
+    // Both names of v1, the Templar name first, then the token: a server
+    // that knows only `basilica.sandbox.v1` still finds it.
+    let mut protocols =
+        HeaderValue::from_str(&client_subprotocol_offer(grant.token.expose_secret()))
+            .map_err(|_| SandboxError::Protocol("the token is not a valid header value".into()))?;
     protocols.set_sensitive(true);
     request
         .headers_mut()
@@ -869,7 +872,7 @@ async fn open_connection(
         .get(header::SEC_WEBSOCKET_PROTOCOL)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    if selected.as_deref() != Some(SUBPROTOCOL) {
+    if !selected.as_deref().is_some_and(is_v1_subprotocol) {
         return Err(SandboxError::UnsupportedProtocol(selected));
     }
 
@@ -900,7 +903,7 @@ struct SessionInner {
     sandbox_id: String,
     options: SessionOptions,
     tokens: TokenSource,
-    client: Option<Arc<BasilicaClient>>,
+    client: Option<Arc<TemplarClient>>,
     current: AsyncMutex<Option<Arc<Connection>>>,
     connections_opened: AtomicU64,
     reauthentications: AtomicU64,
@@ -1393,7 +1396,7 @@ impl ExecHandle {
 impl SandboxSession {
     /// Connect to `sandbox_id`, minting tokens through `client` as needed.
     pub async fn connect(
-        client: Arc<BasilicaClient>,
+        client: Arc<TemplarClient>,
         sandbox_id: &str,
         options: SessionOptions,
     ) -> Result<Self, SandboxError> {
@@ -1412,7 +1415,7 @@ impl SandboxSession {
         grant: TokenGrant,
         sandbox_id: &str,
         options: SessionOptions,
-        client: Option<Arc<BasilicaClient>>,
+        client: Option<Arc<TemplarClient>>,
     ) -> Result<Self, SandboxError> {
         Self::start(sandbox_id, options, TokenSource::Fixed(grant), client).await
     }
@@ -1421,7 +1424,7 @@ impl SandboxSession {
         sandbox_id: &str,
         options: SessionOptions,
         tokens: TokenSource,
-        client: Option<Arc<BasilicaClient>>,
+        client: Option<Arc<TemplarClient>>,
     ) -> Result<Self, SandboxError> {
         if !super::is_valid_sandbox_id(sandbox_id) {
             return Err(SandboxHostError::InvalidId(sandbox_id.to_string()).into());
@@ -1806,10 +1809,10 @@ impl SandboxSession {
         }
     }
 
-    fn client(&self) -> Result<&Arc<BasilicaClient>, SandboxError> {
+    fn client(&self) -> Result<&Arc<TemplarClient>, SandboxError> {
         self.inner.client.as_ref().ok_or_else(|| {
             SandboxError::InvalidArgument(
-                "presigned transfers need a session created with a BasilicaClient".into(),
+                "presigned transfers need a session created with a TemplarClient".into(),
             )
         })
     }

@@ -1,40 +1,86 @@
-# Basilica Python SDK
+# Templar Python SDK (`tplr-sdk`)
 
-The official Python SDK for deploying containerized applications on the Basilica GPU cloud platform.
+The official Python SDK for deploying containerized applications, renting GPUs and running distributed training on [Templar](https://tplr.ai).
 
-[![PyPI](https://img.shields.io/pypi/v/basilica-sdk)](https://pypi.org/project/basilica-sdk/)
-[![Python](https://img.shields.io/pypi/pyversions/basilica-sdk)](https://pypi.org/project/basilica-sdk/)
-[![License](https://img.shields.io/pypi/l/basilica-sdk)](https://github.com/templar-labs/basilica/blob/main/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/tplr-sdk)](https://pypi.org/project/tplr-sdk/)
+[![Python](https://img.shields.io/pypi/pyversions/tplr-sdk)](https://pypi.org/project/tplr-sdk/)
+[![License](https://img.shields.io/pypi/l/tplr-sdk)](https://github.com/templar-labs/basilica/blob/main/LICENSE)
 
 ## Installation
 
 ```bash
-pip install basilica-sdk
+pip install tplr-sdk
+```
+
+```python
+import tplr
 ```
 
 **Requirements:** Python 3.10+
+
+### Renamed from `basilica-sdk` (0.38.0)
+
+The SDK used to be published as `basilica-sdk` and imported as `basilica`.
+From 0.38.0 it is `tplr-sdk`, imported as `tplr`, and the remaining Basilica
+names moved to Templar. Existing code keeps working:
+
+| Before | Now | Old name |
+| --- | --- | --- |
+| `pip install basilica-sdk` | `pip install tplr-sdk` | transition package, installs `tplr-sdk` |
+| `import basilica` | `import tplr` | alias of the same package (`DeprecationWarning`) |
+| `BasilicaClient` | `TemplarClient` | same class (`DeprecationWarning`) |
+| `BasilicaError` | `TemplarError` | same class (`DeprecationWarning`) |
+| `BASILICA_API_TOKEN`, `BASILICA_API_URL`, other `BASILICA_*` settings | `TPLR_API_TOKEN`, `TPLR_API_URL`, `TPLR_*` | still read when the `TPLR_*` variable is unset |
+| `BASILICA_RDZV_ENDPOINT`, `BASILICA_WORLD_TARGET`, ... in training pods | `TPLR_RDZV_ENDPOINT`, `TPLR_WORLD_TARGET`, ... | the platform sets both |
+| `basilica` CLI | `tplr` CLI | `basilica` keeps working |
+
+- `tplr-sdk` also ships the old `basilica` import name as an alias of `tplr`:
+  `import basilica` returns the `tplr` package and `from basilica.publisher
+  import PolicyStorage` returns the same objects as `from tplr.publisher import
+  PolicyStorage`. It emits a `DeprecationWarning` (shown by default only in
+  scripts and notebooks), which you can silence with
+  `warnings.filterwarnings("ignore", category=DeprecationWarning, message=".*'basilica' import name")`.
+- `BasilicaClient` and `BasilicaError` are the very same objects as
+  `TemplarClient` and `TemplarError` (`isinstance`, `except` and subclasses keep
+  working). Using them emits `tplr.BasilicaNameDeprecationWarning`.
+- Environment variables: when both are set, `TPLR_*` wins; a `BASILICA_*`
+  variable is used only when its `TPLR_*` counterpart is unset or empty.
+- `basilica-sdk` keeps being released, at the same versions, as a transition
+  package with no code that depends on the matching `tplr-sdk`, so
+  `pip install basilica-sdk` and `pip install 'basilica-sdk[publisher]'` still
+  work.
+
+To migrate, replace `basilica-sdk` with `tplr-sdk` in your requirements,
+`basilica` with `tplr` in imports (`import tplr`, `from tplr import TemplarClient`,
+`@tplr.deployment`, `@tplr.distributed`, `python -m tplr.rl_watch`),
+`Basilica*` class names with `Templar*` and `BASILICA_*` variables with
+`TPLR_*`. To upgrade an environment that has `basilica-sdk` 0.36 or older,
+either `pip install -U basilica-sdk` or
+`pip uninstall basilica-sdk && pip install tplr-sdk`. While an old
+`basilica-sdk` (0.36 or older) is still installed next to `tplr-sdk`,
+`import basilica` keeps loading that old copy.
 
 ## Quick Start
 
 ### 1. Get an API Token
 
 ```bash
-# Install the Basilica CLI
-pip install basilica-cli
+# Install the Templar CLI (`tplr`)
+curl -sSL https://tplr.ai/install.sh | bash
 
 # Create an API token
-basilica tokens create
+tplr tokens create
 
 # Set the environment variable
-export BASILICA_API_TOKEN="basilica_..."
+export TPLR_API_TOKEN="basilica_..."
 ```
 
 ### 2. Deploy Your First App
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # Deploy inline Python code
 deployment = client.deploy(
@@ -46,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b'Hello from Basilica!')
+        self.wfile.write(b'Hello from Templar!')
 
 HTTPServer(('', 8000), Handler).serve_forever()
 """,
@@ -60,9 +106,9 @@ print(f"Live at: {deployment.url}")
 ### 3. Deploy a FastAPI Application
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 deployment = client.deploy(
     name="my-api",
@@ -122,9 +168,9 @@ deployment.delete()          # Manual cleanup
 Define deployments as decorated functions:
 
 ```python
-import basilica
+import tplr
 
-@basilica.deployment(
+@tplr.deployment(
     name="my-service",
     port=8000,
     pip_packages=["fastapi", "uvicorn"],
@@ -171,9 +217,9 @@ Filter GPU offerings and control hardware placement with interconnect, region, a
 #### Query GPU offerings
 
 ```python
-from basilica import BasilicaClient, GpuPriceQuery
+from tplr import TemplarClient, GpuPriceQuery
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # SXM interconnect in the US
 gpus = client.list_secure_cloud_gpus(
@@ -231,7 +277,7 @@ deployment = client.deploy_vllm(
 )
 
 # Decorator API with flavour
-@basilica.deployment(
+@tplr.deployment(
     name="my-service",
     port=8000,
     gpu_count=1,
@@ -275,11 +321,11 @@ deployment = client.deploy(
 Using volumes with the decorator API:
 
 ```python
-import basilica
+import tplr
 
-cache = basilica.Volume.from_name("my-cache", create_if_missing=True)
+cache = tplr.Volume.from_name("my-cache", create_if_missing=True)
 
-@basilica.deployment(
+@tplr.deployment(
     name="app-with-storage",
     port=8000,
     volumes={"/data": cache},
@@ -296,9 +342,9 @@ into GPU memory. Configure custom health check probes to prevent Kubernetes
 from killing pods before models are ready:
 
 ```python
-from basilica import BasilicaClient, HealthCheckConfig, ProbeConfig
+from tplr import TemplarClient, HealthCheckConfig, ProbeConfig
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # Deploy SGLang with a 20-minute startup tolerance
 deployment = client.deploy_sglang(
@@ -352,7 +398,7 @@ deployment = client.deploy(
 )
 
 # Decorator API
-@basilica.deployment(
+@tplr.deployment(
     name="my-service",
     port=8000,
     health_check=HealthCheckConfig(
@@ -389,24 +435,24 @@ deployment = client.deploy(
 ## Distributed Training (NCCL collectives)
 
 For `torch.distributed` workloads (DDP, DiLoCo, FSDP, any NCCL-collective workload),
-use the `@basilica.distributed` decorator. The platform provisions GPU spokes,
+use the `@tplr.distributed` decorator. The platform provisions GPU spokes,
 wires the WireGuard mesh, runs torchrun with the standard `RANK` / `WORLD_SIZE`
 / `MASTER_*` env-var contract, and tears down on context exit.
 
-This is a separate surface from `@basilica.deployment` because the lifecycle
+This is a separate surface from `@tplr.deployment` because the lifecycle
 shape is different: a single function body fans out to N rank pods under
 torchrun, the user reads `os.environ["RANK"]` instead of branching on rank in
 SDK code, and the handle exposes `scale()`, `wait_until_*`, `bench`, and
 `rank_exits` instead of `url` and `replicas`.
 
-### Canonical surface: `@basilica.distributed` decorator
+### Canonical surface: `@tplr.distributed` decorator
 
 ```python
-import basilica
-from basilica import ProviderFilter, WorldSize
+import tplr
+from tplr import ProviderFilter, WorldSize
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="dlc-hello",
     image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=2, max=2),
@@ -455,26 +501,26 @@ Use it bare (`train()`) for fire-and-forget with auto-cleanup; use `with
 train() as training:` for mid-run orchestration (`scale()`, `wait_until_*`,
 `logs()`, `bench`).
 
-### BYO launcher: `basilica.distributed(command=[...])` factory
+### BYO launcher: `tplr.distributed(command=[...])` factory
 
 When you want to drive torchrun (or mpirun, or accelerate) yourself, pass
-`command=[...]` instead of decorating a function. The same `basilica.distributed`
+`command=[...]` instead of decorating a function. The same `tplr.distributed`
 symbol becomes a factory and returns a `DistributedTraining` directly:
 
 ```python
-import basilica
-from basilica import ProviderFilter, WorldSize
+import tplr
+from tplr import ProviderFilter, WorldSize
 
-training = basilica.distributed(
+training = tplr.distributed(
     name="dlc-torchrun",
     image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     command=[
         "torchrun",
         "--rdzv-backend=etcd",
-        "--rdzv-endpoint=$BASILICA_RDZV_ENDPOINT",
-        "--rdzv-id=$BASILICA_RDZV_ID",
-        "--nnodes=$BASILICA_WORLD_TARGET",
-        "--nproc-per-node=$BASILICA_GPUS_PER_POD",
+        "--rdzv-endpoint=$TPLR_RDZV_ENDPOINT",
+        "--rdzv-id=$TPLR_RDZV_ID",
+        "--nnodes=$TPLR_WORLD_TARGET",
+        "--nproc-per-node=$TPLR_GPUS_PER_POD",
         "/workspace/all_reduce_smoke.py",
     ],
     world_size=WorldSize(min=2, target=2, max=4),
@@ -493,9 +539,10 @@ with training:
 
 Same `DistributedTraining` handle as the decorator path. Same context-manager
 cleanup. The only difference is `command=[...]` replaces the decorated function
-body. Inside the launcher, expand `$BASILICA_RDZV_ENDPOINT` / `$BASILICA_RANK` /
-`$BASILICA_WORLD_TARGET` / `$BASILICA_GPUS_PER_POD` — the operator injects
-these into the worker pod environment.
+body. Inside the launcher, expand `$TPLR_RDZV_ENDPOINT` / `$TPLR_RDZV_ID` /
+`$TPLR_WORLD_TARGET` / `$TPLR_GPUS_PER_POD` — the operator injects
+these into the worker pod environment (it also still sets the pre-rename
+`$BASILICA_*` names, so existing launch commands keep working).
 
 ### Lifecycle on the `DistributedTraining` handle
 
@@ -528,11 +575,11 @@ your workers on the same availability zone root mesh with the same WireGuard tra
 result lands on `training.bench` after the UD reaches a terminal state:
 
 ```python
-import basilica
-from basilica import ProviderFilter, WorldSize
+import tplr
+from tplr import ProviderFilter, WorldSize
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="dlc-with-bench",
     image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=2, max=2),
@@ -575,11 +622,11 @@ external `.py` file shipped in the trainer image, wrap it in a decorated
 function:
 
 ```python
-import basilica
-from basilica import ProviderFilter, WorldSize
+import tplr
+from tplr import ProviderFilter, WorldSize
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="dlc-script",
     image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=2, max=2),
@@ -603,39 +650,39 @@ on a name below, apply the canonical mapping in the right column.
 
 | Removed in 0.30.0 | Canonical replacement | Removed in | Plan ticket |
 |-------------------|-----------------------|------------|-------------|
-| `client.deploy_distributed(...)` | `@basilica.distributed(...)` on a function, call it | 0.30.0 | S1+S7 |
+| `client.deploy_distributed(...)` | `@tplr.distributed(...)` on a function, call it | 0.30.0 | S1+S7 |
 | `client.deploy_distributed_managed(...)` | `with train() as training:` on the decorated function | 0.30.0 | S1+S7 |
 | `bench="on-start"` / `bench="off"` (str) | `bench=True` / `bench=False` (bool) | 0.30.0 | S2+S7 |
 | `training.bench_status` (property) | `training.bench` (result) + `training.bench_diagnostics` (debug dict) | 0.30.0 | S2+S7 |
 | `training.wait_until_bench_complete(...)` | `with train() as training:` (auto-blocks) + read `training.bench` | 0.30.0 | S2+S7 |
 | `BenchStatus` re-export from `basilica` | `BenchResult` + `bench_diagnostics` dict | 0.30.0 | S2+S7 |
-| `client.deploy_distributed_managed(command=[...])` | `basilica.distributed(command=[...])` factory | 0.30.0 | S3+S7 |
+| `client.deploy_distributed_managed(command=[...])` | `tplr.distributed(command=[...])` factory | 0.30.0 | S3+S7 |
 | `source=Path("./train.py")` / `source="<inline code>"` | decorate a function (Callable shape) | 0.30.0 | S4+S7 |
 | `DistributedTrainingManaged` / `DistributedTrainingManagedAsync` | `DistributedTraining` (itself context-manager-able) | 0.30.0 | S1+S7 |
 
-The decorator (`@basilica.distributed`) is the ONE canonical surface and
-routes through the private `BasilicaClient._deploy_distributed_impl` /
+The decorator (`@tplr.distributed`) is the ONE canonical surface and
+routes through the private `TemplarClient._deploy_distributed_impl` /
 `_deploy_distributed_impl_async` methods. There is no public
-`deploy_distributed*` method on `BasilicaClient` in 0.30.0+.
+`deploy_distributed*` method on `TemplarClient` in 0.30.0+.
 
 ### Worked examples in this repo
 
 | Example | Pattern |
 |---------|---------|
-| `examples/20_distributed_diloco.py` | `@basilica.distributed` decorator + `bench=True` + DiLoCo (NCCL all-reduce in the outer step) |
-| `examples/21_distributed_torchrun.py` | `basilica.distributed(command=[torchrun ...])` factory + mid-run `scale()` |
-| `examples/22_distributed_with_bench.py` | `@basilica.distributed` decorator + bench-result inspection + JSON dump |
+| `examples/20_distributed_diloco.py` | `@tplr.distributed` decorator + `bench=True` + DiLoCo (NCCL all-reduce in the outer step) |
+| `examples/21_distributed_torchrun.py` | `tplr.distributed(command=[torchrun ...])` factory + mid-run `scale()` |
+| `examples/22_distributed_with_bench.py` | `@tplr.distributed` decorator + bench-result inspection + JSON dump |
 
 ## API Reference
 
-### BasilicaClient
+### TemplarClient
 
 ```python
-class BasilicaClient:
+class TemplarClient:
     def __init__(
         self,
         base_url: str = None,  # Default: https://api.basilica.ai
-        api_key: str = None,   # Default: BASILICA_API_TOKEN env var
+        api_key: str = None,   # Default: TPLR_API_TOKEN env var
     ): ...
 ```
 
@@ -712,9 +759,9 @@ class DeploymentStatus:
 
 ### Distributed Training Types
 
-The distributed-training surface lives in `basilica` (re-exported from
-`basilica.distributed`). The canonical entry point is the
-`@basilica.distributed` decorator; `basilica.distributed(command=[...])` is
+The distributed-training surface lives in `tplr` (re-exported from
+`tplr.distributed`). The canonical entry point is the
+`@tplr.distributed` decorator; `tplr.distributed(command=[...])` is
 the factory shape for BYO launchers.
 
 ```python
@@ -730,7 +777,7 @@ class WorldSize:
 class ProviderFilter:
     """Inclusive/exclusive public availability zone root filter for worker scheduling.
 
-    Match is against Basilica public availability zone root names (`cyan`,
+    Match is against Templar public availability zone root names (`cyan`,
     `plum`, `opal`). With `topology_spread="pack"`, the autoscaler picks ONE
     availability zone root from the include-list and all workers pack on it.
     """
@@ -758,7 +805,7 @@ class BenchResult:
 
 
 class DistributedTraining:
-    """Handle returned by `@basilica.distributed` and `basilica.distributed(command=...)`.
+    """Handle returned by `@tplr.distributed` and `tplr.distributed(command=...)`.
 
     Itself a context manager: `with train() as training:` blocks on the
     decorator call, yields the handle, and best-effort `delete()`s on
@@ -794,15 +841,15 @@ class DistributedTraining:
 `WorldStatus`, `RankStatus`, `RankExit`, `DistributedMetrics`, and the
 distributed-specific exceptions (`BelowMinimumWorld`, `WorldSizeOutOfBounds`,
 `RendezvousUnavailable`, `UDTerminalState`, `QuotaExceeded`, `DistributedError`)
-are exported from `basilica` directly.
+are exported from `tplr` directly.
 
 ## Exception Handling
 
 The SDK provides a comprehensive exception hierarchy:
 
 ```python
-from basilica import (
-    BasilicaError,         # Base exception
+from tplr import (
+    TemplarError,         # Base exception
     AuthenticationError,   # Invalid/missing token
     AuthorizationError,    # Permission denied
     ValidationError,       # Invalid parameters
@@ -865,7 +912,7 @@ logs = client.get_deployment_logs("my-app", tail=100)
 ### GPU Offerings (Secure Cloud)
 
 ```python
-from basilica import GpuPriceQuery
+from tplr import GpuPriceQuery
 
 # List all GPU offerings
 gpus = client.list_secure_cloud_gpus()
@@ -887,8 +934,8 @@ client.stop_secure_cloud_rental(rental.rental_id)
 
 ### Buy Credits
 
-Requires basilica-sdk 0.37.0 or newer. With an older version, use
-`basilica fund --usd <amount>` in the CLI.
+Requires tplr-sdk 0.38.0 or newer. With an older version, use
+`tplr fund --usd <amount>` in the CLI.
 
 ```python
 purchase = client.create_card_purchase(25)  # US dollars, $10 to $5,000
@@ -904,7 +951,7 @@ If a create call fails or times out, the purchase may still exist. Check
 `list_card_purchases()` for a `pending` one for the same amount and open its
 `checkout_url` before you create another.
 
-TAO deposits are no longer accepted: do not send TAO to a Basilica deposit
+Crypto deposits are no longer accepted: do not send funds to an old deposit
 address.
 
 ### GPU Rentals (Legacy API)
@@ -935,8 +982,10 @@ client.stop_rental(rental.rental_id)
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `BASILICA_API_TOKEN` | API authentication token | Required |
-| `BASILICA_API_URL` | API endpoint URL | `https://api.basilica.ai` |
+| `TPLR_API_TOKEN` | API authentication token | Required |
+| `TPLR_API_URL` | API endpoint URL | `https://api.basilica.ai` |
+
+The pre-rename `BASILICA_API_TOKEN` and `BASILICA_API_URL` are still read when the `TPLR_*` variable is unset.
 
 ## Examples
 
@@ -958,7 +1007,7 @@ For complete working examples, see the [examples directory](https://github.com/t
 | `12_lobe_chat.py` | Self-hosted chat UI |
 | `13_lobe_chat_vllm.py` | Full AI stack (LobeChat + vLLM) |
 | `14_streamlit.py` | Interactive Streamlit app |
-| `20_distributed_diloco.py` | `@basilica.distributed` + DiLoCo NCCL training |
+| `20_distributed_diloco.py` | `@tplr.distributed` + DiLoCo NCCL training |
 | `21_distributed_torchrun.py` | BYO `command=[torchrun ...]` factory + mid-run scale |
 | `22_distributed_with_bench.py` | `bench=True` + reading `training.bench` |
 | `34_gpu_flavour_preferences.py` | Query GPU offerings with flavour filters |
@@ -995,33 +1044,6 @@ nonempty group and a W&B SDK supporting `reinit="create_new"`. The monitor
 creates and finishes its own run with job type `basilica-rollout`. Keep using
 the trainer run handle for training metrics.
 
-## Development
-
-### Building from Source
-
-```bash
-git clone https://github.com/templar-labs/basilica.git
-cd basilica/crates/basilica-sdk-python
-
-# Create virtual environment
-python -m venv .venv
-source .venv/bin/activate
-
-# Install maturin and build
-pip install maturin
-maturin develop
-
-# Test import
-python -c "from basilica import BasilicaClient; print('OK')"
-```
-
-### Running Tests
-
-```bash
-pip install pytest
-pytest tests/ -v
-```
-
 ## Architecture
 
 The SDK is built with:
@@ -1037,8 +1059,9 @@ MIT OR Apache-2.0
 
 ## Links
 
-- [Documentation](https://docs.basilica.ai)
-- [PyPI Package](https://pypi.org/project/basilica-sdk/)
+- [Website](https://tplr.ai)
+- [Documentation](https://docs.tplr.ai)
+- [PyPI Package](https://pypi.org/project/tplr-sdk/)
 - [GitHub Repository](https://github.com/templar-labs/basilica)
 - [Issue Tracker](https://github.com/templar-labs/basilica/issues)
 - [Changelog](https://github.com/templar-labs/basilica/blob/main/crates/basilica-sdk-python/CHANGELOG.md)

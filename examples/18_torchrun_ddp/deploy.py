@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Deploy torchrun-ddp to Basilica.
+Deploy torchrun-ddp to Templar.
 
 Prerequisites:
     1. Build and push the Docker image:
@@ -8,7 +8,7 @@ Prerequisites:
        docker push ghcr.io/<username>/torchrun-ddp:latest
 
     2. Set environment variables:
-       export BASILICA_API_TOKEN="your-token"
+       export TPLR_API_TOKEN="your-token"
        export HF_TOKEN="your-huggingface-token"
 
     3. Run this script:
@@ -20,7 +20,7 @@ Usage:
 import os
 import sys
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 
 def main() -> None:
@@ -40,7 +40,7 @@ def main() -> None:
     if hf_token:
         env["HF_TOKEN"] = hf_token
 
-    client = BasilicaClient()
+    client = TemplarClient()
 
     print(f"Deploying image: {image}")
 

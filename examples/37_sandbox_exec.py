@@ -7,14 +7,14 @@ Sandboxes are billed while they exist; this script always deletes the one
 it creates.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"        # needs sandboxes:read/write
-    export BASILICA_SANDBOX_DOMAIN="<sandbox domain of your deployment>"
+    export TPLR_API_TOKEN="your-token"        # needs sandboxes:read/write
+    export TPLR_SANDBOX_DOMAIN="<sandbox domain of your deployment>"
     python3 37_sandbox_exec.py
 """
 
 import asyncio
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 PROGRAM = b"""
 import json, platform
@@ -23,7 +23,7 @@ print(json.dumps({"python": platform.python_version(), "answer": 6 * 7}))
 
 
 async def main() -> None:
-    client = BasilicaClient()
+    client = TemplarClient()
     sb = await client.sandboxes.create(ttl_seconds=600, cpu="1", memory="1Gi", wait=True)
     print(f"sandbox {sb.id} is {sb.phase}")
     try:

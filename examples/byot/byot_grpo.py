@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Basilica BYOT demo trainer: a small but REAL GRPO loop through a BYOT session.
+"""Templar BYOT demo trainer: a small but REAL GRPO loop through a BYOT session.
 
 Run by byot-train.sh on a rented GPU; also runnable by hand on any CUDA box.
 
@@ -39,9 +39,9 @@ from huggingface_hub import snapshot_download
 from safetensors import safe_open
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-import basilica
-from basilica.publisher import PolicyStorage
-from basilica.session import SessionServingError
+import tplr
+from tplr.publisher import PolicyStorage
+from tplr.session import SessionServingError
 
 # The no-gradient recompute of the old logprobs runs through gradient
 # checkpointing, which warns that no input needs a gradient: none should.
@@ -246,7 +246,7 @@ def main() -> None:
         fail(f"missing settings: {missing}")
     random.seed(0)
     torch.manual_seed(0)
-    client = basilica.BasilicaClient(base_url=API, api_key=os.environ["BASILICA_STAGING_API_KEY"])
+    client = tplr.TemplarClient(base_url=API, api_key=os.environ["BASILICA_STAGING_API_KEY"])
     rl = client.rl
     s3 = boto3.client("s3", endpoint_url=R2["endpoint"], region_name="auto",
                       aws_access_key_id=R2["access_key_id"],

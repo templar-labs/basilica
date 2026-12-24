@@ -63,7 +63,7 @@ FROM nvidia/cuda:13.4.2-runtime-ubuntu24.04@sha256:6eb1cce4caa426c4aea6c7f05b8c6
 
 # Install runtime dependencies
 RUN apt-get update && \
-    apt-get upgrade -y && \
+    apt-get install -y --only-upgrade gnupg && \
     apt-get install -y \
     libssl3 \
     ca-certificates \

@@ -15,7 +15,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use basilica_protocol::sandbox::wire::{
-    DirEntry, Event, EventKind, Exited, FileKind, FileStat, Op, Request, MAX_CONCURRENT_OPS,
+    select_subprotocol, DirEntry, Event, EventKind, Exited, FileKind, FileStat, Op, Request,
+    MAX_CONCURRENT_OPS, SUBPROTOCOL,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
@@ -51,6 +52,12 @@ struct Fake {
     /// Expiry of every token the fake API issued.
     token_expiry: Mutex<HashMap<String, chrono::DateTime<Utc>>>,
     reject_tokens: AtomicBool,
+    /// Off (the default), the fake knows only `basilica.sandbox.v1`, like a
+    /// server built before the Templar name; on, it also knows
+    /// `tplr.sandbox.v1` and selects it when offered, like a current server.
+    knows_tplr_subprotocol: AtomicBool,
+    /// The subprotocol the fake selected, per upgrade.
+    selected: Mutex<Vec<&'static str>>,
     reauth_mode: AtomicU8,
     /// Tokens presented in `reauth` ops.
     reauth_tokens: Mutex<Vec<String>>,
@@ -140,7 +147,13 @@ async fn ws_endpoint(
         .and_then(|p| p.split(',').find_map(|e| e.trim().strip_prefix("bearer.")))
         .unwrap_or_default()
         .to_string();
-    ws.protocols([SUBPROTOCOL])
+    let selected = if fake.knows_tplr_subprotocol.load(Ordering::SeqCst) {
+        select_subprotocol(upgrade.protocols.as_deref()).unwrap_or(SUBPROTOCOL)
+    } else {
+        SUBPROTOCOL
+    };
+    fake.selected.lock().unwrap().push(selected);
+    ws.protocols([selected])
         .on_upgrade(move |socket| agent(socket, fake, token))
 }
 
@@ -495,7 +508,7 @@ async fn presign_endpoint(Path(id): Path<String>, Json(body): Json<serde_json::V
 struct Harness {
     fake: Arc<Fake>,
     addr: SocketAddr,
-    client: Arc<BasilicaClient>,
+    client: Arc<TemplarClient>,
 }
 
 async fn harness() -> Harness {
@@ -809,7 +822,7 @@ async fn close_4001_fails_in_flight_ops_and_the_next_op_reconnects_with_a_new_to
     let upgrades = h.upgrades();
     assert_eq!(
         upgrades[1].protocols.as_deref(),
-        Some("basilica.sandbox.v1, bearer.tok-2")
+        Some("tplr.sandbox.v1, basilica.sandbox.v1, bearer.tok-2")
     );
 }
 
@@ -850,6 +863,30 @@ async fn without_reauth_tokens_are_refreshed_on_a_new_connection_and_old_ops_fin
 }
 
 #[tokio::test]
+async fn a_new_client_works_with_a_server_that_knows_only_the_original_name() {
+    // The fake's default: it selects `basilica.sandbox.v1` from the offer.
+    let h = harness().await;
+    let session = h.session().await;
+    session.ping().await.unwrap();
+    assert_eq!(
+        h.upgrades()[0].protocols.as_deref(),
+        Some("tplr.sandbox.v1, basilica.sandbox.v1, bearer.tok-1")
+    );
+    assert_eq!(*h.fake.selected.lock().unwrap(), ["basilica.sandbox.v1"]);
+}
+
+#[tokio::test]
+async fn a_new_client_works_with_a_server_that_selects_the_tplr_name() {
+    let h = harness().await;
+    h.fake.knows_tplr_subprotocol.store(true, Ordering::SeqCst);
+    let session = h.session().await;
+    session.ping().await.unwrap();
+    let out = session.run_command(["echo", "hi"]).await.unwrap();
+    assert_eq!(out.stdout, b"hi\n");
+    assert_eq!(*h.fake.selected.lock().unwrap(), ["tplr.sandbox.v1"]);
+}
+
+#[tokio::test]
 async fn the_token_never_appears_in_the_url_and_travels_as_a_subprotocol() {
     let h = harness().await;
     let session = h.session().await;
@@ -861,7 +898,7 @@ async fn the_token_never_appears_in_the_url_and_travels_as_a_subprotocol() {
     assert!(!upgrade.uri.contains("tok-"));
     assert_eq!(
         upgrade.protocols.as_deref(),
-        Some("basilica.sandbox.v1, bearer.tok-1")
+        Some("tplr.sandbox.v1, basilica.sandbox.v1, bearer.tok-1")
     );
     assert_eq!(upgrade.authorization, None);
     assert_eq!(upgrade.host.as_deref(), Some(&*format!("{ID}.{DOMAIN}")));
@@ -1259,7 +1296,10 @@ async fn a_refused_reauth_falls_back_to_a_new_connection_with_fresh_token() {
     let upgrades = h.upgrades();
     assert_ne!(
         upgrades[1].protocols.as_deref(),
-        Some(&*format!("basilica.sandbox.v1, bearer.{}", presented[0])),
+        Some(&*format!(
+            "tplr.sandbox.v1, basilica.sandbox.v1, bearer.{}",
+            presented[0]
+        )),
         "rejected reauth token must not be reused on the new connection"
     );
     session.ping().await.unwrap();
@@ -1286,7 +1326,10 @@ async fn unsupported_reauth_reuses_the_valid_grant_on_fallback() {
     let upgrades = h.upgrades();
     assert_eq!(
         upgrades[1].protocols.as_deref(),
-        Some(&*format!("basilica.sandbox.v1, bearer.{}", presented[0])),
+        Some(&*format!(
+            "tplr.sandbox.v1, basilica.sandbox.v1, bearer.{}",
+            presented[0]
+        )),
         "BadRequest downgrade keeps the unused valid token for the new connection"
     );
     session.ping().await.unwrap();

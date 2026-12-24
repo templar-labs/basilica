@@ -16,20 +16,20 @@ Model Options:
        - Any text generation model with --task embed
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 22_vllm_embeddings.py
 
 API Endpoints:
     POST /v1/embeddings - OpenAI-compatible embeddings endpoint
     GET /health - Health check
 """
-import basilica
+import tplr
 
 # Create volume for model caching (speeds up subsequent deployments)
-model_cache = basilica.Volume.from_name("vllm-embeddings-cache", create_if_missing=True)
+model_cache = tplr.Volume.from_name("vllm-embeddings-cache", create_if_missing=True)
 
 
-@basilica.deployment(
+@tplr.deployment(
     name="vllm-embeddings",
     image="vllm/vllm-openai:v0.8.5.post1",
     port=8000,

@@ -14,7 +14,7 @@ Features:
 This example deploys LobeChat connected to an OpenAI-compatible API.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     export OPENAI_API_KEY="your-openai-key"
     python3 12_lobe_chat.py
 
@@ -23,7 +23,7 @@ Repository: https://github.com/lobehub/lobe-chat
 import os
 import sys
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 
 def main():
@@ -35,7 +35,7 @@ def main():
         print("Supported providers: OpenAI, Together, Groq, etc.")
         sys.exit(1)
 
-    client = BasilicaClient()
+    client = TemplarClient()
 
     print("Deploying LobeChat...")
 

@@ -1,4 +1,4 @@
-# Bring Your Own Trainer on Basilica: hands-on guide (staging)
+# Bring Your Own Trainer on Templar: hands-on guide (staging)
 
 Beta testers: [`BETA-TESTERS.md`](BETA-TESTERS.md) is the short version, with
 timings, cost and usage, a troubleshooting table and hints for coding agents.
@@ -12,7 +12,7 @@ curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples
 That's the whole thing (`byot-demo.sh` in this directory). It needs:
 
 - `python3`
-- a Basilica staging API key: during the beta, ask the Basilica team for one (if you already have staging access in the Basilica CLI, `basilica tokens create` prints one)
+- a Templar staging API key: during the beta, ask the Templar team for one (if you already have staging access in the Templar CLI (`tplr`), `tplr tokens create` prints one)
 - a Cloudflare R2 bucket and an R2 API token with write access to it (R2 is the storage backend in this version)
 
 It asks for these once and stores them locally, readable only by you. It cleans up after itself, including on Ctrl-C, and prints the session's usage and your account balance change before it does. Keep the machine awake while it runs (on macOS the script holds a `caffeinate` assertion; a closed lid still sleeps a laptop on battery).
@@ -32,7 +32,7 @@ The key goes into the demo's first prompt.
 
 Plan on about an hour the first time, and about 25 minutes after that. The first run downloads the model (about 3 GB) unless it is already in your Hugging Face cache; after that, most of the time is renting the GPU: a session's cold start is about 10 minutes (5 to 9 for the GPU node, about 3 for the image), and the demo prints what it is waiting for. Before it creates anything it checks that the GPU type is listed as available. Set `BYOT_DEMO_SKIP_PARK=1` to skip park/resume.
 
-**Latest verified run (2026-09-24): a brand-new user on a fresh machine** (empty home directory, SDK 0.36.0 from PyPI at the time; the demo now installs 0.36.7 or newer, Qwen2.5-1.5B-Instruct), every step through the public API:
+**Latest verified run (2026-09-24): a brand-new user on a fresh machine** (empty home directory, SDK 0.36.0 from PyPI at the time; the demo now installs `tplr-sdk` 0.38.0 or newer, Qwen2.5-1.5B-Instruct), every step through the public API:
 
 | Step | Result | Clock |
 |---|---|---|
@@ -53,9 +53,9 @@ Plan on about an hour the first time, and about 25 minutes after that. The first
 curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot/byot-train.sh | bash
 ```
 
-`byot-demo.sh` shows the contract with a synthetic weight change. `byot-train.sh` trains for real: it rents a GPU for *your* trainer on Basilica staging, starts a 2-replica rollout session, and runs real GRPO (Qwen2.5-1.5B-Instruct on GSM8K, `byot_grpo.py` in this directory). Each step samples 8 prompts x 8 through the session, takes an optimizer step against the sampler's own logprobs, and publishes the new weights as a sparse patch to your bucket. You watch the reward climb, see which revision served each batch, and get a verdict at the end.
+`byot-demo.sh` shows the contract with a synthetic weight change. `byot-train.sh` trains for real: it rents a GPU for *your* trainer on Templar staging, starts a 2-replica rollout session, and runs real GRPO (Qwen2.5-1.5B-Instruct on GSM8K, `byot_grpo.py` in this directory). Each step samples 8 prompts x 8 through the session, takes an optimizer step against the sampler's own logprobs, and publishes the new weights as a sparse patch to your bucket. You watch the reward climb, see which revision served each batch, and get a verdict at the end.
 
-It needs `python3` and `ssh`, and the same API key and R2 bucket as the demo (answers are shared). It creates its own SSH key for the rented machine and registers it with your account. Basilica allows one key per account: if yours already has a different key, the script stops and says how to proceed. It cleans up after itself, also on Ctrl-C: the session and policy are deleted and the rented GPU is stopped, with its cost printed.
+It needs `python3` and `ssh`, and the same API key and R2 bucket as the demo (answers are shared). It creates its own SSH key for the rented machine and registers it with your account. Templar allows one key per account: if yours already has a different key, the script stops and says how to proceed. It cleans up after itself, also on Ctrl-C: the session and policy are deleted and the rented GPU is stopped, with its cost printed.
 
 **Verified run (2026-09-25), 20 steps:** 34 minutes end to end. The rented trainer GPU cost $1.50; the two rollout replicas are billed as the session's usage.
 
@@ -112,7 +112,7 @@ The base model already solves over 90% of GSM8K, so 10 small steps don't move th
 
 ## What BYOT is
 
-You keep your trainer: your code, your GPUs, your optimizer, your data. Basilica runs the part that is expensive to operate: a private fleet of vLLM rollout replicas that always serves the weights you just trained.
+You keep your trainer: your code, your GPUs, your optimizer, your data. Templar runs the part that is expensive to operate: a private fleet of vLLM rollout replicas that always serves the weights you just trained.
 
 The contract between the two sides is small:
 
@@ -128,16 +128,30 @@ The contract between the two sides is small:
 `byot_grpo_minimal.py` in this directory is a complete, runnable GRPO trainer (about 140 lines) to copy as a starting point. Run it on any machine with an NVIDIA GPU, with the same settings as the demo:
 
 ```bash
-pip install "basilica-sdk[publisher]>=0.36.7" transformers datasets
-export BASILICA_STAGING_API_KEY=... BYOT_BUCKET=... BYOT_ENDPOINT=... \
+pip install "tplr-sdk[publisher]>=0.38.0" transformers datasets
+export TPLR_STAGING_API_KEY=... BYOT_BUCKET=... BYOT_ENDPOINT=... \
        BYOT_ACCESS_KEY_ID=... BYOT_SECRET_ACCESS_KEY=...
 python byot_grpo_minimal.py        # STEPS=50 for a longer run
+```
+
+Or use **Managed Relay** (SDK 0.37.0+, no personal R2 bucket required):
+
+```python
+pol = rl.create_policy(policy, repo=MODEL, commit=..., tokenizer_digest=..., storage_mode="managed")
+storage = PolicyStorage.from_managed_policy(pol)
+handle = rl.policy(policy, storage=storage, base_match=True)
+s = rl.create_session(
+    policy, gpu_model="A100", gpu_count=1, replicas=1,
+    engine={"vllm": "0.33"}, serving={"weightUpdate": {"mode": "keep"}, "sparseApply": True},
+)
+# Inspect live rollout consumer logs (patch fetch / apply / direct R2 chunks):
+print(client.get_deployment_logs(s["sessionUid"], follow=False, tail=300))
 ```
 
 The `publisher` extra pulls in torch, numpy, safetensors and boto3 for the trainer side; the base SDK has no dependencies. The setup, from the file:
 
 ```python
-rl = BasilicaClient(base_url="https://api-staging.basilica.ai", api_key=...).rl
+rl = TemplarClient(base_url="https://api-staging.basilica.ai", api_key=...).rl
 rl.create_policy(policy, repo=MODEL, commit=..., tokenizer_digest=..., **bucket)   # the lineage
 s = rl.create_session(policy, gpu_model="A100", gpu_count=1, replicas=2)          # the rollout fleet
 handle = rl.policy(policy, storage=PolicyStorage(**bucket), work_dir="./publish")
@@ -192,9 +206,9 @@ session.publish(weights(), revision=f"step-{step:04d}")
 
 ## Notes
 
-- **Staging, beta.** The RL surface lives on staging during the beta, and the client defaults to production, so pass `base_url` as above (or set `BASILICA_API_URL`).
+- **Staging, beta.** The RL surface lives on staging during the beta, and the client defaults to production, so pass `base_url` as above (or set `TPLR_API_URL`).
 - **Timing honesty.** Renting a GPU depends on marketplace stock at that moment: minutes on a good day, longer on a bad one. The demo waits it out and cleans up either way; it never leaves a GPU running. On staging, A100 is listed by several providers and H100 by few.
-- **Network blips.** SDKs after 0.36.7 retry platform reads and deletes through a dropped connection or a DNS error for up to 2 minutes (`BASILICA_RETRY_BUDGET_S`), retry each upload part and restart a failed upload (`BASILICA_UPLOAD_MAX_ATTEMPTS`, `BASILICA_UPLOAD_RESTARTS`); the scripts add their own retries on top, so older SDKs ride them out too. Newer SDKs resume an interrupted anchor upload where it stopped and ride out an outage of up to 30 minutes (`BASILICA_UPLOAD_STALL_S`); see the SDK changelog for `BASILICA_UPLOAD_PART_TIMEOUT_S` and `BASILICA_UPLOAD_CONCURRENCY`. On AWS S3, add a bucket lifecycle rule that aborts incomplete multipart uploads after a few days (R2 does this after 7 days by default), so an upload from a trainer that died mid-way does not keep its parts.
+- **Network blips.** SDKs after 0.36.7 retry platform reads and deletes through a dropped connection or a DNS error for up to 2 minutes (`TPLR_RETRY_BUDGET_S`), retry each upload part and restart a failed upload (`TPLR_UPLOAD_MAX_ATTEMPTS`, `TPLR_UPLOAD_RESTARTS`); the scripts add their own retries on top, so older SDKs ride them out too. Newer SDKs resume an interrupted anchor upload where it stopped and ride out an outage of up to 30 minutes (`TPLR_UPLOAD_STALL_S`); see the SDK changelog for `TPLR_UPLOAD_PART_TIMEOUT_S` and `TPLR_UPLOAD_CONCURRENCY`. On AWS S3, add a bucket lifecycle rule that aborts incomplete multipart uploads after a few days (R2 does this after 7 days by default), so an upload from a trainer that died mid-way does not keep its parts.
 - **Upload speed.** The anchor is the full model (about 3 GB for the 1.5B demo), uploaded from wherever the script runs; it took about 4 minutes in the verified run. Patches are a small fraction of that.
 - **Settings.** `byot-demo.sh` reads `BYOT_DEMO_MODEL` (default `Qwen/Qwen2.5-1.5B-Instruct`), `BYOT_DEMO_GPU` (default `A100`), `BYOT_DEMO_SKIP_PARK=1` and `BYOT_SKIP_GPU_CHECK=1`. `byot-train.sh` reads `BYOT_TRAIN_STEPS` (default 20), `BYOT_TRAIN_GPU` (default `A100`) and `BYOT_SESSION_GPU` (default `A100`). Both keep their files in `~/.basilica-byot-demo/` (set `BYOT_DEMO_DIR` to use another directory): saved answers in `env` (delete it to be asked again) and the train script's SSH key in `ssh/`.
 - **If the key is rejected**, remove its line from `~/.basilica-byot-demo/env` and re-run.

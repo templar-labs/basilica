@@ -1,6 +1,6 @@
-# Contributing to Basilica
+# Contributing to Templar
 
-Thanks for your interest in contributing to Basilica. We welcome contributions from the community.
+Thanks for your interest in contributing to Templar. We welcome contributions from the community.
 
 The public `templar-labs/basilica` repository distributes the reviewed `public/`
 tree from the private `templar-labs/tplr` development monorepo.

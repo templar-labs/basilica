@@ -1,4 +1,4 @@
-//! Authentication module for Basilica CLI
+//! Authentication module for Templar CLI
 //!
 //! This module provides OAuth 2.0 authentication capabilities including:
 //! - PKCE (Proof Key for Code Exchange) flow

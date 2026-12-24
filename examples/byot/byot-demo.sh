@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Basilica BYOT (bring your own trainer): one-command staging demo.
+# Templar BYOT (bring your own trainer): one-command staging demo.
 #
 #   curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot/byot-demo.sh | bash
 #
-# You keep the trainer. Basilica runs the rollout fleet. This script plays the
+# You keep the trainer. Templar runs the rollout fleet. This script plays the
 # trainer's side of that contract from your laptop: it registers a model
 # lineage against YOUR bucket, starts a private vLLM rollout session on a
 # rented A100, publishes full weights (an anchor) and then a sparse update (a
@@ -13,7 +13,7 @@
 # prints the session's usage and your account balance change. Cleans up after
 # itself, also on Ctrl-C. About 45-60 minutes, one A100 for that long.
 #
-# Needs: python3, a Basilica staging API key, and a Cloudflare R2 bucket with
+# Needs: python3, a Templar staging API key, and a Cloudflare R2 bucket with
 # an R2 API token that can write to it (R2 is the storage backend in this
 # version). Local files (saved answers, logs) live in BYOT_DEMO_DIR (default
 # ~/.basilica-byot-demo). Settings: BYOT_DEMO_GPU (default A100),
@@ -38,7 +38,7 @@ if [ "$(uname -s)" = "Linux" ]; then
   # The publisher does all its tensor work on the CPU: skip the CUDA wheels.
   "${PIP[@]}" torch --index-url https://download.pytorch.org/whl/cpu
 fi
-"${PIP[@]}" "basilica-sdk[publisher]>=0.36.7" huggingface_hub
+"${PIP[@]}" "tplr-sdk[publisher]>=0.38.0" huggingface_hub
 
 # Settings: environment > previously saved file > one-time prompt.
 SAVED=
@@ -55,7 +55,7 @@ ask() {  # var, prompt, hidden
   # shellcheck disable=SC2163  # exports the variable NAMED by $1, on purpose
   export "$1"
 }
-ask BASILICA_STAGING_API_KEY "Basilica staging API key (input hidden)" hidden
+ask TPLR_STAGING_API_KEY "Templar staging API key (input hidden)" hidden
 ask BYOT_BUCKET "Your R2 bucket name" shown
 ask BYOT_ENDPOINT "Its R2 endpoint URL (https://<account-id>.r2.cloudflarestorage.com)" shown
 ask BYOT_ACCESS_KEY_ID "R2 access key id" shown
@@ -77,7 +77,7 @@ import glob, hashlib, os, re, secrets, signal, subprocess, sys, time
 from importlib.metadata import version
 
 HERE = os.environ.get("BYOT_DEMO_DIR") or os.path.expanduser("~/.basilica-byot-demo")
-API = os.environ.get("BASILICA_API_URL", "https://api-staging.basilica.ai")
+API = os.environ.get("TPLR_API_URL", "https://api-staging.basilica.ai")
 MODEL = os.environ.get("BYOT_DEMO_MODEL", "Qwen/Qwen2.5-1.5B-Instruct")
 GPU = os.environ.get("BYOT_DEMO_GPU", "A100")
 GPU_COUNT = int(os.environ.get("BYOT_DEMO_GPU_COUNT", "1"))  # >1 serves with tensor parallelism
@@ -145,20 +145,20 @@ def wait_for(desc, check, timeout_s, every=15):
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
 
-sdk = version("basilica-sdk")
-if tuple(int(x) for x in re.findall(r"\d+", sdk)[:3]) < (0, 36, 1):
-    raise SystemExit(f"basilica-sdk {sdk} is too old for this demo; it needs 0.36.1 or newer.")
+sdk = version("tplr-sdk")
+if tuple(int(x) for x in re.findall(r"\d+", sdk)[:3]) < (0, 38, 0):
+    raise SystemExit(f"tplr-sdk {sdk} is too old for this demo; it needs 0.38.0 or newer.")
 
-from basilica import BasilicaClient
-from basilica.publisher import PolicyStorage
-from basilica.session import SessionServingError, StaleRevisionError
+from tplr import TemplarClient
+from tplr.publisher import PolicyStorage
+from tplr.session import SessionServingError, StaleRevisionError
 
 storage = dict(bucket=os.environ["BYOT_BUCKET"], endpoint=os.environ["BYOT_ENDPOINT"],
                access_key_id=os.environ["BYOT_ACCESS_KEY_ID"],
                secret_access_key=os.environ["BYOT_SECRET_ACCESS_KEY"])
-client = BasilicaClient(base_url=API, api_key=os.environ["BASILICA_STAGING_API_KEY"])
+client = TemplarClient(base_url=API, api_key=os.environ["TPLR_STAGING_API_KEY"])
 rl = client.rl
-say(f"basilica-sdk {sdk}; full log: {LOG_PATH}")
+say(f"tplr-sdk {sdk}; full log: {LOG_PATH}")
 
 try:
     retrying("checking the API key", lambda: rl.get_session("00000000-0000-0000-0000-000000000000"))
@@ -250,8 +250,8 @@ def report_usage(uid):
 def manual(call):
     """The exact command to run a cleanup call by hand."""
     return (f"set -a; . {HERE}/env; set +a; {HERE}/venv/bin/python -c "
-            f"\"import os; from basilica import BasilicaClient as C; C(base_url='{API}', "
-            f"api_key=os.environ['BASILICA_STAGING_API_KEY']).rl.{call}\"")
+            f"\"import os; from tplr import TemplarClient as C; C(base_url='{API}', "
+            f"api_key=os.environ['TPLR_STAGING_API_KEY']).rl.{call}\"")
 
 cleanup_failed = []
 

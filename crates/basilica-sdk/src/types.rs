@@ -83,7 +83,7 @@ pub struct ListRentalsQuery {
 }
 
 /// `bourse_provider_id` was `miner_id` up to 0.36. Clients that old fail to parse
-/// a list without `miner_id`, and `basilica down --all` then stops nothing, so
+/// a list without `miner_id`, and `tplr down --all` then stops nothing, so
 /// both names are sent until those releases are unsupported. Either is read.
 mod provider_id_wire {
     use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
@@ -188,6 +188,10 @@ pub struct HistoricalRentalItem {
     pub vcpu_count: Option<u32>,
     pub system_memory_gb: Option<u32>,
     pub provider: Option<String>,
+    /// Why the rental failed, as its provider reported it (for example a
+    /// secure-cloud rental that went to `error`). Absent when there is no reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_reason: Option<String>,
 }
 
 /// API response for historical rentals

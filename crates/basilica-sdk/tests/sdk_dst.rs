@@ -16,7 +16,7 @@ use basilica_sdk::rl::{
     CreateRlPolicyRequest, CreateRlRevisionRequest, RlPolicyBaseModel, RlPolicyStorage,
     RlRelayMode, RlRelayRequest, RlRevisionArtifact, RotateRelayCredentialsRequest,
 };
-use basilica_sdk::{BasilicaClient, ClientBuilder};
+use basilica_sdk::{ClientBuilder, TemplarClient};
 use reqwest::StatusCode;
 
 fn make_jwt(iat: Option<u64>, exp: Option<u64>) -> String {
@@ -282,7 +282,7 @@ async fn sdk_dst_error_classification_and_preflight_validation() {
                     error_body(code, "simulated error message", status.is_server_error())
                 };
 
-                let err = BasilicaClient::classify_error_response(status, &body);
+                let err = TemplarClient::classify_error_response(status, &body);
                 ctx.record_event("classify", format!("{status} -> {}", err.error_code()));
 
                 let expected_variant = match status {
@@ -397,7 +397,7 @@ fn sdk_dst_rl_revision_idempotency_and_conflict_retry() {
         SeedConfig::from_env(),
         |ctx| {
             // Non-tautological DST of real `basilica-sdk` production contracts:
-            // - `BasilicaClient::classify_error_response` + `ApiError::{is_retryable, is_client_error, error_code}`
+            // - `TemplarClient::classify_error_response` + `ApiError::{is_retryable, is_client_error, error_code}`
             // - `CreateRlRevisionRequest` camelCase wire serialization & idempotent manifest replay
             // - `RlRelayRequest` / `RotateRelayCredentialsRequest` Debug secret redaction
             // - F1 (never delete bucket artifact on lost-201 / 5xx / 400-already-exists) and
@@ -526,7 +526,7 @@ fn sdk_dst_rl_revision_idempotency_and_conflict_retry() {
                                     "concurrent publish detected: nothing was recorded; re-read the chain head and retry",
                                     false,
                                 );
-                                let err = BasilicaClient::classify_error_response(
+                                let err = TemplarClient::classify_error_response(
                                     StatusCode::CONFLICT,
                                     &body,
                                 );
@@ -626,7 +626,7 @@ fn sdk_dst_rl_revision_idempotency_and_conflict_retry() {
                                 ),
                             };
                         let body = error_body(code, msg, retryable);
-                        let err = BasilicaClient::classify_error_response(status, &body);
+                        let err = TemplarClient::classify_error_response(status, &body);
                         ctx.check(
                             "lost_201_error_classification_contract",
                             !err.is_retryable()
@@ -659,7 +659,7 @@ fn sdk_dst_rl_revision_idempotency_and_conflict_retry() {
                         mutated.expected_state_digest = format!("xxh3_128:{:032x}", step + 999);
                         let mutated_json =
                             serde_json::to_string(&mutated).expect("serialize mutated request");
-                        let mismatch_err = BasilicaClient::classify_error_response(
+                        let mismatch_err = TemplarClient::classify_error_response(
                             StatusCode::BAD_REQUEST,
                             &error_body(
                                 "BASILICA_API_BAD_REQUEST",
@@ -691,7 +691,7 @@ fn sdk_dst_rl_revision_idempotency_and_conflict_retry() {
                         };
                         let body = error_body("BASILICA_API_BAD_REQUEST", msg, false);
                         let err =
-                            BasilicaClient::classify_error_response(StatusCode::BAD_REQUEST, &body);
+                            TemplarClient::classify_error_response(StatusCode::BAD_REQUEST, &body);
                         ctx.check(
                             "refusal_400_classification_contract",
                             err.is_client_error()

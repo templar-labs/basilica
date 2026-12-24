@@ -49,20 +49,20 @@ jobs:
           fi
           # Remove 'basilica-cli-v' prefix to get clean version
           CLEAN_VERSION="${VERSION#basilica-cli-v}"
-          echo "version=$CLEAN_VERSION" >> $GITHUB_OUTPUT
-          echo "tag=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Create Release
         id: create_release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: Basilica CLI ${{ steps.version.outputs.version }}
+          name: Templar CLI (tplr) ${{ steps.version.outputs.version }}
           draft: false
           prerelease: true
           generate_release_notes: false
           body: |
-            For installation instructions, please visit [https://basilica.ai/](https://basilica.ai/)
+            For installation instructions, please visit [https://tplr.ai/](https://tplr.ai/)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -120,8 +120,8 @@ jobs:
         run: |
           brew install protobuf pkg-config openssl
 
-      # Build binary
-      - name: Build binary
+      # Build binaries (`tplr` and the pre-rename `basilica`)
+      - name: Build binaries
         env:
           MACOSX_DEPLOYMENT_TARGET: "10.15" # Ensure compatibility with older macOS versions
           BASILICA_AUTH0_CLIENT_ID: ${{ vars.BASILICA_AUTH0_CLIENT_ID }}
@@ -131,41 +131,60 @@ jobs:
         run: |
           cargo build --release --locked --target ${{ matrix.target }} -p basilica-cli
 
-      # Package binary in self_update compatible format: basilica-<version>-<target>.tar.gz
-      - name: Package binary
+      # Package in the self_update format <name>-<version>-<target>.tar.gz, each
+      # archive holding a binary called <name>:
+      # - basilica-*: the pre-rename archive. Older installers and `basilica upgrade`
+      #   in CLIs released before the rename download it (by this exact name and the
+      #   first asset that matches their target), so it must keep shipping, and it
+      #   is uploaded first.
+      # - tplr-*: what the current installer and `tplr upgrade` install.
+      # Tags stay `basilica-cli-v*`: older CLIs and installers look releases up by it.
+      - name: Package binaries
         run: |
-          # Copy binary to working directory
-          cp target/${{ matrix.target }}/release/basilica ./basilica
-          chmod +x ./basilica
+          VERSION="${{ needs.create-release.outputs.version }}"
+          TARGET="${{ matrix.target }}"
+          for NAME in basilica tplr; do
+            mkdir -p "pkg-$NAME"
+            cp "target/$TARGET/release/$NAME" "pkg-$NAME/$NAME"
+            chmod +x "pkg-$NAME/$NAME"
 
-          # Strip debug symbols to reduce size
-          if [[ "${{ runner.os }}" == "Linux" ]]; then
-            strip --strip-all ./basilica
-          else
-            strip ./basilica
-          fi
+            # Strip debug symbols to reduce size
+            if [[ "${{ runner.os }}" == "Linux" ]]; then
+              strip --strip-all "pkg-$NAME/$NAME"
+            else
+              strip "pkg-$NAME/$NAME"
+            fi
 
-          # Create tar.gz archive with self_update expected naming: basilica-<version>-<target>.tar.gz
-          ARCHIVE_NAME="basilica-${{ needs.create-release.outputs.version }}-${{ matrix.target }}.tar.gz"
-          tar czf "$ARCHIVE_NAME" basilica
+            ARCHIVE_NAME="$NAME-$VERSION-$TARGET.tar.gz"
+            tar czf "$ARCHIVE_NAME" -C "pkg-$NAME" "$NAME"
 
-          # Generate checksum
-          if command -v shasum &> /dev/null; then
-            shasum -a 256 "$ARCHIVE_NAME" > "${ARCHIVE_NAME}.sha256"
-          else
-            sha256sum "$ARCHIVE_NAME" > "${ARCHIVE_NAME}.sha256"
-          fi
+            # Generate checksum
+            if command -v shasum &> /dev/null; then
+              shasum -a 256 "$ARCHIVE_NAME" > "${ARCHIVE_NAME}.sha256"
+            else
+              sha256sum "$ARCHIVE_NAME" > "${ARCHIVE_NAME}.sha256"
+            fi
 
-          # Display file info
-          ls -lh "$ARCHIVE_NAME"
+            ls -lh "$ARCHIVE_NAME"
+          done
 
-      # Upload binary
-      - name: Upload Release Binary
+      # Pre-rename archive first (see "Package binaries").
+      - name: Upload release archive (basilica, pre-rename name)
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: ${{ needs.create-release.outputs.tag }}
           files: |
             basilica-${{ needs.create-release.outputs.version }}-${{ matrix.target }}.tar.gz
             basilica-${{ needs.create-release.outputs.version }}-${{ matrix.target }}.tar.gz.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload release archive (tplr)
+        uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
+        with:
+          tag_name: ${{ needs.create-release.outputs.tag }}
+          files: |
+            tplr-${{ needs.create-release.outputs.version }}-${{ matrix.target }}.tar.gz
+            tplr-${{ needs.create-release.outputs.version }}-${{ matrix.target }}.tar.gz.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

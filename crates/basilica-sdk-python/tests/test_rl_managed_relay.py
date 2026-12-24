@@ -1,4 +1,4 @@
-"""Unit tests for Managed Relay (#2550) in basilica.rl and basilica.publisher."""
+"""Unit tests for Managed Relay (#2550) in tplr.rl and tplr.publisher."""
 
 from __future__ import annotations
 
@@ -11,26 +11,26 @@ import types
 import pytest
 
 try:
-    from basilica.publisher import PolicyStorage
-    from basilica.rl import RlNamespace
+    from tplr.publisher import PolicyStorage
+    from tplr.rl import RlNamespace
 except ImportError:
-    _pkg_dir = pathlib.Path(__file__).resolve().parents[1] / "python" / "basilica"
-    _pkg = sys.modules.get("basilica")
+    _pkg_dir = pathlib.Path(__file__).resolve().parents[1] / "python" / "tplr"
+    _pkg = sys.modules.get("tplr")
     if _pkg is None:
-        _pkg = types.ModuleType("basilica")
+        _pkg = types.ModuleType("tplr")
         _pkg.__path__ = [str(_pkg_dir)]
-        sys.modules["basilica"] = _pkg
+        sys.modules["tplr"] = _pkg
     for _sub in ("exceptions", "_retry", "_multipart", "publisher", "rl"):
-        if f"basilica.{_sub}" not in sys.modules:
+        if f"tplr.{_sub}" not in sys.modules:
             _spec = importlib.util.spec_from_file_location(
-                f"basilica.{_sub}", _pkg_dir / f"{_sub}.py"
+                f"tplr.{_sub}", _pkg_dir / f"{_sub}.py"
             )
             assert _spec is not None and _spec.loader is not None
             _mod = importlib.util.module_from_spec(_spec)
             sys.modules[_spec.name] = _mod
             _spec.loader.exec_module(_mod)
-    PolicyStorage = sys.modules["basilica.publisher"].PolicyStorage
-    RlNamespace = sys.modules["basilica.rl"].RlNamespace
+    PolicyStorage = sys.modules["tplr.publisher"].PolicyStorage
+    RlNamespace = sys.modules["tplr.rl"].RlNamespace
 
 
 class _FakeCore:
@@ -198,7 +198,7 @@ def test_new_s3_client_signs_payload_with_content_md5_over_https():
 
     boto3 = pytest.importorskip("boto3")
     _ = boto3
-    from basilica.publisher import RlPolicyHandle
+    from tplr.publisher import RlPolicyHandle
 
     storage = PolicyStorage.from_managed_policy(
         {

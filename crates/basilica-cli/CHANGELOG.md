@@ -7,19 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Next release: 0.37.0, in version lockstep with basilica-sdk 0.37.0.
+## [0.38.0] - 2026-12-24
+
+In version lockstep with tplr-sdk 0.38.0. The first CLI release since 0.33.0: 0.34.0 to 0.37.0 were SDK-only releases.
 
 ### Changed
 
-- **`basilica fund` funds with a card.** It asks for the amount and opens the
+- **`sandbox token` names both subprotocols.** The JSON output adds
+  `subprotocols: ["tplr.sandbox.v1", "basilica.sandbox.v1"]` (`subprotocol`
+  is unchanged), and the guidance offers both names before the token.
+  Sandbox sessions offer both names (see basilica-sdk).
+
+- **The command is now `tplr`.** The crate (`basilica-cli`) installs two
+  binaries of the same CLI, `tplr` and the pre-rename `basilica`; help,
+  usage, examples, hints and completions say `tplr`. The installer
+  (`curl -sSL https://tplr.ai/install.sh | bash`) installs `tplr` to
+  `~/.tplr/bin` with `basilica` and `bs` as links to it, and moves an earlier
+  `~/.basilica` install over (its `basilica`/`bs` become links to the new
+  `tplr` and `~/.basilica/env` forwards to `~/.tplr/env`, so shell profiles keep
+  working).
+- **`basilica` and `bs` keep working.** Run under either name the CLI prints a
+  one-line notice on stderr, only when stdout and stderr are both terminals
+  and never with `--json`; `TPLR_NO_DEPRECATION_WARNING=1` hides it.
+  Completions register under the name the shell setup uses, so shell setup
+  written by older installers (`COMPLETE=bash basilica`) keeps completing
+  `basilica`.
+- **Releases ship `tplr-<version>-<target>.tar.gz` and, unchanged,
+  `basilica-<version>-<target>.tar.gz`** (uploaded first), both with
+  `.sha256` files, under the same `basilica-cli-v*` tags, so older installers
+  and `basilica upgrade` in older CLIs keep working. `tplr upgrade` installs
+  the `tplr-*` archive (falling back to `basilica-*` for releases that predate
+  the rename) and creates `tplr`, `basilica` and `bs` links next to the binary
+  when they are missing, so `basilica upgrade` on an older install also
+  provides the `tplr` command.
+- **Environment variables are `TPLR_*`** (`TPLR_NON_INTERACTIVE`,
+  `TPLR_NO_UPDATE_CHECK`, `TPLR_EXPERIMENTAL_SANDBOX`, `TPLR_SANDBOX_DOMAIN`,
+  `TPLR_SKILLS_TARBALL_URL`). The `BASILICA_*` names are read when the
+  `TPLR_*` one is unset or empty; `TPLR_*` wins when both are set.
+  `tplr tokens create` prints `export TPLR_API_TOKEN=...`.
+- **Configuration and login now live in `~/.config/tplr` and
+  `~/.local/share/tplr`.** On first use an existing `~/.config/basilica` or
+  `~/.local/share/basilica` is moved there and the old path is left as a
+  symlink to the new one, so nobody is logged out and an older CLI or SDK
+  installed alongside keeps working. If the move is not possible the old
+  directory keeps being used in place. The update-check cache moves to
+  `~/.cache/tplr`. The CLI never used a keyring, so there is nothing to
+  migrate there.
+- `tplr skills install` replaces `basilica skills install` (the old command
+  still works through the `basilica` name).
+- **`tplr fund` funds with a card.** It asks for the amount and opens the
   checkout page; there is no method prompt any more. With `--json`, or when
   stdin is not a TTY, `--usd <amount>` is required.
-- **`basilica fund list` shows card payments only.** In `--json` output the
+- **`tplr fund list` shows card payments only.** In `--json` output the
   `deposits` and `errors` keys are gone; `card_purchases` is unchanged. A
-  failed request is now an error instead of a partial result. Past TAO
+  failed request is now an error instead of a partial result. Past
   deposits are no longer available through the API, CLI or SDK. Balances are
   unchanged. To ask for a copy of your deposit history, email
-  contact@tplr.ai from the email address on your Basilica account.
+  support@tplr.ai from the email address on your account.
 
 ### Added
 
@@ -50,9 +94,9 @@ Next release: 0.37.0, in version lockstep with basilica-sdk 0.37.0.
 
 ### Changed
 
-- **`basilica login` always shows the login page in the browser**
-  (`prompt=login`), so a refused user can try again and `basilica logout`
-  followed by `basilica login` can switch accounts.
+- **`tplr login` always shows the login page in the browser**
+  (`prompt=login`), so a refused user can try again and `tplr logout`
+  followed by `tplr login` can switch accounts.
 - A command run with a saved login that can no longer be renewed starts a new
   login. With `--json`, or when not interactive, it reports
   `missing_prerequisite` with the reason instead. Both used to fail with an
@@ -60,22 +104,44 @@ Next release: 0.37.0, in version lockstep with basilica-sdk 0.37.0.
 
 ### Removed
 
-- **Breaking: `basilica fund --tao` is gone.** TAO deposits are no longer
+- **Breaking: `tplr fund --tao` is gone.** Crypto deposits are no longer
   accepted, so the flag is no longer recognised and the command exits with a
-  usage error. Fund with a card: `basilica fund` or
-  `basilica fund --usd <amount>`. Do not send TAO to an address issued
+  usage error. Fund with a card: `tplr fund` or
+  `tplr fund --usd <amount>`. Do not send funds to an address issued
   earlier; it will not be credited automatically. Existing credits are not
   affected.
 - The `[wallet]` configuration section. It is ignored if present.
 
 ### Fixed
 
-- **`basilica down` reports a stop that failed**, and treats a rental that is
+- **`tplr --help` and the installer show the real `exec` syntax**:
+  `tplr exec "python train.py" --target <uid>`. The old example,
+  `tplr exec <uid> "python train.py"`, did not parse. Tests now parse
+  every example in the help, and every `tplr` command that
+  tplr.ai/install.sh prints (templar-labs/basilica#637).
+- **`tplr train --help` no longer shows internal design notes.** The
+  help for `train` and its subcommands now describes the commands in plain
+  terms, and a test keeps internal document references out of all help.
+  No flags changed.
+- **Citadel rentals on a port other than 22 work with `ssh`, `exec`, `cp`
+  and `status`.** The CLI misread the API's `ssh -p <port> user@host` form as
+  user `-p <port> user` on port 22. `tplr status` also dropped the port
+  from its `SSH:` line; it now prints `ssh -p <port> user@host` when the port
+  is not 22.
+- **A missing SSH key says how to get in.** When `ssh`, `exec` or `cp` finds
+  no local private key for a rental, the error names the key's fingerprint
+  and comment, and explains that a rental is created with only the account's
+  one registered key. It suggests copying the key pair to this machine, or
+  adding this machine's public key to the rental's `authorized_keys` and
+  connecting with plain `ssh` or `scp` using the details `tplr status`
+  shows. It no longer suggests `tplr ssh-keys add`, which does not reach
+  existing rentals.
+- **`tplr down` reports a stop that failed**, and treats a rental that is
   already gone as stopped, once the rental lists confirm it.
-- **`basilica down --all` fails when a rental was not stopped.** It used to
+- **`tplr down --all` fails when a rental was not stopped.** It used to
   list the failed rentals and exit 0. It skips VIP rentals, which users cannot
   stop.
-- **`basilica down --all` fails when it could not list some rentals.** It used
+- **`tplr down --all` fails when it could not list some rentals.** It used
   to ignore the error and could say "No active rentals found" while one was
   running and billing. It still stops everything it could list.
 - A refused browser login, device login or token refresh shows the login
@@ -252,9 +318,9 @@ deliberately absent while the RL API is in staging beta.
   Hou1 and Msc1 clusters without deserialization errors.
 - Card payment support in `basilica fund`. Users can top up their
   account with a credit or debit card via a hosted Stripe checkout
-  session alongside the existing TAO funding flow.
+  session alongside the existing deposit funding flow.
 - `basilica fund list` now renders card payment history alongside
-  TAO deposits, with hyperlinked receipt and invoice artifacts in
+  deposits, with hyperlinked receipt and invoice artifacts in
   the Invoice column and status filtering on the listing.
 
 ### Changed
@@ -563,7 +629,7 @@ deliberately absent while the RL API is in staging beta.
 
 ### Added
 - Account balance management via `basilica balance` to inspect available and reserved compute credits
-- TAO deposit funding with per-user wallet addresses and automatic credit conversion after 12 confirmations
+- Deposit funding with per-user deposit addresses and automatic credit conversion after 12 confirmations
   - Full deposit history available through `basilica fund list`
 - GPU pricing calculator with `basilica price` showing real-time hourly rates across all GPU types
   - Adds affordability estimates based on your current balance to project run-time hours
@@ -572,7 +638,7 @@ deliberately absent while the RL API is in staging beta.
 
 - Account Balance Management - Check your available and reserved compute credits with the basilica balance command
 
-- TAO Deposit Funding - Fund your account by depositing TAO to a unique (per user) wallet, with automatic credit conversion after 12 confirmations and full deposit history tracking via `basilica fund list`
+- Deposit Funding - Fund your account through a unique (per user) deposit address, with automatic credit conversion after 12 confirmations and full deposit history tracking via `basilica fund list`
 
 - GPU Pricing Calculator - View real-time hourly rates for all GPU types with `basilica price`, including affordability calculations that show how many hours you can run based on your current balance.
 

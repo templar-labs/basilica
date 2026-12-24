@@ -9,7 +9,7 @@ secure-cloud permissions. They are skipped when the token lacks access.
 import os
 
 import pytest
-from basilica import BasilicaClient, GpuPriceQuery
+from tplr import TemplarClient, GpuPriceQuery
 
 
 pytestmark = pytest.mark.skipif(
@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def client():
     try:
-        return BasilicaClient()
+        return TemplarClient()
     except Exception as e:
         pytest.skip(f"No authentication available: {e}")
 

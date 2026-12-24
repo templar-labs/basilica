@@ -1,4 +1,4 @@
-"""Async client for Basilica sandboxes (8.5): the HTTP API of the sandbox stack
+"""Async client for Templar sandboxes (8.5): the HTTP API of the sandbox stack
 (templar-labs/tplr#272) plus the exec agent's WebSocket protocol, implementing the
 runner's ``SandboxProvider`` / ``Sandbox``.
 

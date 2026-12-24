@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 // Client methods live in `client.rs` (the crate convention: DTOs here, the
-// `impl BasilicaClient` beside the private get/post transport helpers).
+// `impl TemplarClient` beside the private get/post transport helpers).
 
 // ---------------------------------------------------------------------------
 // Cluster request DTOs

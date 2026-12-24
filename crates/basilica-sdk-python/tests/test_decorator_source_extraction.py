@@ -1,5 +1,5 @@
 """
-Tests for `@basilica.deployment` and `@basilica.distributed` source extraction.
+Tests for `@tplr.deployment` and `@tplr.distributed` source extraction.
 
 The decorators ship the wrapped function's source to a worker pod via a
 base64-encoded string. The extraction must include the module-level
@@ -17,16 +17,16 @@ from typing import Optional
 
 import pytest
 
-import basilica
-from basilica import ProviderFilter, WorldSize
+import tplr
+from tplr import ProviderFilter, WorldSize
 
 
 # =============================================================================
-# @basilica.distributed source extraction
+# @tplr.distributed source extraction
 # =============================================================================
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="test-dist-imports",
     image="ignored:latest",
     world_size=WorldSize(min=1, target=1, max=1),
@@ -41,7 +41,7 @@ def _train_with_module_imports() -> None:
     print(f"rank={local_rank} started={started}", flush=True)
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="test-dist-aliased",
     image="ignored:latest",
     world_size=WorldSize(min=1, target=1, max=1),
@@ -55,7 +55,7 @@ def _train_with_aliased_import() -> None:
     print(x)
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="test-dist-no-imports",
     image="ignored:latest",
     world_size=WorldSize(min=1, target=1, max=1),
@@ -68,7 +68,7 @@ def _train_no_module_imports() -> None:
     print("hello")
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="test-dist-unused-filter",
     image="ignored:latest",
     world_size=WorldSize(min=1, target=1, max=1),
@@ -88,7 +88,7 @@ def _train_uses_os_only() -> None:
 
 class TestDistributedSourceCapturesModuleImports:
     """
-    Pin contract: `@basilica.distributed`'s extracted source must include
+    Pin contract: `@tplr.distributed`'s extracted source must include
     the module-level `import` statements the function body relies on, so
     the wrapped script does not raise `NameError` on the worker pod.
     """
@@ -139,15 +139,15 @@ class TestDistributedSourceCapturesModuleImports:
         """
         The extracted source must NOT include module-level imports that
         the body never references. Specifically: a body that only uses
-        `os` should NOT carry `import basilica`, `import time`,
+        `os` should NOT carry `import tplr`, `import time`,
         `import pytest`, `from typing import Optional`, etc. on its
         head, because the worker container does not have those
         installed and the import would fail at module-eval time.
 
         Regression: pre-second-fix the decorator captured ALL
-        module-level imports (e.g. `import basilica`), which caused the
+        module-level imports (e.g. `import tplr`), which caused the
         worker pod to raise `ModuleNotFoundError: No module named
-        'basilica'` on the runtime path. See task D2 (basilica-backend
+        'tplr'` on the runtime path. See task D2 (basilica-backend
         #419 Stage 4 take-3) runtime trace.
         """
         source = _train_uses_os_only._extract_source()
@@ -158,8 +158,8 @@ class TestDistributedSourceCapturesModuleImports:
         )
         # These are imported at module level in this test file but the
         # function body does not reference them; they must be filtered.
-        assert "import basilica" not in head, (
-            f"Expected `import basilica` filtered out (unused by body); "
+        assert "import tplr" not in head, (
+            f"Expected `import tplr` filtered out (unused by body); "
             f"got:\n{head!r}"
         )
         assert "import pytest" not in head, (
@@ -173,11 +173,11 @@ class TestDistributedSourceCapturesModuleImports:
 
 
 # =============================================================================
-# @basilica.deployment source extraction (same code path, same bug)
+# @tplr.deployment source extraction (same code path, same bug)
 # =============================================================================
 
 
-@basilica.deployment(name="test-dep-imports", port=8000)
+@tplr.deployment(name="test-dep-imports", port=8000)
 def _serve_with_module_imports() -> None:
     """Fixture: references `os` from module-level scope."""
     port = int(os.environ.get("PORT", 8000))
@@ -186,8 +186,8 @@ def _serve_with_module_imports() -> None:
 
 class TestDeploymentSourceCapturesModuleImports:
     """
-    `@basilica.deployment` uses the same source-extraction shape as
-    `@basilica.distributed`. Same fix, same contract.
+    `@tplr.deployment` uses the same source-extraction shape as
+    `@tplr.distributed`. Same fix, same contract.
     """
 
     def test_extracted_source_contains_module_level_imports(self) -> None:

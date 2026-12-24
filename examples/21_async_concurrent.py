@@ -3,7 +3,7 @@
 Async Concurrent Deployments - Deploy 50 apps in parallel.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 21_async_concurrent.py
 """
 
@@ -12,7 +12,7 @@ import random
 import time
 import urllib.request
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 NUM_APPS = 50
 
@@ -35,7 +35,7 @@ def app():
     HTTPServer(("", 8000), H).serve_forever()
 
 
-async def deploy(client: BasilicaClient, id: int) -> dict:
+async def deploy(client: TemplarClient, id: int) -> dict:
     start = time.monotonic()
     try:
         d = await client.deploy_async(
@@ -57,7 +57,7 @@ async def deploy(client: BasilicaClient, id: int) -> dict:
 async def main():
     print(f"\nDeploying {NUM_APPS} apps in parallel...\n")
 
-    client = BasilicaClient()
+    client = TemplarClient()
     start = time.monotonic()
 
     results = await asyncio.gather(*[deploy(client, i) for i in range(1, NUM_APPS + 1)])

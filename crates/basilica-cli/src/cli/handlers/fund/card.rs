@@ -8,7 +8,7 @@ use basilica_sdk::error::ApiError;
 use basilica_sdk::types::{
     CardPurchaseResponse, CardPurchaseStatus, CardPurchaseSummary, CreateCardPurchaseRequest,
 };
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 use color_eyre::{eyre::eyre, Result as EyreResult};
 use console::style;
 use dialoguer::{theme::ColorfulTheme, Input};
@@ -33,7 +33,7 @@ const POLL_INTERVAL: Duration = Duration::from_secs(5);
 const POLL_TIMEOUT: Duration = Duration::from_secs(31 * 60);
 
 pub async fn handle_card_funding(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     amount_usd: Option<u32>,
     json: bool,
 ) -> EyreResult<(), CliError> {
@@ -76,13 +76,13 @@ pub async fn handle_card_funding(
             Ok(())
         }
         PollOutcome::Expired => Err(CliError::Internal(eyre!(
-            "Card purchase expired before payment completed. Run 'basilica fund' again to start a new purchase."
+            "Card purchase expired before payment completed. Run 'tplr fund' again to start a new purchase."
         ))),
         PollOutcome::Timeout => Err(CliError::Internal(eyre!(
-            "Timed out waiting for payment. If you completed the checkout, run 'basilica balance' to see the new balance."
+            "Timed out waiting for payment. If you completed the checkout, run 'tplr balance' to see the new balance."
         ))),
         PollOutcome::Cancelled => Err(CliError::Internal(eyre!(
-            "Cancelled. If you completed the payment, run 'basilica balance' to see the new balance."
+            "Cancelled. If you completed the payment, run 'tplr balance' to see the new balance."
         ))),
     }
 }
@@ -147,7 +147,7 @@ enum PollOutcome {
     Cancelled,
 }
 
-async fn wait_for_terminal_state(client: &BasilicaClient, purchase_id: &str) -> PollOutcome {
+async fn wait_for_terminal_state(client: &TemplarClient, purchase_id: &str) -> PollOutcome {
     let spinner = create_spinner("Waiting for payment...");
     let outcome = tokio::select! {
         _ = tokio::signal::ctrl_c() => PollOutcome::Cancelled,
@@ -162,7 +162,7 @@ async fn wait_for_terminal_state(client: &BasilicaClient, purchase_id: &str) -> 
     outcome
 }
 
-async fn poll_loop(client: &BasilicaClient, purchase_id: &str) -> PollOutcome {
+async fn poll_loop(client: &TemplarClient, purchase_id: &str) -> PollOutcome {
     let deadline = Instant::now() + POLL_TIMEOUT;
     loop {
         tokio::time::sleep(POLL_INTERVAL).await;
@@ -194,6 +194,6 @@ fn announce_success(summary: &CardPurchaseSummary) {
         "{} {} added — run {} to see your credit balance.",
         style("✓").green().bold(),
         style(format_cents(paid)).bold(),
-        style("'basilica balance'").yellow()
+        style("'tplr balance'").yellow()
     );
 }

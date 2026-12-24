@@ -18,45 +18,46 @@ const USAGE_STYLES: Styles = Styles::styled()
     .literal(AnsiColor::Green.on_default())
     .placeholder(AnsiColor::Green.on_default());
 
-/// Basilica CLI - Unified GPU rental and network management
+/// Templar CLI - Unified GPU rental and network management
 #[derive(Parser, Debug)]
 #[clap(styles = USAGE_STYLES)]
 #[command(
-    name = "basilica",
-    author = "Basilica Team",
+    name = "tplr",
+    bin_name = "tplr",
+    author = "Templar Team",
     version,
-    about = "Basilica CLI - Unified GPU rental and network management",
-    long_about = "Unified command-line interface for Basilica GPU compute marketplace.
+    about = "Templar CLI - Unified GPU rental and network management",
+    long_about = "Unified command-line interface for Templar GPU compute marketplace.
 
 QUICK START:
-  basilica login                    # Login and authentication
-  basilica up <spec>                # Start GPU rental with specification
-  basilica exec <uid> \"python train.py\"  # Run your code
-  basilica down <uid>               # Terminate specific rental
+  tplr login                    # Login and authentication
+  tplr up <spec>                # Start GPU rental with specification
+  tplr exec \"python train.py\" --target <uid>  # Run your code
+  tplr down <uid>               # Terminate specific rental
 
 GPU RENTAL:
-  basilica ls                       # List available GPUs with pricing
-  basilica ps                       # List active rentals
-  basilica status <uid>             # Check rental status
-  basilica logs <uid>               # Stream logs
-  basilica ssh <uid>                # SSH into instance
-  basilica cp <src> <dst>           # Copy files
+  tplr ls                       # List available GPUs with pricing
+  tplr ps                       # List active rentals
+  tplr status <uid>             # Check rental status
+  tplr logs <uid>               # Stream logs
+  tplr ssh <uid>                # SSH into instance
+  tplr cp <src> <dst>           # Copy files
 
 AUTHENTICATION:
-  basilica login                    # Log in to Basilica
-  basilica login --device-code      # Log in using device flow
-  basilica logout                   # Log out of Basilica
+  tplr login                    # Log in to Templar
+  tplr login --device-code      # Log in using device flow
+  tplr logout                   # Log out of Templar
 
 AUTH TOKEN MANAGEMENT:
-  basilica tokens create <name>     # Create API token
-  basilica tokens create <name> --inference  # Create signed inference key
-  basilica tokens list              # List API tokens
-  basilica tokens revoke <name>     # Revoke API token
+  tplr tokens create <name>     # Create API token
+  tplr tokens create <name> --inference      # Create signed inference key
+  tplr tokens list              # List API tokens
+  tplr tokens revoke <name>     # Revoke API token
 
 FUND MANAGEMENT:
-  basilica fund                     # Buy credits with a card (asks for the amount)
-  basilica fund --usd 25            # Buy $25 of credits with a card
-  basilica fund list --limit 100    # List card payments
+  tplr fund                     # Buy credits with a card (asks for the amount)
+  tplr fund --usd 25            # Buy $25 of credits with a card
+  tplr fund list --limit 100    # List card payments
 "
 )]
 pub struct Args {
@@ -353,7 +354,7 @@ impl Args {
                 handlers::deploy::handle_deploy(cmd, config).await?;
             }
 
-            // Distributed training (`basilica train ...`).
+            // Distributed training (`tplr train ...`).
             Commands::Train(cmd) => {
                 handlers::train::handle_train(*cmd.clone(), config).await?;
             }
@@ -474,9 +475,9 @@ fn login_reason(
             field: "authentication".into(),
             hint: match reason {
                 Some(reason) => format!(
-                    "{reason} On headless hosts use `basilica login --device-code`, or set BASILICA_API_TOKEN."
+                    "{reason} On headless hosts use `tplr login --device-code`, or set TPLR_API_TOKEN."
                 ),
-                None => "Not authenticated. Run `basilica login` (or `basilica login --device-code` on headless hosts), or set BASILICA_API_TOKEN.".into(),
+                None => "Not authenticated. Run `tplr login` (or `tplr login --device-code` on headless hosts), or set TPLR_API_TOKEN.".into(),
             },
         });
     }
@@ -558,5 +559,162 @@ mod tests {
             login_reason(err, false, Interactive),
             Err(CliError::InvalidProvider(_))
         ));
+    }
+
+    /// Split one help example into argv, honouring double and single quotes
+    /// and dropping a trailing `# comment` written outside quotes.
+    fn example_argv(line: &str) -> Vec<String> {
+        let mut argv = Vec::new();
+        let mut word = String::new();
+        let mut in_word = false;
+        let mut quote = None;
+        for c in line.chars() {
+            match quote {
+                Some(q) if c == q => quote = None,
+                Some(_) => word.push(c),
+                None if c == '"' || c == '\'' => {
+                    quote = Some(c);
+                    in_word = true;
+                }
+                None if c == '#' && !in_word => break,
+                None if c.is_whitespace() => {
+                    if in_word {
+                        argv.push(std::mem::take(&mut word));
+                        in_word = false;
+                    }
+                }
+                None => {
+                    word.push(c);
+                    in_word = true;
+                }
+            }
+        }
+        assert!(
+            quote.is_none(),
+            "unterminated quote in help example: {line}"
+        );
+        if in_word {
+            argv.push(word);
+        }
+        argv
+    }
+
+    /// Every `tplr ...` line in any command's help text.
+    fn help_examples(command: &clap::Command, out: &mut Vec<String>) {
+        let texts = [
+            command.get_about(),
+            command.get_long_about(),
+            command.get_before_help(),
+            command.get_before_long_help(),
+            command.get_after_help(),
+            command.get_after_long_help(),
+        ];
+        for text in texts.into_iter().flatten() {
+            for line in text.to_string().lines() {
+                let line = line.trim();
+                if line.starts_with("tplr ") {
+                    out.push(line.to_string());
+                }
+            }
+        }
+        for sub in command.get_subcommands() {
+            help_examples(sub, out);
+        }
+    }
+
+    #[test]
+    fn example_argv_handles_quotes_and_comments() {
+        assert_eq!(
+            example_argv(r#"tplr exec "python train.py" --target <uid>  # Run"#),
+            ["tplr", "exec", "python train.py", "--target", "<uid>"]
+        );
+    }
+
+    /// Every command's rendered long help, depth first.
+    fn all_long_help(command: &mut clap::Command, out: &mut Vec<(String, String)>) {
+        out.push((
+            command.get_name().to_string(),
+            command.render_long_help().to_string(),
+        ));
+        for sub in command.get_subcommands_mut() {
+            all_long_help(sub, out);
+        }
+    }
+
+    fn assert_examples_parse(source: &str, examples: &[String], minimum: usize) {
+        assert!(
+            examples.len() >= minimum,
+            "expected at least {minimum} examples in {source}, found {examples:?}"
+        );
+        assert!(
+            examples.iter().any(|line| line.starts_with("tplr exec ")),
+            "expected the exec example in {source}, found {examples:?}"
+        );
+        for line in examples {
+            if let Err(err) = Args::try_parse_from(example_argv(line)) {
+                panic!("{source} example `{line}` does not parse:\n{err}");
+            }
+        }
+    }
+
+    #[test]
+    fn help_examples_parse() {
+        use clap::CommandFactory;
+
+        let mut examples = Vec::new();
+        help_examples(&Args::command(), &mut examples);
+        // The top-level help lists 20 examples today.
+        assert_examples_parse("the help", &examples, 20);
+    }
+
+    /// The installer at tplr.ai/install.sh prints these examples as the
+    /// first commands a new user sees, so they must parse too: its
+    /// "Get started" list (`echo "  tplr ..."`) and the hints such as
+    /// `print_info "To update later, run: tplr upgrade"`.
+    #[test]
+    fn installer_examples_parse() {
+        let script = include_str!("../../../../scripts/web/install.sh");
+        let examples: Vec<String> = script
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                line.strip_prefix("echo \"")
+                    .or_else(|| line.strip_prefix("print_info \""))?
+                    .strip_suffix('"')
+            })
+            .map(|text| text.trim().replace("\\\"", "\""))
+            .filter_map(|text| {
+                if text.starts_with("tplr ") {
+                    Some(text)
+                } else {
+                    text.split_once(": tplr ")
+                        .map(|(_, rest)| format!("tplr {rest}"))
+                }
+            })
+            .collect();
+        // Five "Get started" lines and five upgrade or skills hints today.
+        assert_examples_parse("install.sh", &examples, 10);
+        for hint in ["tplr upgrade", "tplr skills install"] {
+            assert!(
+                examples.iter().any(|line| line == hint),
+                "expected `{hint}` in install.sh, found {examples:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn help_has_no_internal_design_references() {
+        use clap::CommandFactory;
+
+        let mut command = Args::command();
+        command.build();
+        let mut helps = Vec::new();
+        all_long_help(&mut command, &mut helps);
+        for (name, help) in helps {
+            assert!(
+                !help.contains("SDK arch"),
+                "`{name}` help cites an internal design document:\n{help}"
+            );
+        }
     }
 }

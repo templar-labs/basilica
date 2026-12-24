@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GRPO for a large MoE model (Qwen3-30B-A3B) through a Basilica BYOT session,
+"""GRPO for a large MoE model (Qwen3-30B-A3B) through a Templar BYOT session,
 with the trainer sharded across the GPUs of one box by FSDP2.
 
 The loop is the same as byot_grpo_minimal.py: sample through the session ->
@@ -11,7 +11,7 @@ weights as a sparse patch. What changes at 30B:
   GPUs (8x H100 80GB: ~61 GB each), and computes in bf16.
 - Loading. The model is built on the meta device (no memory) and every rank
   copies ONLY its own shard of each tensor out of the safetensors files.
-- One driver. Rank 0 talks to Basilica (sampling, publishing); the sampled
+- One driver. Rank 0 talks to Templar (sampling, publishing); the sampled
   batch is broadcast and every rank trains on its slice of the sequences.
 - Publishing. Weights are gathered to rank 0 one tensor at a time and cast to
   bf16 under the checkpoint's own names (~61 GB of host RAM on rank 0, plus
@@ -23,7 +23,7 @@ weights as a sparse patch. What changes at 30B:
   forward (on an empty batch when no token picked it), so every expert
   parameter always has a gradient, zero when unused.
 
-    pip install "basilica-sdk[publisher]>=0.36.1" "transformers>=4.51,<5" datasets
+    pip install "tplr-sdk[publisher]>=0.38.0" "transformers>=4.51,<5" datasets
     export BASILICA_STAGING_API_KEY=... BYOT_BUCKET=... BYOT_ENDPOINT=... \
            BYOT_ACCESS_KEY_ID=... BYOT_SECRET_ACCESS_KEY=...
     torchrun --nproc-per-node 8 byot_grpo_fsdp.py
@@ -144,7 +144,7 @@ GEN_TIMEOUT = float(os.environ.get("GPU_DAY_GEN_TIMEOUT", "0"))
 # How long a control-plane call that is safe to repeat (a status read, a sampling request, a publish
 # the platform never recorded) keeps retrying a transient failure before the run stops; see control().
 CONTROL_RETRY_S = float(os.environ.get("BYOT_CONTROL_RETRY_S", "1200"))
-# Rank 0 talks to Basilica while the other ranks wait in a broadcast, which the process group ends after
+# Rank 0 talks to Templar while the other ranks wait in a broadcast, which the process group ends after
 # GLOO_TIMEOUT_S (a stuck training collective must still be caught within it). So rank0() sends the other
 # ranks a heartbeat every RANK0_BEAT_S (no broadcast waits longer), and gives every rank-0 section a limit
 # above its own bound: past it the run stops cleanly on every rank instead of waiting.
@@ -230,7 +230,7 @@ if LOGPROB_CHUNK and MICRO != 1:
 #                           every GPU_DAY_AIME_EVERY steps (0: only those two), on the eval sessions.
 #   GPU_DAY_BASE_MATCH=1    step 0 publishes a pulse-base-v1 descriptor (under 1 KB) instead of the
 #                           61 GB anchor when the weights are exactly the policy's pinned base.
-#                           Needs an SDK with basilica._base_match and a session image with
+#                           Needs an SDK with tplr._base_match and a session image with
 #                           base-descriptor support; an older session refuses the descriptor.
 #                           0: the full anchor (the recorded run).
 NEUTRAL_SAMPLING = os.environ.get("GPU_DAY_NEUTRAL_SAMPLING", "1") == "1"
@@ -641,9 +641,9 @@ class _PublishTimes:
 
 PUBLISH_TIMES = _PublishTimes()
 # GPU_DAY_ENCODE_THREADS / GPU_DAY_ENCODE_WORKERS: map onto the SDK's publish encode settings
-# (BASILICA_PUBLISH_ENCODE_THREADS / _WORKERS) when set.
-for _ours, _sdk in (("GPU_DAY_ENCODE_THREADS", "BASILICA_PUBLISH_ENCODE_THREADS"),
-                    ("GPU_DAY_ENCODE_WORKERS", "BASILICA_PUBLISH_ENCODE_WORKERS")):
+# (TPLR_PUBLISH_ENCODE_THREADS / _WORKERS) when set.
+for _ours, _sdk in (("GPU_DAY_ENCODE_THREADS", "TPLR_PUBLISH_ENCODE_THREADS"),
+                    ("GPU_DAY_ENCODE_WORKERS", "TPLR_PUBLISH_ENCODE_WORKERS")):
     if os.environ.get(_ours):
         os.environ[_sdk] = os.environ[_ours]
 
@@ -668,7 +668,7 @@ def patch_old_sdk_upload():
     many parts, botocore retries the completion that already landed, and the
     publish fails with NoSuchUpload. Newer SDKs fix this (UPLOAD_PART_SIZE);
     for older ones, upload with 64 MiB parts and a 900 s read timeout."""
-    import basilica.publisher as pub
+    import tplr.publisher as pub
     if hasattr(pub, "UPLOAD_PART_SIZE"):
         return
     from boto3.s3.transfer import TransferConfig
@@ -1065,7 +1065,7 @@ def grad_norm(model):
 
 
 def trainer_only(model, opt, names, device):
-    """BYOT_TRAINER_ONLY=1: no Basilica at all. Full-length synthetic batches
+    """BYOT_TRAINER_ONLY=1: no Templar at all. Full-length synthetic batches
     (random tokens, the real batch shape) measure step time and peak GPU
     memory, then one bf16 gather measures what a publish would cost."""
     import resource
@@ -2144,7 +2144,7 @@ class ExternalSampler:
 def sdk_session_client(base_url, token, timeout=None):
     """The SDK's RlSessionClient pointed at an external daemon: the same request body and GenerateResult
     parsing as a session, the generate POST going to EXT_GENERATE_PATH instead of /v1/completions."""
-    from basilica.session import RlSessionClient
+    from tplr.session import RlSessionClient
 
     class ExternalSessionClient(RlSessionClient):
         def _post_json(self, path, body):
@@ -2611,7 +2611,7 @@ def shutdown(stop_event, pipe, cleanup, join_s=None):
 
 def run_steps(io, steps=None, pipeline=None):
     """The step loop, on every rank. Every branch depends only on the step number and the configuration, so
-    all ranks take the same ones; whatever talks to Basilica runs in io.rank0. io supplies the work:
+    all ranks take the same ones; whatever talks to Templar runs in io.rank0. io supplies the work:
       rank0(fn)                  run fn on rank 0 and share its result, or its failure, with every rank
       pipe, clock()              rank 0's GenPipeline (None without the pipeline, and on other ranks)
       ensure_active(rev)         rank 0: return once rev is Active
@@ -2775,7 +2775,7 @@ def create_policy_direct_fetch(rl, policy, bucket, ro, repo, commit, tokenizer_d
         params = {}
     if "direct_fetch" not in params:
         raise SystemExit(
-            "BYOT_DIRECT_FETCH=1 requires a basilica-sdk version whose rl.create_policy supports direct_fetch"
+            "BYOT_DIRECT_FETCH=1 requires a tplr-sdk version whose rl.create_policy supports direct_fetch"
         )
     return rl.create_policy(
         policy,
@@ -2921,8 +2921,8 @@ def main():
         f"{torch.cuda.memory_allocated(device) / 2**30:.1f} GiB on GPU 0; "
         f"task {TASK_NAME}{' (thinking)' if THINKING else ''}, max {MAX_TOKENS} tokens, lr {LR:g}, "
         f"{PROMPTS} prompts x {N} samples per step; {os.cpu_count()} CPUs, patch encode "
-        f"{os.environ.get('BASILICA_PUBLISH_ENCODE_THREADS', 'default')} threads x "
-        f"{os.environ.get('BASILICA_PUBLISH_ENCODE_WORKERS', 'default')} workers"
+        f"{os.environ.get('TPLR_PUBLISH_ENCODE_THREADS', 'default')} threads x "
+        f"{os.environ.get('TPLR_PUBLISH_ENCODE_WORKERS', 'default')} workers"
         f"{'; router replay' if ROUTER_REPLAY else ''}{'; fp32 router' if ROUTER_FP32 else ''}")
 
     longest = max(PROBE_LENGTHS, default=0) + PROBE_GEN + 64
@@ -2935,11 +2935,11 @@ def main():
         dist.destroy_process_group()
         return
 
-    # Everything that talks to Basilica lives on rank 0.
+    # Everything that talks to Templar lives on rank 0.
     if rank == 0:
         from transformers import AutoTokenizer
-        from basilica import BasilicaClient
-        from basilica.publisher import NonFiniteWeights, PolicyStorage
+        from tplr import TemplarClient
+        from tplr.publisher import NonFiniteWeights, PolicyStorage
         patch_old_sdk_upload()
 
         tok = AutoTokenizer.from_pretrained(snap)
@@ -2958,7 +2958,7 @@ def main():
         bucket = dict(bucket=os.environ["BYOT_BUCKET"], endpoint=os.environ["BYOT_ENDPOINT"],
                       access_key_id=os.environ["BYOT_ACCESS_KEY_ID"],
                       secret_access_key=os.environ["BYOT_SECRET_ACCESS_KEY"])
-        client = BasilicaClient(base_url=os.environ.get("BASILICA_API_URL", "https://api-staging.basilica.ai"),
+        client = TemplarClient(base_url=os.environ.get("BASILICA_API_URL", "https://api-staging.basilica.ai"),
                                 api_key=os.environ["BASILICA_STAGING_API_KEY"])
         rl = client.rl
         def record_batch(step, lag, mm, gnorm, batch):
@@ -2996,7 +2996,7 @@ def main():
             pass
         with open(os.path.join(os.path.dirname(METRICS), "metrics.key"), "w") as f:
             f.write(metrics_key() + "\n")
-    ctx = {"active": set()}  # rank 0's Basilica state: session info, publisher handle, open session
+    ctx = {"active": set()}  # rank 0's Templar state: session info, publisher handle, open session
     # Set first thing in the finally: session requests stop being sent and retried.
     stop_event = threading.Event()
     pipe = GenPipeline(stop_event) if PIPELINE and rank == 0 else None
@@ -3008,7 +3008,7 @@ def main():
 
     def rank0(fn, limit_s=WAIT_LIMIT_S):
         """Run fn on rank 0 and share its result (or its failure) with every
-        rank, so a Basilica error stops all ranks instead of hanging them. The
+        rank, so a Templar error stops all ranks instead of hanging them. The
         other ranks get a heartbeat while they wait, and a section past its
         limit stops every rank (rank0_call). The default limit is
         BYOT_RANK0_LIMIT_S plus the extension of BYOT_WAIT_ACTIVE_S over its
@@ -3075,12 +3075,12 @@ def main():
                 ctx["aime"] = aime_load()
             if BASE_MATCH:  # also before anything is created: older SDKs have no descriptor path
                 import importlib.util
-                if importlib.util.find_spec("basilica._base_match") is None:
-                    raise SystemExit("GPU_DAY_BASE_MATCH=1 requires a basilica-sdk version with "
-                                     "basilica._base_match support")
-                os.environ["BASILICA_RL_BASE_MATCH"] = "1"  # read by RlPolicyHandle
+                if importlib.util.find_spec("tplr._base_match") is None:
+                    raise SystemExit("GPU_DAY_BASE_MATCH=1 requires a tplr-sdk version with "
+                                     "tplr._base_match support")
+                os.environ["TPLR_RL_BASE_MATCH"] = "1"  # read by RlPolicyHandle
             if PIPELINE:  # the register hold hooks the SDK's private _register: check it now
-                from basilica.publisher import RlPolicyHandle
+                from tplr.publisher import RlPolicyHandle
                 if not callable(getattr(RlPolicyHandle, "_register", None)):
                     raise SystemExit("GPU_DAY_PIPELINE=1: this SDK's RlPolicyHandle has no _register to hold; "
                                      "run without the pipeline or with an SDK that has it")

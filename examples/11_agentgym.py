@@ -10,21 +10,21 @@ This example deploys:
   2. An AgentGym environment (webshop, alfworld, babyai, etc.)
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     export CHUTES_API_KEY="your-chutes-api-key"
     python3 11_agentgym.py
 """
 import os
 import sys
 
-from basilica import BasilicaClient, Deployment
+from tplr import TemplarClient, Deployment
 
 
-def deploy_llm_evaluator(client: BasilicaClient, llm_api_key: str) -> Deployment:
+def deploy_llm_evaluator(client: TemplarClient, llm_api_key: str) -> Deployment:
     """Deploy an LLM-powered evaluation service.
 
     Args:
-        client: Basilica client instance
+        client: Templar client instance
         llm_api_key: API key for LLM provider
 
     Returns:
@@ -48,7 +48,7 @@ def deploy_llm_evaluator(client: BasilicaClient, llm_api_key: str) -> Deployment
 
 
 def deploy_agentgym(
-    client: BasilicaClient,
+    client: TemplarClient,
     llm_api_key: str,
     env_name: str = "webshop",
 ) -> Deployment:
@@ -62,7 +62,7 @@ def deploy_agentgym(
       - sciworld: Scientific reasoning tasks
 
     Args:
-        client: Basilica client instance
+        client: Templar client instance
         llm_api_key: API key for LLM provider
         env_name: AgentGym environment name
 
@@ -96,7 +96,7 @@ def main():
         print("  export CHUTES_API_KEY=your-api-key")
         sys.exit(1)
 
-    client = BasilicaClient()
+    client = TemplarClient()
 
     evaluator = deploy_llm_evaluator(client, llm_api_key)
     agentgym = deploy_agentgym(client, llm_api_key, env_name="webshop")

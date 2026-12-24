@@ -2,21 +2,21 @@
 """
 Get Deployment by Name - Reconnect to a deployment by the name you chose.
 
-When you deploy, Basilica returns a stable UUID as the deployment's
+When you deploy, Templar returns a stable UUID as the deployment's
 `instance_name`. The deployment name you passed to `client.deploy(name=...)`
 is preserved separately as `friendly_name`. This example shows how to look
 a deployment back up by its name, so scripts can reconnect across restarts
-without copy-pasting UUIDs from `basilica deploy ls`.
+without copy-pasting UUIDs from `tplr deploy ls`.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 36_get_by_name.py
 """
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 DEPLOYMENT_NAME = "lookup-demo"
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # Step 1: Deploy with a name we'll remember.
 deployment = client.deploy(
@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b'Hello from Basilica!')
+        self.wfile.write(b'Hello from Templar!')
 
 HTTPServer(('', 8000), Handler).serve_forever()
 """,

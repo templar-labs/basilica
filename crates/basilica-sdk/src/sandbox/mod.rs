@@ -5,25 +5,26 @@
 //!
 //! - **Control plane (REST, `basilica-api`).** Create, inspect, list and
 //!   delete sandboxes, mint data-plane tokens and presign object-store
-//!   transfers. These are methods on [`BasilicaClient`](crate::BasilicaClient):
-//!   [`create_sandbox`](crate::BasilicaClient::create_sandbox),
-//!   [`get_sandbox`](crate::BasilicaClient::get_sandbox),
-//!   [`list_sandboxes`](crate::BasilicaClient::list_sandboxes),
-//!   [`delete_sandbox`](crate::BasilicaClient::delete_sandbox),
-//!   [`delete_sandboxes_by_job`](crate::BasilicaClient::delete_sandboxes_by_job),
-//!   [`create_sandbox_token`](crate::BasilicaClient::create_sandbox_token),
-//!   [`revoke_sandbox_tokens`](crate::BasilicaClient::revoke_sandbox_tokens) and
-//!   [`presign_sandbox_object`](crate::BasilicaClient::presign_sandbox_object).
+//!   transfers. These are methods on [`TemplarClient`](crate::TemplarClient):
+//!   [`create_sandbox`](crate::TemplarClient::create_sandbox),
+//!   [`get_sandbox`](crate::TemplarClient::get_sandbox),
+//!   [`list_sandboxes`](crate::TemplarClient::list_sandboxes),
+//!   [`delete_sandbox`](crate::TemplarClient::delete_sandbox),
+//!   [`delete_sandboxes_by_job`](crate::TemplarClient::delete_sandboxes_by_job),
+//!   [`create_sandbox_token`](crate::TemplarClient::create_sandbox_token),
+//!   [`revoke_sandbox_tokens`](crate::TemplarClient::revoke_sandbox_tokens) and
+//!   [`presign_sandbox_object`](crate::TemplarClient::presign_sandbox_object).
 //! - **Data plane (WebSocket, feature `sandbox`).** [`SandboxSession`] speaks
-//!   protocol `basilica.sandbox.v1` to `wss://<id>.<sandbox_domain>/v1/ws`:
-//!   streaming exec with stdin and signals, file operations, presigned
-//!   transfers, keepalive, and token renewal before expiry (in band, on the
-//!   open connection).
+//!   protocol v1 (`tplr.sandbox.v1`, originally `basilica.sandbox.v1`) to
+//!   `wss://<id>.<sandbox_domain>/v1/ws`: streaming exec with stdin and
+//!   signals, file operations, presigned transfers, keepalive, and token
+//!   renewal before expiry (in band, on the open connection).
 //!
 //! Security properties the session enforces:
 //!
 //! - The token travels only in `Sec-WebSocket-Protocol`
-//!   (`basilica.sandbox.v1, bearer.<token>`), never in a URL.
+//!   (`tplr.sandbox.v1, basilica.sandbox.v1, bearer.<token>`), never in a
+//!   URL.
 //! - Before any credential is sent, the host must be exactly
 //!   `<sandbox id>.<configured sandbox domain>`; a host from anywhere else
 //!   is refused ([`validate_sandbox_host`]).
@@ -56,11 +57,13 @@
 //!   `RUST_LOG` says, for example with
 //!   `EnvFilter::from_default_env().add_directive("tungstenite=off".parse()?)`.
 //!
-//! Protocol versioning: the session offers exactly `basilica.sandbox.v1` and
-//! refuses a server that selects anything else. Within v1, changes are
-//! additive only: clients ignore unknown fields and unknown event types, and
-//! map unknown error codes to `unknown`. A breaking change needs a new
-//! subprotocol (`basilica.sandbox.v2`), offered alongside v1 for a
+//! Protocol versioning: the session offers both names of v1,
+//! `tplr.sandbox.v1` then `basilica.sandbox.v1`, accepts a server that
+//! selects either (a server built before the Templar name selects the
+//! original one), and refuses a server that selects anything else. Within
+//! v1, changes are additive only: clients ignore unknown fields and unknown
+//! event types, and map unknown error codes to `unknown`. A breaking change
+//! needs a new subprotocol (`tplr.sandbox.v2`), offered alongside v1 for a
 //! deprecation window.
 
 mod host;
@@ -87,7 +90,7 @@ pub use basilica_protocol::sandbox::rest::{
 pub use basilica_protocol::sandbox::token::{TokenScope, EXPIRED_CONNECTION_GRACE_SECONDS};
 pub use basilica_protocol::sandbox::wire::{
     DirEntry, ExecOp, Exited, FileKind, FileStat, Signal, TransferDirection, TransferOp,
-    WireErrorCode, SUBPROTOCOL,
+    WireErrorCode, SUBPROTOCOL, SUBPROTOCOLS, TPLR_SUBPROTOCOL,
 };
 pub use basilica_protocol::sandbox::{SandboxNetwork, SandboxProfile};
 

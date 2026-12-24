@@ -3,12 +3,12 @@
 FastAPI deployment - Production-ready web API.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 03_fastapi.py
 """
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 deployment = client.deploy(
     name="api",

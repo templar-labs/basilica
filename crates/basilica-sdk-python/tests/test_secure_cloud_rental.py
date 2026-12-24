@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 STATUS = json.loads(
     (Path(__file__).parent / "fixtures" / "secure_cloud_rental_status.json").read_text()
@@ -109,7 +109,7 @@ def api(request):
     server.start()
     try:
         url = f"http://127.0.0.1:{port.get(timeout=30)}"
-        yield BasilicaClient(base_url=url, api_key="test-token"), seen
+        yield TemplarClient(base_url=url, api_key="test-token"), seen
     finally:
         server.terminate()
         server.join()

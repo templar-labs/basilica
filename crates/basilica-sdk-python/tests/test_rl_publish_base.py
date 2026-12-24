@@ -12,8 +12,8 @@ pytest.importorskip("xxhash")
 pytest.importorskip("zstandard")
 safetensors_torch = pytest.importorskip("safetensors.torch")
 
-from basilica import _base_match  # noqa: E402
-from basilica.publisher import (  # noqa: E402
+from tplr import _base_match  # noqa: E402
+from tplr.publisher import (  # noqa: E402
     PolicyStorage,
     PublishError,
     RevisionRejected,
@@ -135,7 +135,7 @@ def test_base_not_in_the_local_cache_publishes_the_full_anchor(monkeypatch):
 
 
 def test_base_match_is_off_by_default(monkeypatch, tmp_path):
-    monkeypatch.delenv("BASILICA_RL_BASE_MATCH", raising=False)
+    monkeypatch.delenv("TPLR_RL_BASE_MATCH", raising=False)
     h = _handle(monkeypatch, _shards(tmp_path, _state()), base_match=None)
     h.publish(_state().items(), revision="step-0000")
     assert _artifact(h, h._test_core.revisions[0]).endswith("/anchor.safetensors")
@@ -143,7 +143,7 @@ def test_base_match_is_off_by_default(monkeypatch, tmp_path):
 
 
 def test_env_turns_base_match_on(monkeypatch, tmp_path):
-    monkeypatch.setenv("BASILICA_RL_BASE_MATCH", "1")
+    monkeypatch.setenv("TPLR_RL_BASE_MATCH", "1")
     h = _handle(monkeypatch, _shards(tmp_path, _state()), base_match=None)
     h.publish(_state().items(), revision="step-0000")
     assert _artifact(h, h._test_core.revisions[0]).endswith("/anchor.base.json")

@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from basilica import session as session_mod
-from basilica.session import (
+from tplr import session as session_mod
+from tplr.session import (
     GenerateResult,
     RlSessionClient,
     ScoreResult,

@@ -3,7 +3,7 @@
 use crate::error::CliError;
 use crate::output::{print_info, print_success};
 use crate::progress::{complete_spinner_and_clear, create_spinner};
-use basilica_sdk::BasilicaClient;
+use basilica_sdk::TemplarClient;
 
 /// Handle the enroll-metadata subcommand.
 ///
@@ -11,7 +11,7 @@ use basilica_sdk::BasilicaClient;
 /// With --enable: enable metadata enrollment.
 /// With --disable: disable metadata enrollment.
 pub async fn handle_enroll_metadata(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     resolved: &super::helpers::ResolvedDeployment,
     enable: bool,
     disable: bool,
@@ -44,7 +44,7 @@ pub async fn handle_enroll_metadata(
             display
         ));
         println!("  Anyone can now check what this deployment runs with:");
-        println!("  basilica deploy metadata {}", resolved.instance_name);
+        println!("  tplr deploy metadata {}", resolved.instance_name);
     } else {
         print_success(&format!(
             "Public metadata enrollment disabled for '{}'",
@@ -56,7 +56,7 @@ pub async fn handle_enroll_metadata(
 
 /// Display current enrollment status.
 async fn show_enrollment_status(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     resolved: &super::helpers::ResolvedDeployment,
 ) -> Result<(), CliError> {
     let spinner = create_spinner(&format!(
@@ -165,14 +165,14 @@ mod tests {
     use crate::error::CliError;
     use crate::output::{render_error, RenderMode};
     use basilica_sdk::error::ApiError;
-    use basilica_sdk::{BasilicaClient, ClientBuilder};
+    use basilica_sdk::{ClientBuilder, TemplarClient};
     use serde_json::json;
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     const CONFLICT_MESSAGE: &str = "deployment is being deleted; retry after the delete finishes";
 
-    fn client_for(server: &MockServer) -> BasilicaClient {
+    fn client_for(server: &MockServer) -> TemplarClient {
         ClientBuilder::default()
             .base_url(server.uri())
             .with_tokens("test-token", "refresh-token")

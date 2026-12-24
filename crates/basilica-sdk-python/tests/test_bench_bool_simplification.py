@@ -39,7 +39,7 @@ These tests:
 2. POST-FIX: pass.
 
 Stubbing pattern mirrors ``test_deploy_distributed_managed.py``: bypass
-``BasilicaClient.__init__`` and stub the PyO3 binding so no auth /
+``TemplarClient.__init__`` and stub the PyO3 binding so no auth /
 network calls fire.
 """
 
@@ -49,8 +49,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from basilica import (
-    BasilicaClient,
+from tplr import (
+    TemplarClient,
     BenchResult,
     DistributedTraining,
     WorldSize,
@@ -65,12 +65,12 @@ from basilica import (
 def _make_client_with_stub(
     name: str = "dlc-bench-bool-test",
     namespace: str = "u-test",
-) -> BasilicaClient:
-    """Build a BasilicaClient whose PyO3 binding is fully stubbed.
+) -> TemplarClient:
+    """Build a TemplarClient whose PyO3 binding is fully stubbed.
 
-    Bypasses ``BasilicaClient.__init__`` to avoid the auth bootstrap.
+    Bypasses ``TemplarClient.__init__`` to avoid the auth bootstrap.
     """
-    client = BasilicaClient.__new__(BasilicaClient)
+    client = TemplarClient.__new__(TemplarClient)
     inner = MagicMock()
 
     create_response = MagicMock()
@@ -246,14 +246,14 @@ class TestBenchBoolAcceptance:
 
 
 # =============================================================================
-# B. ``@basilica.distributed`` decorator accepts bench=bool.
+# B. ``@tplr.distributed`` decorator accepts bench=bool.
 # =============================================================================
 
 
 class TestDecoratorAcceptsBenchBool:
     def test_decorator_factory_accepts_bench_true(self) -> None:
-        """``@basilica.distributed(bench=True)`` is constructible without raising."""
-        from basilica import distributed
+        """``@tplr.distributed(bench=True)`` is constructible without raising."""
+        from tplr import distributed
         decorator = distributed(
             name="dlc-decorator-bench-test",
             world_size=WorldSize(min=2, target=2, max=2),
@@ -264,7 +264,7 @@ class TestDecoratorAcceptsBenchBool:
         assert callable(decorator)
 
     def test_decorator_factory_accepts_bench_false(self) -> None:
-        from basilica import distributed
+        from tplr import distributed
         decorator = distributed(
             name="dlc-decorator-bench-test",
             world_size=WorldSize(min=2, target=2, max=2),
@@ -283,13 +283,13 @@ class TestBenchStrRemoved:
     DeprecationWarning. Migration path: ``bench=True`` / ``bench=False``."""
 
     def test_bench_on_start_str_raises_validation_error(self) -> None:
-        from basilica.exceptions import ValidationError
+        from tplr.exceptions import ValidationError
         client = _make_client_with_stub()
         with pytest.raises(ValidationError, match=r"bench must be bool"):
             client._deploy_distributed_impl(bench="on-start", **_deploy_kwargs())
 
     def test_bench_off_str_raises_validation_error(self) -> None:
-        from basilica.exceptions import ValidationError
+        from tplr.exceptions import ValidationError
         client = _make_client_with_stub()
         with pytest.raises(ValidationError, match=r"bench must be bool"):
             client._deploy_distributed_impl(bench="off", **_deploy_kwargs())
@@ -462,9 +462,9 @@ class TestRemovedBenchAccessors:
         )
 
     def test_basilica_does_not_re_export_BenchStatus(self) -> None:
-        import basilica
-        assert not hasattr(basilica, "BenchStatus"), (
-            "BenchStatus must not be re-exported from basilica in 0.30.0 "
+        import tplr
+        assert not hasattr(tplr, "BenchStatus"), (
+            "BenchStatus must not be re-exported from tplr in 0.30.0 "
             "(SDK-S7); use BenchResult plus the dict from "
             "training.bench_diagnostics."
         )

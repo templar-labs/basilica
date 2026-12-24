@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>BASILICA – Install</title>
+  <title>Templar – Install</title>
   <style>
     :root {
       --accent: #ff3b30;
@@ -88,13 +88,13 @@
 <body>
   <main>
     <section class="stack" aria-label="Install">
-      <img class="logo" alt="BASILICA logo"
+      <img class="logo" alt="Templar logo"
            src="https://www.synapz.org/assets/basilica/basilica_logo200x200.png" />
 
       <!-- This DIV is centered on the screen -->
       <div class="cmd" id="cmdCard">
         <div class="code" id="codeText">
-          <span class="prompt">$</span>curl <span class="accent">-sSL</span> https://basilica.ai/install.sh <span class="accent">|</span> <span class="accent">bash</span>
+          <span class="prompt">$</span>curl <span class="accent">-sSL</span> https://tplr.ai/install.sh <span class="accent">|</span> <span class="accent">bash</span>
         </div>
         <button class="copy" id="copyBtn" aria-label="Copy install command">COPY</button>
       </div>
@@ -104,7 +104,7 @@
   <script>
     (function () {
       const btn = document.getElementById('copyBtn');
-      const text = "curl -sSL https://basilica.ai/install.sh | bash";
+      const text = "curl -sSL https://tplr.ai/install.sh | bash";
       let timer;
 
       btn.addEventListener('click', async () => {

@@ -1,16 +1,16 @@
-# Basilica SDK Examples
+# Templar SDK Examples
 
-Production-ready examples demonstrating deployment patterns on Basilica.
+Production-ready examples demonstrating deployment patterns on Templar.
 
 ## Prerequisites
 
 ```bash
 # 1. Get an API token
-basilica tokens create my-token
-export BASILICA_API_TOKEN="basilica_..."
+tplr tokens create my-token
+export TPLR_API_TOKEN="basilica_..."
 
 # 2. Install Python SDK
-pip install basilica-sdk
+pip install tplr-sdk
 ```
 
 ## Core Examples (01-04)
@@ -26,7 +26,7 @@ Simple, self-contained examples using `client.deploy()`:
 
 ## Decorator Examples (05)
 
-Using `@basilica.deployment` decorator:
+Using `@tplr.deployment` decorator:
 
 | Example | Description | Run |
 |---------|-------------|-----|
@@ -37,22 +37,22 @@ Using `@basilica.deployment` decorator:
 
 ## Distributed Training Examples (20-22)
 
-Multi-rank PyTorch with NCCL collectives via `@basilica.distributed`. The
+Multi-rank PyTorch with NCCL collectives via `@tplr.distributed`. The
 decorator wraps the per-rank entrypoint; calling it returns a
 `DistributedTraining` context manager. For BYO launchers (torchrun /
 mpirun / accelerate), pass `command=[...]` and the same
-`basilica.distributed` symbol becomes a factory that returns the
+`tplr.distributed` symbol becomes a factory that returns the
 `DistributedTraining` directly.
 
 | Example | Description | Run |
 |---------|-------------|-----|
-| `20_distributed_diloco.py` | DiLoCo training with `@basilica.distributed` + `bench=True` | `python3 20_distributed_diloco.py` |
+| `20_distributed_diloco.py` | DiLoCo training with `@tplr.distributed` + `bench=True` | `python3 20_distributed_diloco.py` |
 | `21_distributed_torchrun.py` | BYO `command=[torchrun ...]` factory + mid-run `scale()` | `python3 21_distributed_torchrun.py` |
 | `22_distributed_with_bench.py` | Bench-result inspection + JSON dump for offline aggregation | `python3 22_distributed_with_bench.py` |
 
 ## RL: Bring Your Own Trainer (byot/)
 
-Your trainer, Basilica's vLLM rollout fleet: publish anchors and sparse
+Your trainer, Templar's vLLM rollout fleet: publish anchors and sparse
 patches to your own bucket, sample in the training dialect (token ids and
 sampler logprobs) and train with GRPO. Staging only during the beta. See
 [`byot/README.md`](byot/README.md), [`byot/BETA-TESTERS.md`](byot/BETA-TESTERS.md)
@@ -109,8 +109,8 @@ Models over 100B parameters (like Kimi-K2, DeepSeek-V3) require:
 
 For extremely large models, consider using **GPU Rentals** (SSH access) instead:
 ```bash
-basilica up h200 --gpu-count 8
-basilica ssh <rental-id>
+tplr up h200 --gpu-count 8
+tplr ssh <rental-id>
 # Then run vLLM directly on the instance
 ```
 
@@ -150,9 +150,9 @@ See `10_custom_docker/` for complete example.
 
 ### Basic Deploy
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 deployment = client.deploy(
     name="hello",
     source="app.py",
@@ -163,9 +163,9 @@ print(deployment.url)
 
 ### Decorator Deploy
 ```python
-import basilica
+import tplr
 
-@basilica.deployment(name="api", port=8000, pip_packages=["fastapi", "uvicorn"])
+@tplr.deployment(name="api", port=8000, pip_packages=["fastapi", "uvicorn"])
 def serve():
     from fastapi import FastAPI
     import uvicorn
@@ -181,18 +181,18 @@ print(deployment.url)
 
 ### With Volume
 ```python
-import basilica
+import tplr
 
-cache = basilica.Volume.from_name("my-cache", create_if_missing=True)
+cache = tplr.Volume.from_name("my-cache", create_if_missing=True)
 
-@basilica.deployment(name="app", volumes={"/cache": cache})
+@tplr.deployment(name="app", volumes={"/cache": cache})
 def serve():
     ...
 ```
 
 ### GPU Deployment
 ```python
-@basilica.deployment(
+@tplr.deployment(
     name="pytorch",
     image="pytorch/pytorch:2.1.0-cuda12.1-cudnn8-runtime",
     gpu="NVIDIA-RTX-A4000",
@@ -241,7 +241,7 @@ See `16_progress_callback.py` for a complete example.
 
 ## Container Requirements
 
-Basilica runs containers as non-root (UID 1000). When building custom images:
+Templar runs containers as non-root (UID 1000). When building custom images:
 ```dockerfile
 RUN useradd -m -u 1000 appuser
 USER appuser

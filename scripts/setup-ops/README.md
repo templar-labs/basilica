@@ -1,6 +1,6 @@
 # Remote Server Setup Scripts
 
-Scripts for setting up remote servers for Basilica development and testing.
+Scripts for setting up remote servers for Templar development and testing.
 
 ## Usage
 

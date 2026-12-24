@@ -518,7 +518,8 @@ struct ProcessUtils;
 impl ProcessUtils {
     /// Check if verifier process is currently running
     fn check_verifier_process() -> Result<Option<(u32, u64, f32)>> {
-        let mut system = System::new_all();
+        let mut system = System::new_all()
+            .map_err(|e| anyhow::anyhow!("process information is unavailable: {e}"))?;
         system.refresh_all();
 
         for (pid, process) in system.processes() {
@@ -542,7 +543,8 @@ impl ProcessUtils {
 
     /// Find all running verifier processes
     fn find_verifier_processes() -> Result<Vec<u32>> {
-        let mut system = System::new_all();
+        let mut system = System::new_all()
+            .map_err(|e| anyhow::anyhow!("process information is unavailable: {e}"))?;
         system.refresh_all();
 
         let mut processes = Vec::new();
@@ -630,7 +632,8 @@ impl ProcessUtils {
 
     /// Check if process is still running
     fn is_process_running(pid: u32) -> Result<bool> {
-        let mut system = System::new();
+        let mut system = System::new()
+            .map_err(|e| anyhow::anyhow!("process information is unavailable: {e}"))?;
         let pid_obj = Pid::from_u32(pid);
         system.refresh_processes(ProcessesToUpdate::Some(&[pid_obj]), true);
 

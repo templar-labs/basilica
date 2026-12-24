@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-24
+
+### Changed
+
+- **Sandbox sessions offer `tplr.sandbox.v1` and `basilica.sandbox.v1`**
+  (through basilica-sdk) and accept either. New constants
+  `tplr.sandbox.TPLR_SUBPROTOCOL` and `SUBPROTOCOLS`; `SUBPROTOCOL` keeps its
+  value.
+- **The SDK is now `tplr-sdk`, imported as `tplr`.** The Python SDK is published on PyPI as
+  [`tplr-sdk`](https://pypi.org/project/tplr-sdk/) and its import package is `tplr`
+  (`pip install tplr-sdk`, `import tplr`, `from tplr import TemplarClient`, `@tplr.deployment`,
+  `@tplr.distributed`, `from tplr.publisher import PolicyStorage`, `python -m tplr.rl_watch`). The
+  public API is otherwise unchanged apart from the renames below. Project metadata now points at
+  https://tplr.ai and https://docs.tplr.ai.
+- **`BasilicaClient` is now `TemplarClient` and `BasilicaError` is now `TemplarError`.** The old
+  names stay importable from `tplr`, `tplr.exceptions`, `tplr._basilica` and the `basilica` alias,
+  and are the same objects (`tplr.BasilicaClient is tplr.TemplarClient`), so `isinstance` checks,
+  `except BasilicaError` and subclasses keep working. Using an old name emits
+  `tplr.BasilicaNameDeprecationWarning` (a `DeprecationWarning`). The Rust crate `basilica-sdk` has
+  the same rename: `basilica_sdk::TemplarClient`, with `BasilicaClient` as a `#[deprecated]` type
+  alias.
+- **Environment variables are `TPLR_*`.** Everything the SDK reads from the environment has a
+  `TPLR_` name: `TPLR_API_TOKEN`, `TPLR_API_URL`, `TPLR_SANDBOX_DOMAIN`, `TPLR_RETRY_BUDGET_S`, the
+  `TPLR_UPLOAD_*` / `TPLR_PUBLISH_*` publisher knobs, `TPLR_RL_BASE_MATCH`, `TPLR_PULSE_EXPCTX_*`.
+  The `BASILICA_*` name is still read when the `TPLR_*` one is unset or empty; when both are set,
+  `TPLR_*` wins. Distributed-training pods get `TPLR_RDZV_ENDPOINT`, `TPLR_RDZV_ID`,
+  `TPLR_WORLD_MIN/TARGET/MAX`, `TPLR_GPUS_PER_POD`, `TPLR_POD_NAME` and `TPLR_PROVIDER/REGION/GPU_MODEL`
+  in addition to the unchanged `BASILICA_*` names; the source-shipping launcher the SDK generates
+  reads `${TPLR_X:-$BASILICA_X}`, so it works on platforms that set either.
+- **Existing code keeps working.** `tplr-sdk` also ships the old `basilica` import name as an alias:
+  `import basilica` returns the `tplr` package itself and `basilica.<submodule>` resolves to the same
+  module object as `tplr.<submodule>`, so `from basilica.exceptions import DeploymentTimeout`,
+  `isinstance` checks, `except` clauses, monkeypatching and `python -m basilica.rl_watch` behave as
+  before. Importing `basilica` emits a `DeprecationWarning` (category
+  `tplr.BasilicaImportDeprecationWarning`); Python shows it by default only for imports in `__main__`.
+  Silence it with
+  `warnings.filterwarnings("ignore", category=DeprecationWarning, message=".*'basilica' import name")`.
+- **`basilica-sdk` becomes a transition package.** `basilica-sdk` keeps being released at the same
+  versions as a package with no code that depends on `tplr-sdk==<same version>` (its `publisher` extra
+  maps to `tplr-sdk[publisher]`), so `pip install basilica-sdk` and existing pins keep working.
+- **Migration:** replace `basilica-sdk` with `tplr-sdk` in requirements and `basilica` with `tplr` in
+  imports. To upgrade an environment with `basilica-sdk` 0.36 or older, run
+  `pip install -U basilica-sdk` or `pip uninstall basilica-sdk && pip install tplr-sdk`; while an old
+  `basilica-sdk` is still installed next to `tplr-sdk`, `import basilica` keeps loading the old copy.
+  `importlib.metadata.version("basilica-sdk")` now reports the transition package; use
+  `version("tplr-sdk")` or `tplr.__version__`.
+
 ## [0.37.0] - 2026-12-21
 
 Built on `basilica-sdk` 0.37.0.
@@ -14,17 +61,17 @@ Built on `basilica-sdk` 0.37.0.
 ### Breaking
 
 - **A refused login raises `PermissionError`.** When the login server refuses
-  to renew a `basilica login` session, for example because the email is not
+  to renew a `tplr login` session, for example because the email is not
   verified, or the session has expired, calls raise `PermissionError` with the
   server's reason; they used to raise `RuntimeError`. If the renewal fails
   because the login server is unreachable or busy, the error is still
-  `RuntimeError`. Failing to reach the Basilica API is still
+  `RuntimeError`. Failing to reach the Templar API is still
   `ConnectionError`. Sandbox calls use their own exceptions: a refused login
-  is `basilica.exceptions.AuthenticationError` there.
+  is `tplr.exceptions.AuthenticationError` there.
 
 ### Changed
 
-- **No TAO funding.** basilica-sdk 0.37.0 removes its TAO deposit calls and its
+- **No crypto funding.** basilica-sdk 0.37.0 removes its crypto deposit calls and its
   validator-named items. The Python SDK never exposed them, so no Python call
   changes: fund with `create_card_purchase`. `HealthCheckResponse`'s
   `healthy_validators` and `total_validators` stay, deprecated and
@@ -47,10 +94,10 @@ Built on `basilica-sdk` 0.37.0.
 - **Card funding.** `client.create_card_purchase(amount_usd)` returns a
   `checkout_url` to pay at; `client.get_card_purchase(id)` and
   `client.list_card_purchases()` report its status. Each has an `_async`
-  version. TAO deposits are no longer accepted: do not send TAO to a Basilica deposit
-  address; it will not be credited automatically. TAO deposit history is no
+  version. Crypto deposits are no longer accepted: do not send funds to an old deposit
+  address; they will not be credited automatically. Deposit history is no
   longer available through the API, CLI or SDK. Balances are unchanged. To ask
-  for a copy of your history, email contact@tplr.ai from the email address on
+  for a copy of your history, email support@tplr.ai from the email address on
   your Basilica account.
 - **Managed Relay policies (#2550).** `client.rl.create_policy(..., storage_mode="managed")`
   registers a BYOT policy against platform-managed prefix-isolated storage without

@@ -4,7 +4,7 @@ use super::helpers::display_name;
 use crate::cli::commands::ShareTokenAction;
 use crate::error::{CliError, DeployError};
 use crate::progress::{complete_spinner_and_clear, create_spinner};
-use basilica_sdk::{types::DeploymentSummary, ApiError, BasilicaClient};
+use basilica_sdk::{types::DeploymentSummary, ApiError, TemplarClient};
 use color_eyre::eyre::eyre;
 use console::style;
 
@@ -38,7 +38,7 @@ fn map_share_token_error(e: ApiError, name: &str) -> CliError {
 }
 
 pub async fn handle_share_token(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     action: ShareTokenAction,
 ) -> Result<(), CliError> {
     match action {
@@ -48,7 +48,7 @@ pub async fn handle_share_token(
     }
 }
 
-async fn handle_regenerate(client: &BasilicaClient, name: Option<String>) -> Result<(), CliError> {
+async fn handle_regenerate(client: &TemplarClient, name: Option<String>) -> Result<(), CliError> {
     let target = resolve_private_deployment_name(client, name).await?;
 
     let spinner = create_spinner(&format!(
@@ -85,10 +85,7 @@ async fn handle_regenerate(client: &BasilicaClient, name: Option<String>) -> Res
     Ok(())
 }
 
-async fn handle_token_status(
-    client: &BasilicaClient,
-    name: Option<String>,
-) -> Result<(), CliError> {
+async fn handle_token_status(client: &TemplarClient, name: Option<String>) -> Result<(), CliError> {
     let target = resolve_private_deployment_name(client, name).await?;
 
     let spinner = create_spinner(&format!(
@@ -125,7 +122,7 @@ async fn handle_token_status(
 }
 
 async fn handle_revoke(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     name: Option<String>,
     skip_confirmation: bool,
 ) -> Result<(), CliError> {
@@ -173,7 +170,7 @@ async fn handle_revoke(
 /// plus a display label, restricted to private deployments. If `name` is `None`
 /// the user picks from a list rendered by friendly name.
 async fn resolve_private_deployment_name(
-    client: &BasilicaClient,
+    client: &TemplarClient,
     name: Option<String>,
 ) -> Result<ResolvedShareTarget, CliError> {
     let spinner = create_spinner("Fetching deployments...");

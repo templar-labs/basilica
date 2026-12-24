@@ -23,8 +23,8 @@ from _fake_s3 import (  # noqa: E402
     unreachable,
 )
 
-from basilica import publisher  # noqa: E402
-from basilica.publisher import PolicyStorage, RlPolicyHandle  # noqa: E402
+from tplr import publisher  # noqa: E402
+from tplr.publisher import PolicyStorage, RlPolicyHandle  # noqa: E402
 
 PART = 8
 KEY = "policies/uid-1/anchor-0/anchor.safetensors"
@@ -59,7 +59,7 @@ def clock(monkeypatch):
     # the old code sleeps through publisher.time (the time module)
     monkeypatch.setattr(publisher.time, "sleep", c.sleep)
     try:
-        mp = importlib.import_module("basilica._multipart")
+        mp = importlib.import_module("tplr._multipart")
     except ImportError:  # the code before BX2
         mp = None
     if mp is not None:
@@ -70,8 +70,8 @@ def clock(monkeypatch):
 @pytest.fixture()
 def small_parts(monkeypatch, clock):
     monkeypatch.setattr(publisher, "UPLOAD_PART_SIZE", PART)
-    monkeypatch.setenv("BASILICA_UPLOAD_CONCURRENCY", "1")
-    for env in ("BASILICA_UPLOAD_RESTARTS", "BASILICA_UPLOAD_STALL_S", "BASILICA_UPLOAD_CONTENT_MD5"):
+    monkeypatch.setenv("TPLR_UPLOAD_CONCURRENCY", "1")
+    for env in ("TPLR_UPLOAD_RESTARTS", "TPLR_UPLOAD_STALL_S", "BASILICA_UPLOAD_CONTENT_MD5"):
         monkeypatch.delenv(env, raising=False)
     return clock
 
@@ -108,7 +108,7 @@ def test_outage_resumes_the_same_upload_and_never_resends_a_part(tmp_path, small
 
 
 def test_failed_round_waits_for_parts_in_flight(tmp_path, small_parts, monkeypatch):
-    monkeypatch.setenv("BASILICA_UPLOAD_CONCURRENCY", "2")
+    monkeypatch.setenv("TPLR_UPLOAD_CONCURRENCY", "2")
     store = FakeStore()
     failed = threading.Event()
 
@@ -141,13 +141,13 @@ def test_fast_failing_outage_does_not_give_up_inside_the_stall_window(tmp_path, 
     assert store.body(KEY) == DATA
     assert store.count("create_multipart_upload") == 1
     assert [store.sends()[n] for n in (1, 2)] == [1, 1]
-    # well over BASILICA_UPLOAD_RESTARTS (3) rounds failed, each wait at most a minute
+    # well over TPLR_UPLOAD_RESTARTS (3) rounds failed, each wait at most a minute
     assert len(small_parts.slept) > 3 and max(small_parts.slept) <= 60
 
 
 def test_give_up_after_the_stall_aborts_later_through_the_cleanup_debt(tmp_path, small_parts, monkeypatch):
-    monkeypatch.setenv("BASILICA_UPLOAD_STALL_S", "100")
-    monkeypatch.setenv("BASILICA_UPLOAD_RESTARTS", "1")
+    monkeypatch.setenv("TPLR_UPLOAD_STALL_S", "100")
+    monkeypatch.setenv("TPLR_UPLOAD_RESTARTS", "1")
     store = FakeStore()
 
     def long_outage(s):
@@ -164,8 +164,8 @@ def test_give_up_after_the_stall_aborts_later_through_the_cleanup_debt(tmp_path,
 
 
 def test_count_only_when_the_stall_window_is_zero(tmp_path, small_parts, monkeypatch):
-    monkeypatch.setenv("BASILICA_UPLOAD_STALL_S", "0")
-    monkeypatch.setenv("BASILICA_UPLOAD_RESTARTS", "2")
+    monkeypatch.setenv("TPLR_UPLOAD_STALL_S", "0")
+    monkeypatch.setenv("TPLR_UPLOAD_RESTARTS", "2")
     store = FakeStore()
     store.fault("upload_part", unreachable(), part=1, times=99)
     with pytest.raises(Exception, match="Could not connect"):
@@ -234,7 +234,7 @@ def test_part_size_grows_past_the_part_limit(tmp_path, small_parts, monkeypatch)
     _handle(store)._upload(KEY, _file(tmp_path))  # 37 bytes in at most 4 parts: 10 bytes each
     assert store.body(KEY) == DATA
     assert max(store.sends()) == 4
-    mp = importlib.import_module("basilica._multipart")
+    mp = importlib.import_module("tplr._multipart")
     mib = 2**20
     assert mp.part_size_for(61 * 10**9, 64 * mib) == 64 * mib
     assert mp.part_size_for(10_001 * 64 * mib, 64 * mib) == 65 * mib
@@ -257,7 +257,7 @@ def test_parts_carry_content_md5_unless_turned_off(tmp_path, small_parts, monkey
 
 
 def test_concurrency_knob_sets_the_parts_in_flight(tmp_path, small_parts, monkeypatch):
-    monkeypatch.setenv("BASILICA_UPLOAD_CONCURRENCY", "3")
+    monkeypatch.setenv("TPLR_UPLOAD_CONCURRENCY", "3")
     store = FakeStore()
     store.barrier = threading.Barrier(3)
     _handle(store)._upload(KEY, _file(tmp_path, bytes(48)))  # 6 parts
@@ -270,12 +270,12 @@ def test_concurrency_knob_sets_the_parts_in_flight(tmp_path, small_parts, monkey
 
 def test_requests_time_out_fast_and_the_completion_slowly(monkeypatch):
     storage = PolicyStorage(bucket="b", endpoint="https://acc.example", access_key_id="a", secret_access_key="b")
-    monkeypatch.delenv("BASILICA_UPLOAD_PART_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("TPLR_UPLOAD_PART_TIMEOUT_S", raising=False)
     h = RlPolicyHandle(Core(), "pol", storage=storage)
     assert h._s3_client().meta.config.read_timeout == 60
     assert h._s3_complete_client().meta.config.read_timeout == publisher.UPLOAD_READ_TIMEOUT_S == 900
     assert h._s3_complete_client() is not h._s3_complete_client()  # no pooled socket
-    monkeypatch.setenv("BASILICA_UPLOAD_PART_TIMEOUT_S", "30")
+    monkeypatch.setenv("TPLR_UPLOAD_PART_TIMEOUT_S", "30")
     h = RlPolicyHandle(Core(), "pol", storage=storage)
     assert h._s3_client().meta.config.read_timeout == 30
 

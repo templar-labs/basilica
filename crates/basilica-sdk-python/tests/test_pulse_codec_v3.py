@@ -1,4 +1,4 @@
-"""PULSE patch format v3 in the vendored codec (basilica._pulse).
+"""PULSE patch format v3 in the vendored codec (tplr._pulse).
 
 Mirrors basilica-backend python/pulse-verl/tests/test_codec_v3.py: a v3
 patch applies to the SAME bytes and digests as the v1 and v2 patches of the
@@ -14,8 +14,8 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("xxhash")
 pytest.importorskip("zstandard")
 
-from basilica._pulse import expctx  # noqa: E402
-from basilica._pulse.codec import (  # noqa: E402
+from tplr._pulse import expctx  # noqa: E402
+from tplr._pulse.codec import (  # noqa: E402
     FORMAT_VERSION,
     FORMAT_VERSION_V2,
     FORMAT_VERSION_V3,
@@ -27,9 +27,9 @@ from basilica._pulse.codec import (  # noqa: E402
     build_patch,
     parse_patch,
 )
-from basilica._pulse.codec import _encode_entry as encode_entry  # noqa: E402
-from basilica._pulse.expctx import decode_indices_expctx, encode_indices_expctx  # noqa: E402
-from basilica._pulse.indices import IndexFormatError, encode_indices_rice  # noqa: E402
+from tplr._pulse.codec import _encode_entry as encode_entry  # noqa: E402
+from tplr._pulse.expctx import decode_indices_expctx, encode_indices_expctx  # noqa: E402
+from tplr._pulse.indices import IndexFormatError, encode_indices_rice  # noqa: E402
 from test_pulse_codec_v2 import bits, encode, header_of, rand_state, retag, training_like  # noqa: E402
 
 HAVE_NATIVE = expctx._pulse_expctx_encode is not None
@@ -37,7 +37,7 @@ HAVE_NATIVE = expctx._pulse_expctx_encode is not None
 
 @pytest.fixture(params=["numpy"] + (["native"] if HAVE_NATIVE else []))
 def impl(request, monkeypatch):
-    monkeypatch.setenv("BASILICA_PULSE_EXPCTX_NATIVE", "1" if request.param == "native" else "0")
+    monkeypatch.setenv("TPLR_PULSE_EXPCTX_NATIVE", "1" if request.param == "native" else "0")
     return request.param
 
 
@@ -160,13 +160,13 @@ def test_fuzz_never_yields_bad_indices(impl):
 @pytest.mark.parametrize("seed", range(3))
 def test_native_and_numpy_are_byte_identical(monkeypatch, seed):
     cells, idx = lowlr_tensor(300_000, 40 + seed)
-    monkeypatch.setenv("BASILICA_PULSE_EXPCTX_NATIVE", "0")
+    monkeypatch.setenv("TPLR_PULSE_EXPCTX_NATIVE", "0")
     ref = encode_indices_expctx(idx, cells)
-    monkeypatch.setenv("BASILICA_PULSE_EXPCTX_NATIVE", "1")
+    monkeypatch.setenv("TPLR_PULSE_EXPCTX_NATIVE", "1")
     nat = encode_indices_expctx(idx, cells)
     assert nat == ref
     for threads in ("1", "3"):
-        monkeypatch.setenv("BASILICA_PULSE_EXPCTX_THREADS", threads)
+        monkeypatch.setenv("TPLR_PULSE_EXPCTX_THREADS", threads)
         assert np.array_equal(decode_indices_expctx(ref, idx.size, cells), idx)
 
 

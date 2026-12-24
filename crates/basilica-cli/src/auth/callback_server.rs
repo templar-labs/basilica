@@ -149,7 +149,7 @@ impl CallbackServer {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Authorization Successful - Basilica CLI</title>
+    <title>Authorization Successful - Templar CLI</title>
     <style>
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -209,9 +209,9 @@ impl CallbackServer {
 </head>
 <body>
     <div class="container">
-        <img src="https://www.synapz.org/assets/basilica/basilica_logo200x200.png" alt="Basilica" class="logo">
+        <img src="https://www.synapz.org/assets/basilica/basilica_logo200x200.png" alt="Templar" class="logo">
         <div class="success-icon">✓</div>
-        <h1>Welcome to Basilica CLI</h1>
+        <h1>Welcome to Templar CLI</h1>
         <p class="close-instruction">You can now close this window and return to the CLI.</p>
     </div>
 </body>
@@ -229,7 +229,7 @@ impl CallbackServer {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Authorization Failed - Basilica CLI</title>
+    <title>Authorization Failed - Templar CLI</title>
     <style>
         body {{
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -301,7 +301,7 @@ impl CallbackServer {
 </head>
 <body>
     <div class="container">
-        <img src="https://www.synapz.org/assets/basilica/basilica_logo200x200.png" alt="Basilica" class="logo">
+        <img src="https://www.synapz.org/assets/basilica/basilica_logo200x200.png" alt="Templar" class="logo">
         <div class="error-icon">✗</div>
         <h1>Authorization Failed</h1>
         <div class="error-details">{}</div>

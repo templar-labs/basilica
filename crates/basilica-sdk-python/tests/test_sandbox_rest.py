@@ -1,4 +1,4 @@
-"""basilica.sandbox contract tests against the COMPILED core: a stdlib HTTP
+"""tplr.sandbox contract tests against the COMPILED core: a stdlib HTTP
 server receives what the Rust client actually sends for the sandbox control
 plane (paths, Idempotency-Key, bodies, auth) and returns API-shaped
 responses, including the error envelope.
@@ -14,10 +14,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-basilica = pytest.importorskip("basilica")
-pytest.importorskip("basilica._basilica")
+tplr = pytest.importorskip("tplr")
+pytest.importorskip("tplr._basilica")
 
-from basilica.exceptions import (  # noqa: E402
+from tplr.exceptions import (  # noqa: E402
     AuthenticationError,
     AuthorizationError,
     InsufficientBalanceError,
@@ -92,7 +92,7 @@ def server():
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     base = f"http://127.0.0.1:{httpd.server_address[1]}"
-    yield basilica.BasilicaClient(base_url=base, api_key="test-key").sandboxes, _Recorder
+    yield tplr.TemplarClient(base_url=base, api_key="test-key").sandboxes, _Recorder
     httpd.shutdown()
     httpd.server_close()
 
@@ -273,7 +273,9 @@ def test_connect_loopback_endpoint_sends_validated_host_header(server):
         for k, v in [line.split(":", 1)]
     }
     assert headers["host"] == f"{SB}.sandbox.example.com"
-    assert "basilica.sandbox.v1" in headers["sec-websocket-protocol"]
+    offered = [p.strip() for p in headers["sec-websocket-protocol"].split(",")]
+    # Both names of v1, the Templar name first, so an old server still finds its name.
+    assert offered[:2] == ["tplr.sandbox.v1", "basilica.sandbox.v1"]
     assert TOKEN in headers["sec-websocket-protocol"]
 
 

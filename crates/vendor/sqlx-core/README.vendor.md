@@ -5,7 +5,7 @@ archive (SHA-256 `ee6798b1838b6a0f69c007c133b8df5866302197e404e8b6ee8ed3e3a5e68d
 published from [this upstream source](https://github.com/launchbadge/sqlx/tree/bab1b022bd56a64f9a08b46b36b97c5cff19d77e/sqlx-core).
 Both upstream license files are preserved.
 
-The only upstream-file change is in normalized `Cargo.toml`: every
+The only upstream-file dependency change is in normalized `Cargo.toml`: every
 `webpki-roots` dependency requirement changes from `0.26` to `1.0.10`.
 This backports the dependency change in [the upstream fix](https://github.com/launchbadge/sqlx/commit/9645a9ad8ddc5041b94bee85287ad29dba8250d1)
 while setting the minimum to the release that removes the distrusted emSign
@@ -18,6 +18,12 @@ source, tests and licenses remain upstream-identical. `Cargo.toml.orig`
 remains the upstream original for provenance; Cargo uses the patched normalized
 manifest. Any bundled upstream lockfile is provenance only; the independent
 public workspace owns its supported resolved graph in `public/Cargo.lock`.
+
+The normalized `Cargo.toml` also adds a packaging-only `package.exclude` for
+`Cargo.toml.orig` and `.cargo_vcs_info.json`. Cargo reserves both names and
+refuses to list a package source that contains them, which broke the Python
+SDK sdist (maturin lists each path dependency with `cargo package --list`).
+Both files stay in this directory for provenance; build behaviour is unchanged.
 
 Remove the public patch and this directory when the selected parent dependencies
 accept a released `sqlx-core` that directly resolves `webpki-roots` >=1.0.10.

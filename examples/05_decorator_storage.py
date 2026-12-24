@@ -3,15 +3,15 @@
 Decorator-based deployment with persistent storage.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 05_decorator_storage.py
 """
-import basilica
+import tplr
 
-cache = basilica.Volume.from_name("counter-cache", create_if_missing=True)
+cache = tplr.Volume.from_name("counter-cache", create_if_missing=True)
 
 
-@basilica.deployment(
+@tplr.deployment(
     name="decorator-counter",
     port=8000,
     volumes={"/data": cache},

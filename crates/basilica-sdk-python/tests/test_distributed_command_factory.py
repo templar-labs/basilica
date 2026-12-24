@@ -1,7 +1,7 @@
 """
 Unit tests pinning the SDK-S3 simplification surface
-(basilica-backend issue 662): ``basilica.distributed(command=[...], ...)``
-collapses the BYO-launcher path into the same ``@basilica.distributed``
+(basilica-backend issue 662): ``tplr.distributed(command=[...], ...)``
+collapses the BYO-launcher path into the same ``@tplr.distributed``
 surface used for function-body deploys, dropping the ``_managed``
 suffix as the canonical entry point.
 
@@ -11,11 +11,11 @@ Today BYO-launcher deploys go through
 ``client.deploy_distributed_managed(command=[...])``. The ``_managed``
 suffix signals SDK plumbing (back-compat shim returning the cleanup
 wrapper) rather than a user-facing semantic. After SDK-S3 the same
-``basilica.distributed`` symbol handles both shapes:
+``tplr.distributed`` symbol handles both shapes:
 
-- Function body: ``@basilica.distributed(...) def train(): ...`` ->
+- Function body: ``@tplr.distributed(...) def train(): ...`` ->
   decorator returning ``DistributedFunction``; ``train()`` deploys.
-- BYO launcher: ``basilica.distributed(command=[...], ...)`` invoked
+- BYO launcher: ``tplr.distributed(command=[...], ...)`` invoked
   WITHOUT a decorated function -> factory returning ``DistributedTraining``
   directly. ``with training:`` opens the context manager (already wired
   in S1).
@@ -35,9 +35,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import basilica
-from basilica import (
-    BasilicaClient,
+import tplr
+from tplr import (
+    TemplarClient,
     DistributedTraining,
     WorldSize,
 )
@@ -53,9 +53,9 @@ from basilica import (
 def _make_client_with_stub(
     name: str = "dlc-s3-factory-test",
     namespace: str = "u-test",
-) -> BasilicaClient:
-    """BasilicaClient with PyO3 binding fully stubbed; bypasses __init__."""
-    client = BasilicaClient.__new__(BasilicaClient)
+) -> TemplarClient:
+    """TemplarClient with PyO3 binding fully stubbed; bypasses __init__."""
+    client = TemplarClient.__new__(TemplarClient)
     inner = MagicMock()
 
     create_response = MagicMock()
@@ -100,10 +100,10 @@ def _factory_kwargs() -> Dict[str, Any]:
 
 
 # =============================================================================
-# Target 1: ``basilica.distributed(command=[...], ...)`` invoked WITHOUT a
+# Target 1: ``tplr.distributed(command=[...], ...)`` invoked WITHOUT a
 # decorated function returns ``DistributedTraining`` directly.
 #
-# Today: ``basilica.distributed(...)`` always returns a decorator factory
+# Today: ``tplr.distributed(...)`` always returns a decorator factory
 # (``Callable[[Callable], DistributedFunction]``), so calling it without
 # subsequently decorating a function yields a closure -- not a Training.
 # Post-S3: when ``command=`` is set, the call short-circuits the decorator
@@ -116,12 +116,12 @@ class TestDistributedCommandFactory:
     def test_factory_call_with_command_returns_distributed_training(
         self,
     ) -> None:
-        """``basilica.distributed(command=[...], ...)`` -> Training (no decorator)."""
+        """``tplr.distributed(command=[...], ...)`` -> Training (no decorator)."""
         client = _make_client_with_stub()
-        training = basilica.distributed(client=client, **_factory_kwargs())
+        training = tplr.distributed(client=client, **_factory_kwargs())
         try:
             assert isinstance(training, DistributedTraining), (
-                f"issue 662: basilica.distributed(command=[...], ...) must "
+                f"issue 662: tplr.distributed(command=[...], ...) must "
                 f"return DistributedTraining directly (factory shape), got "
                 f"{type(training).__name__}. Today this call returns a "
                 f"decorator closure -- the _managed-suffix anti-pattern."
@@ -134,7 +134,7 @@ class TestDistributedCommandFactory:
     def test_factory_training_is_context_manager_able(self) -> None:
         """Returned Training opens via ``with`` (relies on S1 wiring)."""
         client = _make_client_with_stub()
-        training = basilica.distributed(client=client, **_factory_kwargs())
+        training = tplr.distributed(client=client, **_factory_kwargs())
         with training as t:
             assert t is training
         # __exit__ ran delete exactly once.
@@ -154,13 +154,13 @@ class TestDistributedCommandFactory:
         import warnings as _warnings
         with _warnings.catch_warnings(record=True) as caught:
             _warnings.simplefilter("always")
-            training = basilica.distributed(client=client, **_factory_kwargs())
+            training = tplr.distributed(client=client, **_factory_kwargs())
             training.delete()
         deprecation_warnings = [
             w for w in caught if issubclass(w.category, DeprecationWarning)
         ]
         assert not deprecation_warnings, (
-            f"basilica.distributed(command=[...]) factory path emitted "
+            f"tplr.distributed(command=[...]) factory path emitted "
             f"DeprecationWarning(s): "
             f"{[str(w.message) for w in deprecation_warnings]}. "
             f"The factory form IS the canonical surface and must not warn."
@@ -169,29 +169,29 @@ class TestDistributedCommandFactory:
     def test_factory_uses_default_client_when_none_supplied(self) -> None:
         """
         With no ``client=`` kwarg, the factory must build a
-        ``BasilicaClient()`` lazily. Mirror the decorator-call pattern.
+        ``TemplarClient()`` lazily. Mirror the decorator-call pattern.
         """
-        # We patch the BasilicaClient constructor so no auth bootstrap fires.
-        import basilica as _basilica_pkg
+        # We patch the TemplarClient constructor so no auth bootstrap fires.
+        import tplr as _basilica_pkg
 
         stub_client = _make_client_with_stub()
-        orig_init = BasilicaClient.__init__
+        orig_init = TemplarClient.__init__
 
-        def _stub_init(self: BasilicaClient, *args: Any, **kwargs: Any) -> None:
+        def _stub_init(self: TemplarClient, *args: Any, **kwargs: Any) -> None:
             # Inherit the already-stubbed inner from `stub_client` so this
             # test does not actually hit the auth bootstrap. We mutate
             # `self` to look like `stub_client` without touching globals.
             self._client = stub_client._client
 
         try:
-            BasilicaClient.__init__ = _stub_init  # type: ignore[method-assign]
+            TemplarClient.__init__ = _stub_init  # type: ignore[method-assign]
             training = _basilica_pkg.distributed(**_factory_kwargs())
             try:
                 assert isinstance(training, DistributedTraining)
             finally:
                 training.delete()
         finally:
-            BasilicaClient.__init__ = orig_init  # type: ignore[method-assign]
+            TemplarClient.__init__ = orig_init  # type: ignore[method-assign]
 
 
 # =============================================================================
@@ -202,10 +202,10 @@ class TestDistributedCommandFactory:
 
 class TestDecoratorFormStillWorks:
     def test_decorator_on_function_returns_distributed_function(self) -> None:
-        """``@basilica.distributed(...) def train(): ...`` -> wrapper."""
-        from basilica.decorators import DistributedFunction
+        """``@tplr.distributed(...) def train(): ...`` -> wrapper."""
+        from tplr.decorators import DistributedFunction
 
-        @basilica.distributed(
+        @tplr.distributed(
             name="dlc-s3-decorator-test",
             image="ghcr.io/example/trainer:latest",
             world_size=WorldSize(min=2, target=2, max=4),
@@ -215,7 +215,7 @@ class TestDecoratorFormStillWorks:
             pass
 
         assert isinstance(train, DistributedFunction), (
-            f"issue 662 regression: @basilica.distributed must continue to "
+            f"issue 662 regression: @tplr.distributed must continue to "
             f"return DistributedFunction when decorating a function; got "
             f"{type(train).__name__}."
         )
@@ -224,7 +224,7 @@ class TestDecoratorFormStillWorks:
         """Decorator path delegates to ``deploy_distributed`` as before."""
         client = _make_client_with_stub(name="dlc-s3-decorator-deploy")
 
-        @basilica.distributed(
+        @tplr.distributed(
             name="dlc-s3-decorator-deploy",
             image="ghcr.io/example/trainer:latest",
             world_size=WorldSize(min=2, target=2, max=4),
@@ -244,7 +244,7 @@ class TestDecoratorFormStillWorks:
 # =============================================================================
 # Post-S7 (0.30.0): ``deploy_distributed_managed`` is REMOVED, not just
 # warn-and-still-callable. BYO-launcher callers MUST use
-# ``basilica.distributed(command=[...])``.
+# ``tplr.distributed(command=[...])``.
 # =============================================================================
 
 
@@ -252,19 +252,19 @@ class TestManagedBYOSurfaceRemoved:
     def test_managed_with_command_is_removed(self) -> None:
         """
         After SDK-S7 the ``deploy_distributed_managed`` factory is gone.
-        BYO callers go through ``basilica.distributed(command=[...])``
+        BYO callers go through ``tplr.distributed(command=[...])``
         (validated by the canonical-surface tests above).
         """
         client = _make_client_with_stub(name="dlc-s3-managed-byo")
         assert not hasattr(client, "deploy_distributed_managed"), (
             "deploy_distributed_managed must be removed in 0.30.0 "
-            "(SDK-S7); use basilica.distributed(command=[...]) instead."
+            "(SDK-S7); use tplr.distributed(command=[...]) instead."
         )
 
 
 # =============================================================================
 # Target 4: argument validation -- the factory must reject calls that pass
-# neither ``command`` nor a decoratable function. Today ``basilica.distributed()``
+# neither ``command`` nor a decoratable function. Today ``tplr.distributed()``
 # always returns a decorator closure; without ``command=`` the caller MUST
 # subsequently decorate a function. The new factory shape only activates
 # when ``command`` is set.
@@ -279,16 +279,16 @@ class TestFactoryArgumentValidation:
         S3 change is additive (gated on ``command``) and does not
         silently break callers that decorate a function.
         """
-        from basilica.decorators import DistributedFunction
+        from tplr.decorators import DistributedFunction
 
-        decorator_closure = basilica.distributed(
+        decorator_closure = tplr.distributed(
             name="dlc-s3-no-command-test",
             image="ghcr.io/example/trainer:latest",
             world_size=WorldSize(min=2, target=2, max=4),
             timeout=0,
         )
         assert callable(decorator_closure), (
-            "issue 662: basilica.distributed(...) with no command= must "
+            "issue 662: tplr.distributed(...) with no command= must "
             "still return a decorator closure for the function-body path."
         )
 

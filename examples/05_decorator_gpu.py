@@ -3,13 +3,13 @@
 Decorator-based GPU deployment with PyTorch.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 05_decorator_gpu.py
 """
-import basilica
+import tplr
 
 
-@basilica.deployment(
+@tplr.deployment(
     name="decorator-gpu",
     image="pytorch/pytorch:2.1.0-cuda12.1-cudnn8-runtime",
     port=8000,

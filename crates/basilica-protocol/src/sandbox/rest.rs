@@ -44,6 +44,9 @@ pub const ENV_BLOCKED_PREFIXES: &[&str] = &[
     "AWS_",
     "KUBERNETES_",
     "BASILICA_",
+    // Templar names of the platform's own settings (the rename reads
+    // `TPLR_*` before `BASILICA_*`), reserved the same way.
+    "TPLR_",
 ];
 /// Environment variable names the API rejects with `400`.
 pub const ENV_BLOCKED_NAMES: &[&str] =
@@ -729,6 +732,8 @@ mod tests {
             "AWS_ACCESS_KEY_ID",
             "KUBERNETES_SERVICE_HOST",
             "BASILICA_EXEC_AGENT_CONFIG_PATH",
+            "TPLR_EXEC_AGENT_CONFIG_PATH",
+            "TPLR_ANYTHING",
             // The agent shares this container's environment with user code
             // and reads RUST_LOG from it, so a tenant could otherwise set its
             // log level: RUST_LOG=off hides the reason a reauth was refused.
@@ -736,7 +741,14 @@ mod tests {
         ] {
             assert!(env_name_blocked(blocked), "{blocked}");
         }
-        for allowed in ["FOO", "PYTHONPATH", "path", "MY_PATH", "HOMEDIR"] {
+        for allowed in [
+            "FOO",
+            "PYTHONPATH",
+            "path",
+            "MY_PATH",
+            "HOMEDIR",
+            "MY_TPLR_X",
+        ] {
             assert!(!env_name_blocked(allowed), "{allowed}");
         }
     }

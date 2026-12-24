@@ -1,9 +1,9 @@
 """
-Distributed training example: DiLoCo with @basilica.distributed.
+Distributed training example: DiLoCo with @tplr.distributed.
 
 Demonstrates the canonical decorator surface for distributed training:
 
-- ``@basilica.distributed(...)`` decorates the per-rank entrypoint.
+- ``@tplr.distributed(...)`` decorates the per-rank entrypoint.
 - Calling the wrapped function (or using ``with train() as training:``)
   deploys and returns a :class:`DistributedTraining` context manager.
 - ``bench=True`` opts in to the per-UD NCCL bench probe; the result
@@ -16,7 +16,7 @@ SDK -> API -> operator -> rendezvous -> NCCL chain end-to-end, not to
 train anything useful.
 
 Prereqs:
-- ``BASILICA_API_TOKEN`` set, account with A100/H100 access.
+- ``TPLR_API_TOKEN`` set, account with A100/H100 access.
 - ~4 ranks available across the included public availability zone roots.
 
 Cleanup:
@@ -24,11 +24,11 @@ Cleanup:
   exception). ``ttl_seconds=900`` is the platform-side ceiling.
 """
 
-import basilica
-from basilica import ProviderFilter, WorldSize
+import tplr
+from tplr import ProviderFilter, WorldSize
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="dlc-example-diloco",
     # The basilica-distributed-trainer image is the canonical base for
     # distributed UDs: it ships torch + ``python-etcd`` (the latter is

@@ -6,12 +6,12 @@ Enables WebSocket support with configurable idle timeout for real-time
 applications like chat servers, live dashboards, and streaming APIs.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 33_websocket.py
 """
-from basilica import BasilicaClient, WebSocketConfig
+from tplr import TemplarClient, WebSocketConfig
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # Deploy with WebSocket support (default 1800s idle timeout)
 deployment = client.create_deployment(

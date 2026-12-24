@@ -13,6 +13,12 @@
 edition = "2021"
 name = "sqlx-core"
 version = "0.8.6"
+# Basilica: cargo reserves these names; keep them as repo provenance only
+# so `cargo package` (and maturin sdists) can list this source.
+exclude = [
+    "Cargo.toml.orig",
+    ".cargo_vcs_info.json",
+]
 authors = [
     "Ryan Leckey <leckey.ryan@gmail.com>",
     "Austin Bonander <austin.bonander@gmail.com>",

@@ -1,9 +1,9 @@
 [package]
 name = "basilica-sdk-python"
-version = "0.37.0"
+version = "0.38.0"
 edition = "2021"
 rust-version = "1.98.1"
-authors = ["Basilica Team"]
+authors = ["Templar <info@tplr.ai>"]
 description = "Python bindings for the Basilica SDK"
 license = "MIT OR Apache-2.0"
 
@@ -31,3 +31,15 @@ serde_json = { workspace = true }
 pythonize = { workspace = true }
 
 [build-dependencies]
+
+# Source-distribution anchor for the workspace `[patch.crates-io]` vendors.
+# The extension reaches sqlx-core/sqlx-sqlite only through registry `sqlx`
+# (via basilica-verifier), and maturin's sdist collects only crates declared
+# with `path = ...`, so without these the sdist omits crates/vendor/ and
+# building from it fails: "patch location ... does not contain packages
+# matching `sqlx-core`". Feature-less dev-dependencies resolve to the same
+# patched packages and add nothing to the extension's normal build graph.
+# Remove alongside the `[patch.crates-io]` entries in the workspace manifest.
+[dev-dependencies]
+sqlx-core = { path = "../vendor/sqlx-core", default-features = false }
+sqlx-sqlite = { path = "../vendor/sqlx-sqlite", default-features = false }

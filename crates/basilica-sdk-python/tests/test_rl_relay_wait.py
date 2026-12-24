@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from basilica import publisher as pub
-from basilica.publisher import PolicyStorage, RelayUnavailable, RlPolicyHandle
+from tplr import publisher as pub
+from tplr.publisher import PolicyStorage, RelayUnavailable, RlPolicyHandle
 
 
 class Clock:
@@ -79,11 +79,11 @@ def test_two_short_outages_do_not_add_up(clock):
 
 def test_without_a_session_or_with_the_watch_off_the_wait_is_unchanged(clock):
     core = Core(clock, relay=lambda t: UNSCHED)
-    with pytest.raises(pub.BasilicaError, match="did not activate within 900s"):
+    with pytest.raises(pub.TemplarError, match="did not activate within 900s"):
         handle(core).wait_until_active("step-0000", timeout=900)
     assert core.session_reads == 0
     clock.t = 0.0
-    with pytest.raises(pub.BasilicaError, match="did not activate within 900s"):
+    with pytest.raises(pub.TemplarError, match="did not activate within 900s"):
         handle(core).wait_until_active("step-0000", timeout=900, session="s-1", relay_timeout=0)
 
 

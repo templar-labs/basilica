@@ -1,7 +1,7 @@
 # byot: Bring Your Own Trainer
 
-Runnable examples for Basilica's RL surface in bring-your-own-trainer mode:
-you keep the trainer (your code, your GPUs, your optimizer), Basilica runs a
+Runnable examples for Templar's RL surface in bring-your-own-trainer mode:
+you keep the trainer (your code, your GPUs, your optimizer), Templar runs a
 private vLLM rollout fleet that serves the weights you publish to your own
 bucket. Beta testers: start with [`BETA-TESTERS.md`](BETA-TESTERS.md), the
 short version (quickstart, timings, cost and usage, troubleshooting, hints for
@@ -9,12 +9,12 @@ coding agents). [`BYOT-GUIDE.md`](BYOT-GUIDE.md) explains the contract, the
 credentials you need and the verified runs behind each script.
 
 The RL surface lives on staging during the beta. Every script defaults to
-`https://api-staging.basilica.ai` (override with `BASILICA_API_URL`).
+`https://api-staging.basilica.ai` (override with `TPLR_API_URL`).
 
 ## Prerequisites
 
 - `python3` (and `ssh` for `byot-train.sh`)
-- a Basilica staging API key (`BASILICA_STAGING_API_KEY`)
+- a Templar staging API key (`TPLR_STAGING_API_KEY`)
 - a Cloudflare R2 bucket and an R2 API token that can write to it
   (`BYOT_BUCKET`, `BYOT_ENDPOINT`, `BYOT_ACCESS_KEY_ID`, `BYOT_SECRET_ACCESS_KEY`)
 
@@ -37,7 +37,7 @@ the machine awake while they run.
 | `fsdp/byot_grpo_fsdp.py` | Multi-GPU FSDP2 GRPO trainer, the one our 30B runs used: MoE or dense models, optional CPU offload, `countdown`, `gsm8k` or `dapo` tasks, fixed greedy eval set, k3 trainer-vs-sampler mismatch logging split by staleness, off-policy correction arms, mixed sampler fleets, optional batch recording | via `fsdp/run-qwen3-30b.sh` or `BYOT_TRAINER_PY`, and see `fsdp/README.md` |
 | `fsdp/router_replay.py` | MoE router replay and the fp32 router for the FSDP trainer: the trainer's forward pass follows the experts vLLM routed each token to (`BYOT_ROUTER_REPLAY`, `BYOT_ROUTER_FP32`). Router replay needs a change to the trainer before it runs against today's SDK, for the reason given in `fsdp/README.md` | imported by `fsdp/byot_grpo_fsdp.py` |
 | `fsdp/run-qwen3-30b.sh` | Qwen3-30B-A3B preset for `byot-train.sh`: 8-GPU trainer box with torchrun | `bash fsdp/run-qwen3-30b.sh` |
-| `fsdp/selftest_fsdp.py` | CPU self-test of the FSDP trainer's sharded load, gradients, correction arms, tolerance gate and weight gather on a tiny random Qwen3-MoE (no GPU, no Basilica account) | see below |
+| `fsdp/selftest_fsdp.py` | CPU self-test of the FSDP trainer's sharded load, gradients, correction arms, tolerance gate and weight gather on a tiny random Qwen3-MoE (no GPU, no Templar account) | see below |
 | `agentic/runner/` | Agentic coding episodes for RL: multi-turn bash episodes in sandboxes, graded in a fresh sandbox, handed to a trainer as token-level groups (work in progress for the agentic RL reproduction) | see `agentic/runner/README.md` |
 
 ## Choosing a trainer

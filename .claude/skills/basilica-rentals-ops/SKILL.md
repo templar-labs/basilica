@@ -1,9 +1,9 @@
 ---
 name: basilica-rentals-ops
-description: Use when the user wants direct machine access on Basilica via rentals, including discovery, SSH keys, secure-cloud/community-cloud selection, volumes, SSH, exec, file copy, and teardown.
+description: Use when the user wants direct machine access on Templar via rentals, including discovery, SSH keys, secure-cloud/community-cloud selection, volumes, SSH, exec, file copy, and teardown.
 ---
 
-# Basilica Rentals Ops
+# Templar Rentals Ops
 
 Use this skill when the user wants:
 
@@ -30,20 +30,20 @@ If the user wants a public URL, an HTTP API, or a managed inference endpoint, us
 Authenticate:
 
 ```bash
-basilica login
+tplr login
 ```
 
 Check balance before creating cost-bearing resources:
 
 ```bash
-basilica balance
+tplr balance
 ```
 
-Make sure an SSH key exists in Basilica:
+Make sure an SSH key exists in Templar:
 
 ```bash
-basilica ssh-keys list
-basilica ssh-keys add
+tplr ssh-keys list
+tplr ssh-keys add
 ```
 
 ## Discover Available Compute
@@ -51,22 +51,22 @@ basilica ssh-keys add
 List everything:
 
 ```bash
-basilica ls
+tplr ls
 ```
 
 Filter by GPU type:
 
 ```bash
-basilica ls h100
-basilica ls h200
+tplr ls h100
+tplr ls h200
 ```
 
 Filter by budget, location, and compute pool:
 
 ```bash
-basilica ls --price-max 5 --country US
-basilica ls --compute secure-cloud
-basilica ls --compute community-cloud
+tplr ls --price-max 5 --country US
+tplr ls --compute secure-cloud
+tplr ls --compute community-cloud
 ```
 
 Useful filters supported by the CLI include:
@@ -84,13 +84,13 @@ Useful filters supported by the CLI include:
 Example: single-machine rental
 
 ```bash
-basilica up h100 --gpu-count 1
+tplr up h100 --gpu-count 1
 ```
 
 Example: large multi-GPU box
 
 ```bash
-basilica up h200 --gpu-count 8 --compute secure-cloud
+tplr up h200 --gpu-count 8 --compute secure-cloud
 ```
 
 The compute selector currently maps to:
@@ -105,19 +105,19 @@ Prefer being explicit with `--compute` when the user cares about the environment
 List active rentals:
 
 ```bash
-basilica ps
+tplr ps
 ```
 
 Include history:
 
 ```bash
-basilica ps --history
+tplr ps --history
 ```
 
 Inspect one rental:
 
 ```bash
-basilica status <rental-id>
+tplr status <rental-id>
 ```
 
 ## Operate A Rental
@@ -125,32 +125,32 @@ basilica status <rental-id>
 SSH into the machine:
 
 ```bash
-basilica ssh <rental-id>
+tplr ssh <rental-id>
 ```
 
 Run a one-off command:
 
 ```bash
-basilica exec "nvidia-smi" --target <rental-id>
+tplr exec "nvidia-smi" --target <rental-id>
 ```
 
 Stream logs:
 
 ```bash
-basilica logs <rental-id>
+tplr logs <rental-id>
 ```
 
 Restart:
 
 ```bash
-basilica restart <rental-id>
+tplr restart <rental-id>
 ```
 
 Copy files:
 
 ```bash
-basilica cp ./local.txt <rental-id>:/workspace/local.txt
-basilica cp <rental-id>:/workspace/output.txt ./output.txt
+tplr cp ./local.txt <rental-id>:/workspace/local.txt
+tplr cp <rental-id>:/workspace/output.txt ./output.txt
 ```
 
 ## Volumes
@@ -160,31 +160,31 @@ For secure-cloud rentals that need persistent storage:
 Create a volume:
 
 ```bash
-basilica volumes create --name cache --size 100 --provider hyperstack --region US-1
+tplr volumes create --name cache --size 100 --provider hyperstack --region US-1
 ```
 
 List volumes:
 
 ```bash
-basilica volumes list
+tplr volumes list
 ```
 
 Attach to a rental:
 
 ```bash
-basilica volumes attach cache --rental <rental-id>
+tplr volumes attach cache --rental <rental-id>
 ```
 
 Detach:
 
 ```bash
-basilica volumes detach cache --yes
+tplr volumes detach cache --yes
 ```
 
 Delete:
 
 ```bash
-basilica volumes delete cache --yes
+tplr volumes delete cache --yes
 ```
 
 Current volume constraints exposed in the CLI:
@@ -197,27 +197,27 @@ Current volume constraints exposed in the CLI:
 Stop one rental:
 
 ```bash
-basilica down <rental-id>
+tplr down <rental-id>
 ```
 
 Stop everything:
 
 ```bash
-basilica down --all
+tplr down --all
 ```
 
 Agents should tear down rentals at the end of a task unless the user explicitly wants them preserved.
 
 ## Operational Notes
 
-- `basilica up` ensures an SSH key is present before provisioning.
-- Secure-cloud log streaming is limited; if logs are thin or missing, use `basilica ssh <rental-id>` and inspect the machine directly.
+- `tplr up` ensures an SSH key is present before provisioning.
+- Secure-cloud log streaming is limited; if logs are thin or missing, use `tplr ssh <rental-id>` and inspect the machine directly.
 - If the user needs CPU-only secure-cloud resources, the Python SDK currently exposes that surface more directly than the CLI.
 
 ## Good Agent Defaults
 
-- start with `basilica balance`
-- then `basilica ls ...`
+- start with `tplr balance`
+- then `tplr ls ...`
 - then create the rental
 - immediately return the rental ID and connection method
 - explicitly ask whether to keep or tear down the machine when the work is done
@@ -233,4 +233,4 @@ Agents should tear down rentals at the end of a task unless the user explicitly 
 ## TODOs
 
 - add a tested example for secure-cloud CPU rentals once the CLI gets a cleaner CPU-first workflow
-- add a repo-local transcript showing `basilica up` -> `basilica ssh` -> `basilica down`
+- add a repo-local transcript showing `tplr up` -> `tplr ssh` -> `tplr down`

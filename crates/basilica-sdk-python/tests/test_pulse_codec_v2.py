@@ -1,4 +1,4 @@
-"""PULSE patch format v2 (#2156) in the vendored codec (basilica._pulse).
+"""PULSE patch format v2 (#2156) in the vendored codec (tplr._pulse).
 
 Mirrors basilica-backend python/pulse-verl/tests/test_codec_v2.py: a v2
 patch applies to the SAME bytes and digests as the v1 patch of the same
@@ -15,7 +15,7 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("xxhash")
 pytest.importorskip("zstandard")
 
-from basilica._pulse.codec import (  # noqa: E402
+from tplr._pulse.codec import (  # noqa: E402
     FORMAT_VERSION,
     FORMAT_VERSION_V2,
     MAGIC,
@@ -27,9 +27,9 @@ from basilica._pulse.codec import (  # noqa: E402
     build_patch,
     parse_patch,
 )
-from basilica._pulse.codec import _encode_entry as encode_entry  # noqa: E402
-from basilica._pulse.digest import tensor_digest  # noqa: E402
-from basilica._pulse.indices import (  # noqa: E402
+from tplr._pulse.codec import _encode_entry as encode_entry  # noqa: E402
+from tplr._pulse.digest import tensor_digest  # noqa: E402
+from tplr._pulse.indices import (  # noqa: E402
     RICE_Q_ESCAPE,
     IndexFormatError,
     decode_indices,
@@ -37,7 +37,7 @@ from basilica._pulse.indices import (  # noqa: E402
     encode_indices,
     encode_indices_rice,
 )
-from basilica._pulse.values import ZZ_ESCAPE, ValueFormatError, decode_values_zz, encode_values_zz
+from tplr._pulse.values import ZZ_ESCAPE, ValueFormatError, decode_values_zz, encode_values_zz
 
 SHAPES = {
     "model.embed.weight": (128, 257),

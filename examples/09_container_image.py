@@ -5,17 +5,17 @@ Deploy a pre-built container image.
 This example shows how to deploy existing Docker images without custom code.
 Useful for standard services like nginx, redis, or your own pre-built images.
 
-Note: Basilica runs containers as non-root (UID 1000).
+Note: Templar runs containers as non-root (UID 1000).
 Use images designed for non-root execution.
 
 Usage:
-    export BASILICA_API_TOKEN="your-token"
+    export TPLR_API_TOKEN="your-token"
     python3 09_container_image.py
 """
 import requests
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 print("Deploying nginx (non-root image)...")
 

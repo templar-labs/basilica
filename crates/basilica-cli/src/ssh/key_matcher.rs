@@ -26,14 +26,12 @@ pub fn find_private_key_for_public_key(registered_public_key: &str) -> Result<Pa
         .map_err(|_| eyre!("Could not determine home directory from HOME environment variable"))?;
     let ssh_dir = PathBuf::from(home).join(".ssh");
 
-    if !ssh_dir.exists() {
-        return Err(eyre!("SSH directory not found at {}", ssh_dir.display())
-            .note("Your registered SSH key is not available on this machine")
-            .suggestion("Run 'basilica ssh-keys add' to register a key from this machine"));
-    }
-
     // Parse the registered public key (format: "key-type key-data [optional-comment]")
     let registered_key_parts = parse_public_key(registered_public_key)?;
+
+    if !ssh_dir.exists() {
+        return Err(missing_key_report(registered_public_key));
+    }
 
     // Search for all .pub files in ~/.ssh/
     let mut matches = Vec::new();
@@ -71,11 +69,7 @@ pub fn find_private_key_for_public_key(registered_public_key: &str) -> Result<Pa
 
     // Handle results
     match matches.len() {
-        0 => Err(eyre!(
-            "Could not find private key matching your registered public key in ~/.ssh/"
-        )
-        .note("The SSH key you registered with Basilica is not available on this machine")
-        .suggestion("Either copy your SSH key to this machine or register a new key with 'basilica ssh-keys add'")),
+        0 => Err(missing_key_report(registered_public_key)),
 
         1 => {
             let pub_key_path = &matches[0];
@@ -99,6 +93,59 @@ pub fn find_private_key_for_public_key(registered_public_key: &str) -> Result<Pa
         )
         .note("This shouldn't happen with standard SSH key setup")
         .suggestion("Please report this issue with the list of matching keys")),
+    }
+}
+
+/// Explain a missing private key on this machine within the current
+/// contract: one registered SSH key per account, and each rental is created
+/// with only that public key. Registering another key therefore does not
+/// reach existing rentals, so the report says how to get access instead.
+fn missing_key_report(public_key: &str) -> color_eyre::eyre::Report {
+    let guidance = MissingKeyGuidance::for_key(public_key);
+    let report = eyre!("{}", guidance.message).note(guidance.note);
+    guidance
+        .suggestions
+        .into_iter()
+        .fold(report, |report, suggestion| report.suggestion(suggestion))
+}
+
+/// The text of [`missing_key_report`], kept apart from the report so it can
+/// be checked without depending on which eyre handler renders it.
+#[derive(Debug, PartialEq)]
+struct MissingKeyGuidance {
+    message: String,
+    note: &'static str,
+    suggestions: [&'static str; 3],
+}
+
+impl MissingKeyGuidance {
+    fn for_key(public_key: &str) -> Self {
+        let identity = match ssh_key::PublicKey::from_openssh(public_key.trim()) {
+            Ok(key) => {
+                let fingerprint = key.fingerprint(ssh_key::HashAlg::Sha256);
+                match key.comment().trim() {
+                    "" => format!(" ({fingerprint})"),
+                    comment => format!(" ({fingerprint}, comment '{comment}')"),
+                }
+            }
+            Err(_) => String::new(),
+        };
+        Self {
+            message: format!(
+                "No private key in ~/.ssh/ on this machine matches the SSH key Templar expects{identity}"
+            ),
+            note: "Templar keeps one SSH key per account, and a rental is created with only \
+                   that key. 'tplr ssh', 'exec' and 'cp' connect with that key alone",
+            suggestions: [
+                "Copy that key pair (the private key and its .pub file) into ~/.ssh/ on this \
+                 machine to use 'tplr ssh', 'exec' and 'cp' here",
+                "Or, from the machine that has the key, append this machine's public key to \
+                 ~/.ssh/authorized_keys on the rental, then connect from here with plain \
+                 'ssh' or 'scp' using the host, port and user that 'tplr status <rental>' shows",
+                "Replacing the registered key with 'tplr ssh-keys add' only applies to \
+                 rentals created afterwards",
+            ],
+        }
     }
 }
 
@@ -220,6 +267,50 @@ mod tests {
     fn test_parse_public_key_invalid() {
         let key = "invalid-key";
         assert!(parse_public_key(key).is_err());
+    }
+
+    #[test]
+    fn missing_key_guidance_names_the_key_and_the_ways_in() {
+        let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG28IY3ZIplrC3gmBRlJeopiKCVu1hfiFf4kQXQue+Hy laptop@example";
+        assert_eq!(
+            MissingKeyGuidance::for_key(key),
+            MissingKeyGuidance {
+                message: "No private key in ~/.ssh/ on this machine matches the SSH key \
+                          Templar expects (SHA256:pS/XH5ie+K6Zl4eUN5vUX9t/FBCbcfWNuBASZzE/+uM, \
+                          comment 'laptop@example')"
+                    .to_string(),
+                note: "Templar keeps one SSH key per account, and a rental is created with \
+                       only that key. 'tplr ssh', 'exec' and 'cp' connect with that key alone",
+                suggestions: [
+                    "Copy that key pair (the private key and its .pub file) into ~/.ssh/ on \
+                     this machine to use 'tplr ssh', 'exec' and 'cp' here",
+                    "Or, from the machine that has the key, append this machine's public key \
+                     to ~/.ssh/authorized_keys on the rental, then connect from here with \
+                     plain 'ssh' or 'scp' using the host, port and user that \
+                     'tplr status <rental>' shows",
+                    "Replacing the registered key with 'tplr ssh-keys add' only applies \
+                     to rentals created afterwards",
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn missing_key_guidance_omits_the_identity_of_an_unparseable_key() {
+        assert_eq!(
+            MissingKeyGuidance::for_key("ssh-ed25519 not-base64").message,
+            "No private key in ~/.ssh/ on this machine matches the SSH key Templar expects"
+        );
+    }
+
+    #[test]
+    fn missing_key_report_leads_with_the_guidance_message() {
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG28IY3ZIplrC3gmBRlJeopiKCVu1hfiFf4kQXQue+Hy";
+        assert_eq!(
+            missing_key_report(key).to_string(),
+            MissingKeyGuidance::for_key(key).message
+        );
     }
 
     #[test]

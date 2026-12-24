@@ -1,4 +1,4 @@
-//! Python bindings for the Basilica SDK
+//! Python bindings for the Templar SDK
 #![allow(clippy::useless_conversion)]
 
 mod pulse_expctx;
@@ -7,8 +7,9 @@ mod types;
 
 use basilica_sdk::{
     client::{DEFAULT_API_URL, DEFAULT_TIMEOUT_SECS},
-    BasilicaClient as RustClient, ClientBuilder, CreateCardPurchaseRequest,
+    ClientBuilder, CreateCardPurchaseRequest,
     CreateDistributedDeploymentRequest as SdkCreateDistributedDeploymentRequest,
+    TemplarClient as RustClient,
 };
 use pyo3::exceptions::{
     PyConnectionError, PyKeyError, PyPermissionError, PyRuntimeError, PyValueError,
@@ -31,10 +32,10 @@ use crate::types::{
     StartCpuRentalRequest, StartRentalApiRequest, StopCpuRentalResponse,
 };
 
-/// Python wrapper for BasilicaClient
+/// Python wrapper for TemplarClient
 #[cfg_attr(feature = "stub-gen", gen_stub_pyclass)]
 #[pyclass]
-struct BasilicaClient {
+struct TemplarClient {
     inner: Arc<RustClient>,
     runtime: Arc<sandbox::SharedRuntime>,
 }
@@ -47,24 +48,24 @@ fn to_pyobject<T: serde::Serialize>(py: Python<'_>, value: &T) -> PyResult<Py<py
 }
 
 #[pymethods]
-impl BasilicaClient {
-    /// Create a new BasilicaClient
+impl TemplarClient {
+    /// Create a new TemplarClient
     ///
     /// Args:
-    ///     base_url: The base URL of the Basilica API
-    ///     api_key: Optional authentication token from 'basilica tokens create'
+    ///     base_url: The base URL of the Templar API
+    ///     api_key: Optional authentication token from 'tplr tokens create'
     ///
     /// Authentication priority:
     ///   1. Explicit `api_key` parameter
-    ///   2. `BASILICA_API_TOKEN` environment variable
-    ///   3. File-based auth (reads CLI tokens from `basilica login`)
+    ///   2. `TPLR_API_TOKEN` environment variable (or the legacy `BASILICA_API_TOKEN`)
+    ///   3. File-based auth (reads CLI tokens from `tplr login`)
     #[new]
     #[pyo3(signature = (base_url, api_key=None))]
     fn new(base_url: String, api_key: Option<String>) -> PyResult<Self> {
         let runtime = sandbox::SharedRuntime::new()
             .map_err(|e| PyRuntimeError::new_err(format!("Failed to create runtime: {}", e)))?;
 
-        let api_key = api_key.or_else(|| std::env::var("BASILICA_API_TOKEN").ok());
+        let api_key = api_key.or_else(|| basilica_sdk::env::var("TPLR_API_TOKEN"));
 
         let mut builder = ClientBuilder::default()
             .base_url(base_url)
@@ -86,7 +87,7 @@ impl BasilicaClient {
         })
     }
 
-    /// Sandbox (beta) control plane and sessions; see `basilica.sandbox`.
+    /// Sandbox (beta) control plane and sessions; see `tplr.sandbox`.
     fn _sandboxes(&self) -> sandbox::NativeSandboxes {
         sandbox::NativeSandboxes::new(Arc::clone(&self.inner), Arc::clone(&self.runtime))
     }
@@ -671,8 +672,8 @@ impl BasilicaClient {
     /// `request` is a Python dict conforming to the
     /// `CreateDistributedDeploymentRequest` JSON shape (camelCase keys,
     /// matches the operator CRD's `spec.distributed`). The Python facade
-    /// `@basilica.distributed` (canonical) builds this dict via the
-    /// private `BasilicaClient._deploy_distributed_impl[_async]` helpers
+    /// `@tplr.distributed` (canonical) builds this dict via the
+    /// private `TemplarClient._deploy_distributed_impl[_async]` helpers
     /// from the `WorldSize`, `ProviderFilter`, etc. dataclasses (SDK
     /// arch § 8); users do not interact with this layer directly.
     ///
@@ -1222,18 +1223,18 @@ impl BasilicaClient {
 }
 
 /// Text for an authentication failure. A message that already sends the user to
-/// `basilica login` (a refused or expired CLI login) gets no API key advice.
+/// `tplr login` (a refused or expired CLI login) gets no API key advice.
 fn authentication_message(message: &str) -> String {
-    if message.contains("basilica login") {
+    if message.contains("tplr login") || message.contains("basilica login") {
         return format!("Authentication error: {message}");
     }
     format!(
-        "Authentication error: {}. Please provide a valid API key or set BASILICA_API_TOKEN environment variable.",
+        "Authentication error: {}. Please provide a valid API key or set the TPLR_API_TOKEN environment variable.",
         message.trim_end_matches('.')
     )
 }
 
-impl BasilicaClient {
+impl TemplarClient {
     /// Map Rust errors to appropriate Python exception types
     fn map_error_to_python(&self, error: basilica_sdk::ApiError) -> PyErr {
         use basilica_sdk::ApiError;
@@ -1318,10 +1319,10 @@ fn _pulse_expctx_decode<'py>(
         .map_err(PyValueError::new_err)
 }
 
-/// Python module for Basilica SDK
+/// Native extension module of the Templar Python SDK (`tplr._basilica`)
 #[pymodule(gil_used = true)]
 fn _basilica(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    // PULSE format v3 native codec (basilica._pulse.expctx)
+    // PULSE format v3 native codec (tplr._pulse.expctx)
     m.add_function(wrap_pyfunction!(_pulse_expctx_encode, m)?)?;
     m.add_function(wrap_pyfunction!(_pulse_expctx_decode, m)?)?;
 
@@ -1343,9 +1344,11 @@ fn _basilica(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("DEFAULT_SSH_PORT", 22)?;
 
     // Core client
-    m.add_class::<BasilicaClient>()?;
+    m.add_class::<TemplarClient>()?;
+    // Pre-rename name, kept as an alias of the same class.
+    m.add("BasilicaClient", m.getattr("TemplarClient")?)?;
 
-    // Sandboxes (beta): native async bridge used by basilica.sandbox
+    // Sandboxes (beta): native async bridge used by tplr.sandbox
     sandbox::register(m)?;
 
     // Response types
@@ -1433,13 +1436,13 @@ mod tests {
     #[test]
     fn api_key_advice_is_only_for_api_key_failures() {
         assert_eq!(
-            authentication_message("Verify, then run 'basilica login' again. Help: a@b.c"),
-            "Authentication error: Verify, then run 'basilica login' again. Help: a@b.c"
+            authentication_message("Verify, then run 'tplr login' again. Help: a@b.c"),
+            "Authentication error: Verify, then run 'tplr login' again. Help: a@b.c"
         );
         for message in ["Invalid API key", "Invalid API key."] {
             assert_eq!(
                 authentication_message(message),
-                "Authentication error: Invalid API key. Please provide a valid API key or set BASILICA_API_TOKEN environment variable."
+                "Authentication error: Invalid API key. Please provide a valid API key or set the TPLR_API_TOKEN environment variable."
             );
         }
     }

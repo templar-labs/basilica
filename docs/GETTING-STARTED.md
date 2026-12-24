@@ -1,6 +1,6 @@
-# Basilica SDK - Complete Getting Started Guide
+# Templar SDK - Complete Getting Started Guide
 
-This guide walks you through everything you need to start using the Basilica SDK, from generating your API token to running your first GPU rental or deployment.
+This guide walks you through everything you need to start using the Templar SDK, from generating your API token to running your first GPU rental or deployment.
 
 ## Table of Contents
 
@@ -18,33 +18,33 @@ This guide walks you through everything you need to start using the Basilica SDK
 Before you begin, ensure you have:
 
 - **Python 3.10 or higher** installed
-- **Basilica CLI** installed (for token generation)
+- **Templar CLI (`tplr`)** installed (for token generation)
 - **SSH key pair** for GPU rental access (optional, can be generated)
-- **Internet connection** to access the Basilica API
+- **Internet connection** to access the Templar API
 
-### Installing the Basilica CLI
+### Installing the Templar CLI (`tplr`)
 
 ```bash
-curl -sSL https://basilica.ai/install.sh | bash
+curl -sSL https://tplr.ai/install.sh | bash
 ```
 
 For headless shells:
 
 ```bash
-basilica login --device-code
+tplr login --device-code
 ```
 
 Verify installation:
 
 ```bash
-basilica --version
+tplr --version
 ```
 
 ---
 
 ## Generating Your API Token
 
-There are two methods to generate a `BASILICA_API_TOKEN`:
+There are two methods to generate a `TPLR_API_TOKEN`:
 
 ### Method 1: Using the CLI (Recommended)
 
@@ -52,26 +52,26 @@ This is the **recommended** method for production use.
 
 For approved access to the managed inference gateway, use the [signed inference key guide](managed-inference.md).
 
-#### Step 1: Authenticate with Basilica
+#### Step 1: Authenticate with Templar
 
 First, you need to authenticate to get a JWT token. The CLI uses file-based authentication:
 
 ```bash
 # The CLI will prompt you for credentials or use existing JWT token
-# stored in ~/.basilica/credentials
-basilica tokens create
+# stored in ~/.local/share/tplr/auth.json
+tplr tokens create
 ```
 
-If you don't have credentials set up yet, you'll need to authenticate first. The authentication method depends on your Basilica deployment configuration.
+If you don't have credentials set up yet, you'll need to authenticate first. The authentication method depends on your Templar deployment configuration.
 
 #### Step 2: Create Your API Token
 
 ```bash
 # Create a token with a descriptive name
-basilica tokens create my-dev-token
+tplr tokens create my-dev-token
 
 # Or create interactively (will prompt for name)
-basilica tokens create
+tplr tokens create
 ```
 
 **Output:**
@@ -84,7 +84,7 @@ Token: basilica_1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z
 IMPORTANT: This token will only be shown once. Save it securely!
 
 Set it as an environment variable:
-  export BASILICA_API_TOKEN="basilica_1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z"
+  export TPLR_API_TOKEN="basilica_1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z"
 
 Token details:
   Name: my-dev-token
@@ -95,17 +95,22 @@ Token details:
 
 ```bash
 # For current shell session
-export BASILICA_API_TOKEN="basilica_1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z"
+export TPLR_API_TOKEN="basilica_1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z"
 
 # Or add to your shell profile for persistence
-echo 'export BASILICA_API_TOKEN="basilica_1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z"' >> ~/.bashrc
+echo 'export TPLR_API_TOKEN="basilica_1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z"' >> ~/.bashrc
 source ~/.bashrc
 ```
+
+> `TPLR_API_TOKEN` replaces `BASILICA_API_TOKEN`. The old name still works:
+> every `TPLR_*` variable falls back to its `BASILICA_*` name when it is unset
+> or empty, and when both are set `TPLR_*` wins. SDK releases before 0.37 read
+> only `BASILICA_API_TOKEN`.
 
 #### Step 4: Verify Token is Set
 
 ```bash
-echo $BASILICA_API_TOKEN
+echo $TPLR_API_TOKEN
 # Should output: basilica_1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z
 ```
 
@@ -121,7 +126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // First authenticate with JWT
     let client = ClientBuilder::default()
         .base_url("https://api.basilica.ai")
-        .with_file_based_auth()  // Uses ~/.basilica/credentials
+        .with_file_based_auth()  // Uses ~/.local/share/tplr/auth.json
         .build()?;
 
     // Create API token
@@ -138,7 +143,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```bash
 # List all your tokens
-basilica tokens list
+tplr tokens list
 
 # Output:
 # ID                                Name              Created              Last Used
@@ -146,10 +151,10 @@ basilica tokens list
 # 2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q  my-test-token     2025-11-01 10:15:32  Never
 
 # Revoke a token
-basilica tokens revoke my-dev-token
+tplr tokens revoke my-dev-token
 
 # Or with auto-confirmation
-basilica tokens revoke my-dev-token --yes
+tplr tokens revoke my-dev-token --yes
 ```
 
 **Token Limits:**
@@ -162,7 +167,7 @@ basilica tokens revoke my-dev-token --yes
 
 ## Installing the Python SDK
 
-### Option 1: Install from PyPI (Recommended for Users)
+### Install from PyPI
 
 ```bash
 # Create virtual environment (recommended)
@@ -170,50 +175,13 @@ python3 -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 
 # Install from PyPI
-pip install basilica-sdk
-```
-
-### Option 2: Install from Source (For Development)
-
-If you're contributing to the SDK or need the latest development version:
-
-#### Prerequisites
-
-```bash
-# Install Rust (if not already installed)
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-source $HOME/.cargo/env
-
-# Install maturin (Python-Rust bridge)
-pip install maturin
-```
-
-#### Build and Install
-
-```bash
-# Clone the repository
-git clone https://github.com/your-org/basilica.git
-cd basilica
-
-# Create virtual environment
-python3 -m venv .venv
-source .venv/bin/activate
-
-# Navigate to Python SDK directory
-cd crates/basilica-sdk-python
-
-# Build and install in development mode
-maturin develop
-
-# Or build a wheel for distribution
-maturin build --release
-pip install target/wheels/basilica_sdk-*.whl
+pip install tplr-sdk
 ```
 
 #### Verify Installation
 
 ```bash
-python3 -c "from basilica import BasilicaClient; print('✓ SDK installed successfully')"
+python3 -c "from tplr import TemplarClient; print('✓ SDK installed successfully')"
 ```
 
 **Expected output:**
@@ -232,20 +200,20 @@ Let's verify everything is set up correctly with a simple health check:
 
 ```bash
 # Create test script
-cat > test_basilica.py << 'EOF'
+cat > test_tplr.py << 'EOF'
 #!/usr/bin/env python3
-"""Quick test to verify Basilica SDK is working"""
+"""Quick test to verify Templar SDK is working"""
 
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 def main():
-    # SDK auto-detects BASILICA_API_TOKEN from environment
-    client = BasilicaClient()
+    # SDK auto-detects TPLR_API_TOKEN from environment
+    client = TemplarClient()
 
     # Health check
     health = client.health_check()
 
-    print("=== Basilica API Health Check ===")
+    print("=== Templar API Health Check ===")
     print(f"Status: {health.status}")
     print(f"Version: {health.version}")
     print("\n✓ SDK is working correctly!")
@@ -254,23 +222,23 @@ if __name__ == "__main__":
     main()
 EOF
 
-chmod +x test_basilica.py
+chmod +x test_tplr.py
 ```
 
 ### Run the Test
 
 ```bash
 # Ensure token is set
-export BASILICA_API_TOKEN="your-token-here"
+export TPLR_API_TOKEN="your-token-here"
 
 # Run test
-python3 test_basilica.py
+python3 test_tplr.py
 ```
 
 **Expected Output:**
 
 ```
-=== Basilica API Health Check ===
+=== Templar API Health Check ===
 Status: ok
 Version: 0.1.0
 
@@ -296,17 +264,17 @@ ls -la ~/.ssh/basilica_ed25519*
 ### Complete Example Script
 
 ```bash
-cat > basilica_complete_example.py << 'EOF'
+cat > tplr_complete_example.py << 'EOF'
 #!/usr/bin/env python3
 """
-Complete Basilica SDK Example
+Complete Templar SDK Example
 Demonstrates: health check, node listing, rental creation, and deployments
 """
 
 import os
 import sys
 import time
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
 def print_section(title):
     """Print section header"""
@@ -316,14 +284,14 @@ def print_section(title):
 
 def main():
     # Verify environment
-    api_token = os.environ.get("BASILICA_API_TOKEN")
+    api_token = os.environ.get("TPLR_API_TOKEN")
     if not api_token:
-        print("Error: BASILICA_API_TOKEN environment variable not set")
-        print("Generate one with: basilica tokens create")
+        print("Error: TPLR_API_TOKEN environment variable not set")
+        print("Generate one with: tplr tokens create")
         sys.exit(1)
 
     # Initialize client
-    client = BasilicaClient()
+    client = TemplarClient()
     print(f"✓ Client initialized with token: {api_token[:20]}...")
 
     # 1. Health Check
@@ -445,17 +413,17 @@ if __name__ == "__main__":
     main()
 EOF
 
-chmod +x basilica_complete_example.py
+chmod +x tplr_complete_example.py
 ```
 
 ### Run the Example
 
 ```bash
 # Ensure environment is set
-export BASILICA_API_TOKEN="your-token-here"
+export TPLR_API_TOKEN="your-token-here"
 
 # Run the example
-python3 basilica_complete_example.py
+python3 tplr_complete_example.py
 ```
 
 **Expected Output:**
@@ -488,19 +456,19 @@ Node 1: node-abc123
 
 ## Troubleshooting
 
-### Issue: "BASILICA_API_TOKEN environment variable not set"
+### Issue: "TPLR_API_TOKEN environment variable not set"
 
 **Solution:**
 
 ```bash
 # Check if variable is set
-echo $BASILICA_API_TOKEN
+echo $TPLR_API_TOKEN
 
 # If empty, set it
-export BASILICA_API_TOKEN="your-token-here"
+export TPLR_API_TOKEN="your-token-here"
 
 # Or add to shell profile
-echo 'export BASILICA_API_TOKEN="..."' >> ~/.bashrc
+echo 'export TPLR_API_TOKEN="..."' >> ~/.bashrc
 source ~/.bashrc
 ```
 
@@ -511,20 +479,20 @@ source ~/.bashrc
 1. Verify token is correct:
 
    ```bash
-   echo $BASILICA_API_TOKEN | wc -c
+   echo $TPLR_API_TOKEN | wc -c
    # Should be around 50-70 characters
    ```
 
 2. Check token hasn't been revoked:
 
    ```bash
-   basilica tokens list
+   tplr tokens list
    ```
 
 3. Generate a new token:
 
    ```bash
-   basilica tokens create fresh-token
+   tplr tokens create fresh-token
    ```
 
 ### Issue: "Failed to create runtime" or "Connection refused"
@@ -546,7 +514,7 @@ source ~/.bashrc
 3. Try with explicit API URL:
 
    ```python
-   client = BasilicaClient(base_url="https://api.basilica.ai")
+   client = TemplarClient(base_url="https://api.basilica.ai")
    ```
 
 ### Issue: "SSH connection failed" when connecting to rental
@@ -581,21 +549,21 @@ source ~/.bashrc
    )
    ```
 
-### Issue: "Module not found: basilica"
+### Issue: "Module not found: tplr"
 
 **Solutions:**
 
 1. Verify SDK is installed:
 
    ```bash
-   pip list | grep basilica
+   pip list | grep tplr
    ```
 
 2. Reinstall SDK:
 
    ```bash
-   pip uninstall basilica-sdk
-   pip install basilica-sdk
+   pip uninstall tplr-sdk
+   pip install tplr-sdk
    ```
 
 3. Check Python path:
@@ -633,13 +601,13 @@ source ~/.bashrc
 
 ```bash
 # List all tokens
-basilica tokens list
+tplr tokens list
 
 # Revoke unused tokens
-basilica tokens revoke old-token-name
+tplr tokens revoke old-token-name
 
 # Or revoke without confirmation
-basilica tokens revoke old-token-name --yes
+tplr tokens revoke old-token-name --yes
 ```
 
 ---
@@ -668,13 +636,13 @@ python3 ../../../examples/deploy_container.py
 - **SDK Reference**: `crates/basilica-sdk-python/README.md`
 - **Quickstart**: `docs/quickstart.md`
 - **Agent Cloud Ops**: `docs/agent-cloud-ops.md`
-- **Agent Skills**: `basilica skills install`
+- **Agent Skills**: `tplr skills install`
 
 ### Join the Community
 
 - GitHub: <https://github.com/templar-labs/basilica>
 - Discord: <https://discord.gg/Cy7c9vPsNK>
-- Website: <https://basilica.ai/>
+- Website: <https://tplr.ai/>
 
 ---
 
@@ -684,18 +652,17 @@ python3 ../../../examples/deploy_container.py
 
 ```bash
 # Token Management
-basilica tokens create [name]          # Create API token
-basilica tokens list                   # List all tokens
-basilica tokens revoke [name]          # Revoke token
+tplr tokens create [name]          # Create API token
+tplr tokens list                   # List all tokens
+tplr tokens revoke [name]          # Revoke token
 
 # Environment Setup
-export BASILICA_API_TOKEN="..."        # Set token
-export BASILICA_API_URL="https://..."  # Optional: custom API URL
+export TPLR_API_TOKEN="..."        # Set token
+export TPLR_API_URL="https://..."  # Optional: custom API URL
 
 # Python SDK
-pip install basilica-sdk               # Install from PyPI
-maturin develop                        # Build from source
-python3 -c "from basilica import BasilicaClient"  # Verify install
+pip install tplr-sdk               # Install from PyPI
+python3 -c "from tplr import TemplarClient"  # Verify install
 
 # SSH Setup
 ssh-keygen -t ed25519 -f ~/.ssh/basilica_ed25519 -N ""  # Generate key
@@ -704,9 +671,9 @@ ssh-keygen -t ed25519 -f ~/.ssh/basilica_ed25519 -N ""  # Generate key
 ### SDK Quick Reference
 
 ```python
-from basilica import BasilicaClient
+from tplr import TemplarClient
 
-client = BasilicaClient()
+client = TemplarClient()
 
 # Health & Discovery
 health = client.health_check()
@@ -731,4 +698,4 @@ deployments = client.list_deployments()
 
 ---
 
-**You're all set!** Start building with Basilica's decentralized GPU network.
+**You're all set!** Start building with Templar's decentralized GPU network.

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Basilica BYOT (bring your own trainer): REAL training, one command.
+# Templar BYOT (bring your own trainer): REAL training, one command.
 #
 #   curl -fsSL https://raw.githubusercontent.com/templar-labs/basilica/main/examples/byot/byot-train.sh | bash
 #
 # Where byot-demo.sh shows the contract with a synthetic weight change, this
-# one trains: it rents a GPU for YOUR trainer on Basilica staging, starts a
+# one trains: it rents a GPU for YOUR trainer on Templar staging, starts a
 # 2-replica rollout session, and runs real GRPO steps (Qwen2.5-1.5B-Instruct on
 # GSM8K). Every step samples through the session, takes an optimizer step
 # against the sampler's own logprobs, and publishes the new weights as a
@@ -51,7 +51,7 @@ done
 
 echo "== Setting up a small local environment in $DEMO_DIR (the training itself runs on the rented GPU)"
 [ -x "$DEMO_DIR/venv-train/bin/python" ] || python3 -m venv "$DEMO_DIR/venv-train"
-"$DEMO_DIR/venv-train/bin/pip" install --quiet --upgrade "basilica-sdk>=0.36.7"
+"$DEMO_DIR/venv-train/bin/pip" install --quiet --upgrade "tplr-sdk>=0.38.0"
 
 # The trainer that runs on the rented GPU: next to this script when run from a
 # checkout, otherwise fetched from this repository.
@@ -81,7 +81,7 @@ ask() {  # var, prompt, hidden
   # shellcheck disable=SC2163  # exports the variable NAMED by $1, on purpose
   export "$1"
 }
-ask BASILICA_STAGING_API_KEY "Basilica staging API key (input hidden)" hidden
+ask TPLR_STAGING_API_KEY "Templar staging API key (input hidden)" hidden
 ask BYOT_BUCKET "Your R2 bucket name" shown
 ask BYOT_ENDPOINT "Its R2 endpoint URL (https://<account-id>.r2.cloudflarestorage.com)" shown
 ask BYOT_ACCESS_KEY_ID "R2 access key id" shown
@@ -102,7 +102,7 @@ exec ${AWAKE[@]+"${AWAKE[@]}"} "$DEMO_DIR/venv-train/bin/python" - <<'PYEOF'
 import os, re, secrets, shlex, signal, subprocess, sys, time
 
 HERE = os.environ.get("BYOT_DEMO_DIR") or os.path.expanduser("~/.basilica-byot-demo")
-API = os.environ.get("BASILICA_API_URL", "https://api-staging.basilica.ai")
+API = os.environ.get("TPLR_API_URL", "https://api-staging.basilica.ai")
 STEPS = int(os.environ.get("BYOT_TRAIN_STEPS", "20"))
 GPU = os.environ.get("BYOT_TRAIN_GPU", "A100")
 NGPU = int(os.environ.get("BYOT_TRAINER_GPUS", "1"))
@@ -171,8 +171,8 @@ def _quiet_ctrl_c(kind, value, tb):  # the cleanup above it already ran
     sys.__excepthook__(kind, value, tb)
 sys.excepthook = _quiet_ctrl_c
 
-from basilica import BasilicaClient
-client = BasilicaClient(base_url=API, api_key=os.environ["BASILICA_STAGING_API_KEY"])
+from tplr import TemplarClient
+client = TemplarClient(base_url=API, api_key=os.environ["TPLR_STAGING_API_KEY"])
 rl = client.rl
 
 # -- 0. BYOT access, before anything is registered, created or rented --------
@@ -181,7 +181,7 @@ def byot_access():
     an older SDK works too. None when the API predates the route."""
     import json, urllib.error, urllib.request
     req = urllib.request.Request(API.rstrip("/") + "/rl/access",
-                                 headers={"Authorization": "Bearer " + os.environ["BASILICA_STAGING_API_KEY"]})
+                                 headers={"Authorization": "Bearer " + os.environ["TPLR_STAGING_API_KEY"]})
     for attempt in range(1, 4):
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
@@ -231,8 +231,8 @@ def balance():
 def manual(call):
     """The exact command to run a cleanup call by hand."""
     return (f"set -a; . {HERE}/env; set +a; {HERE}/venv-train/bin/python -c "
-            f"\"import os; from basilica import BasilicaClient as C; C(base_url='{API}', "
-            f"api_key=os.environ['BASILICA_STAGING_API_KEY']).{call}\"")
+            f"\"import os; from tplr import TemplarClient as C; C(base_url='{API}', "
+            f"api_key=os.environ['TPLR_STAGING_API_KEY']).{call}\"")
 
 def cleanup(desc, fn, call):
     """Run a cleanup call with retries; on failure print how to do it by hand."""
@@ -257,7 +257,7 @@ mine = open(KEY + ".pub").read().split()[1]
 registered = client.get_ssh_key()
 if registered is None:
     client.register_ssh_key("byot-demo", public_key=open(KEY + ".pub").read().strip())
-    say("registered this machine's demo SSH key with your Basilica account")
+    say("registered this machine's demo SSH key with your Templar account")
 elif registered.public_key.split()[1] != mine:
     # One key per account: use the local private key that matches, if any.
     match = None
@@ -272,13 +272,13 @@ elif registered.public_key.split()[1] != mine:
                 pass
     if match is None:
         raise SystemExit(
-            f"\nYour Basilica account already has an SSH key registered ({registered.name!r}), and no "
-            "private key on this machine matches it. Basilica allows one key per account, and the "
+            f"\nYour Templar account already has an SSH key registered ({registered.name!r}), and no "
+            "private key on this machine matches it. Templar allows one key per account, and the "
             "machines it rents accept only that key. Nothing was rented.\n"
             "Do this: copy that private key and its .pub file into ~/.ssh/ on this machine (or run this "
             "where the key is) and re-run.\n"
-            "Only if nothing else uses this account's key: replace it (`basilica ssh-keys delete`, or "
-            "Python BasilicaClient(...).delete_ssh_key()) and re-run; this run then registers a new one. "
+            "Only if nothing else uses this account's key: replace it (`tplr ssh-keys delete`, or "
+            "Python TemplarClient(...).delete_ssh_key()) and re-run; this run then registers a new one. "
             "After that, every other machine and tool that used the old key can no longer reach the boxes "
             "this account rents.")
     KEY = match
@@ -402,7 +402,7 @@ try:
     say(f"   {rental_name} is up ({target})")
 
     # -- 3. set it up ---------------------------------------------------------------
-    say("2/5 installing the trainer's software on it (PyTorch, transformers, the Basilica SDK; ~1 min)")
+    say("2/5 installing the trainer's software on it (PyTorch, transformers, the Templar SDK; ~1 min)")
     setup = r'''set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null
@@ -411,7 +411,7 @@ mkdir -p ~/byot && cd ~/byot
 drv=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1 | cut -d. -f1)
 if [ "$drv" -ge 570 ]; then idx=cu128; else idx=cu126; fi
 uv pip install -q --python venv/bin/python torch --index-url "https://download.pytorch.org/whl/$idx"
-uv pip install -q --python venv/bin/python "basilica-sdk[publisher]>=0.36.7" "transformers>=4.51,<5" datasets huggingface_hub accelerate
+uv pip install -q --python venv/bin/python "tplr-sdk[publisher]>=0.38.0" "transformers>=4.51,<5" datasets huggingface_hub accelerate
 venv/bin/python -c "import torch; assert torch.cuda.is_available(), 'no CUDA'; print('   trainer ready:', torch.cuda.device_count(), 'x', torch.cuda.get_device_name(0), 'torch', torch.__version__)"
 df -h ~ | awk 'NR==2 {print "   disk free:", $4}'
 '''
@@ -444,8 +444,8 @@ df -h ~ | awk 'NR==2 {print "   disk free:", $4}'
     say(f"   each step: sample {os.environ.get('BYOT_PROMPTS') or 8} prompts x 8 through the session, "
         "score, update, publish a sparse patch")
     creds = "".join(f"{k}={shlex.quote(v)}\n" for k, v in {
-        "BASILICA_STAGING_API_KEY": os.environ["BASILICA_STAGING_API_KEY"],
-        "BASILICA_API_URL": API,
+        "TPLR_STAGING_API_KEY": os.environ["TPLR_STAGING_API_KEY"],
+        "TPLR_API_URL": API,
         "BYOT_BUCKET": os.environ["BYOT_BUCKET"], "BYOT_ENDPOINT": os.environ["BYOT_ENDPOINT"],
         "BYOT_ACCESS_KEY_ID": os.environ["BYOT_ACCESS_KEY_ID"],
         "BYOT_SECRET_ACCESS_KEY": os.environ["BYOT_SECRET_ACCESS_KEY"],
@@ -487,8 +487,8 @@ kill $UPLOADER 2>/dev/null
 # session and policy behind: delete them here (harmless if already gone).
 # Each call is retried through network blips (harmless if already gone).
 import os, re, time
-from basilica import BasilicaClient
-rl = BasilicaClient(base_url=os.environ["BASILICA_API_URL"], api_key=os.environ["BASILICA_STAGING_API_KEY"]).rl
+from tplr import TemplarClient
+rl = TemplarClient(base_url=os.environ["TPLR_API_URL"], api_key=os.environ["TPLR_STAGING_API_KEY"]).rl
 def gone(what, call):
     for attempt in range(1, 6):
         try:
@@ -509,8 +509,8 @@ PY
 # The box must not outlive its job: keep trying through network blips for
 # about 20 minutes before giving up.
 import os, time
-from basilica import BasilicaClient
-c = BasilicaClient(base_url=os.environ["BASILICA_API_URL"], api_key=os.environ["BASILICA_STAGING_API_KEY"])
+from tplr import TemplarClient
+c = TemplarClient(base_url=os.environ["TPLR_API_URL"], api_key=os.environ["TPLR_STAGING_API_KEY"])
 for attempt in range(1, 13):
     try:
         s = c.stop_secure_cloud_rental(os.environ["BYOT_RENTAL_NAME"])

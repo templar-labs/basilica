@@ -1,4 +1,4 @@
-"""Unit tests for basilica.rl_watch (Templar dashboard UI, metrics parsing, and security)."""
+"""Unit tests for tplr.rl_watch (Templar dashboard UI, metrics parsing, and security)."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ import urllib.error
 import urllib.request
 
 try:
-    from basilica import rl_watch
+    from tplr import rl_watch
 except ImportError:
-    _mod_path = pathlib.Path(__file__).resolve().parents[1] / "python" / "basilica" / "rl_watch.py"
+    _mod_path = pathlib.Path(__file__).resolve().parents[1] / "python" / "tplr" / "rl_watch.py"
     _spec = importlib.util.spec_from_file_location("basilica_rl_watch_test", _mod_path)
     assert _spec is not None and _spec.loader is not None
     rl_watch = importlib.util.module_from_spec(_spec)
@@ -131,6 +131,14 @@ def test_scrubber_redacts_tokens_and_secrets():
     assert "super-secret-token-123" not in cleaned
     assert "basilica_live_key_999" not in cleaned
     assert "deadbeef" not in cleaned
+
+
+def test_scrubber_redacts_tplr_keys_but_not_identifiers():
+    scrub = rl_watch._Scrubber([])
+    key = "tplr_Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-Ab3_-"
+    cleaned = scrub.text(f"key {key} from tplr_api_url")
+    assert key not in cleaned
+    assert "tplr_api_url" in cleaned
 
 
 def test_page_html_includes_templar_theme_and_snapshot_hook():

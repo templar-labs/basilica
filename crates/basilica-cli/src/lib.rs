@@ -1,6 +1,7 @@
-//! # Basilica CLI
+//! # Templar CLI
 //!
-//! Unified command-line interface for Basilica GPU rental and network management.
+//! The `tplr` command (also installed under its pre-rename name `basilica`):
+//! unified command-line interface for Templar GPU rental and network management.
 //!
 //! This crate provides a comprehensive CLI that combines:
 //! - GPU rental operations (ls, up, down, exec, ssh, etc.)
@@ -9,7 +10,7 @@
 //!
 //! ## Architecture
 //!
-//! The CLI follows the same patterns as other Basilica components:
+//! The CLI follows the same patterns as other Templar components:
 //! - Clap-based argument parsing with derive macros
 //! - Handler-based command processing
 //! - Shared configuration and error handling
@@ -19,6 +20,7 @@ pub mod auth;
 pub mod cli;
 pub mod client;
 pub mod config;
+pub mod entry;
 pub mod error;
 pub mod github_releases;
 pub mod interactive;

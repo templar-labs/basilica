@@ -202,20 +202,20 @@ pub enum Commands {
         destination: String,
     },
 
-    /// Log in to Basilica
+    /// Log in to Templar
     Login {
         /// Use device authorization flow (for WSL, SSH, containers)
         #[arg(long)]
         device_code: bool,
     },
 
-    /// Log out of Basilica
+    /// Log out of Templar
     Logout,
 
     /// Test authentication token
     #[cfg(debug_assertions)]
     TestAuth {
-        /// Test against Basilica API instead of Auth0
+        /// Test against Templar API instead of Auth0
         #[arg(long)]
         api: bool,
     },
@@ -254,7 +254,7 @@ pub enum Commands {
     /// Check your account balance
     Balance,
 
-    /// Upgrade the Basilica CLI to a newer version
+    /// Upgrade the Templar CLI to a newer version
     Upgrade {
         /// Specific version to upgrade to (e.g., "0.5.4")
         #[arg(long)]
@@ -265,21 +265,20 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// Deploy applications to Basilica
+    /// Deploy applications to Templar
     #[command(name = "deploy", visible_alias = "summon", alias = "d")]
     Deploy(Box<DeployCommand>),
 
-    /// Distributed training commands (NCCL collectives, multi-rank UDs).
+    // Sibling verb to `deploy`: distributed training has a different
+    // model (rendezvous, world-size triple, per-rank pods) from "run a
+    // service", so it is its own subcommand group (SDK arch § 10).
+    // `train preflight` and `nccl-baseline` are deliberately absent; bench
+    // data is per-UD (SDK arch § 7 tenancy invariant).
+    /// Distributed training commands (multi-rank PyTorch / NCCL jobs).
     ///
-    /// Sibling verb to `deploy` -- distributed training has a different
-    /// cognitive model (rendezvous, world-size triple, per-rank pods)
-    /// from "run a service", so it gets its own subcommand group rather
-    /// than a flag on `deploy`. SDK arch § 10.
-    ///
-    /// Notably absent: `basilica train preflight` and
-    /// `basilica nccl-baseline`. Bench data is per-UD via
-    /// `basilica train up --bench on-start` followed by
-    /// `basilica train bench <name>` (SDK arch § 7 tenancy invariant).
+    /// To measure NCCL bandwidth for a run, start it with
+    /// `tplr train up --bench on-start`, then read the result with
+    /// `tplr train bench <name>`.
     #[command(name = "train")]
     Train(Box<TrainCommand>),
 
@@ -289,17 +288,17 @@ pub enum Commands {
         action: VolumeAction,
     },
 
-    /// Install Basilica agent skills for AI coding tools
+    /// Install Templar agent skills for AI coding tools
     Skills(SkillsCommand),
 
     /// Sandboxes (beta): short-lived isolated containers for agents.
     ///
-    /// Hidden while in beta. Set BASILICA_EXPERIMENTAL_SANDBOX=1 to use it.
+    /// Hidden while in beta. Set TPLR_EXPERIMENTAL_SANDBOX=1 to use it.
     #[command(hide = true, alias = "sb")]
     Sandbox(Box<SandboxCommand>),
 }
 
-/// `basilica sandbox ...`
+/// `tplr sandbox ...`
 #[derive(Parser, Debug, Clone)]
 pub struct SandboxCommand {
     #[command(subcommand)]
@@ -339,7 +338,7 @@ pub enum SandboxScopeArg {
     Transfer,
 }
 
-/// `basilica sandbox create` options.
+/// `tplr sandbox create` options.
 #[derive(clap::Args, Debug, Clone)]
 pub struct SandboxCreateArgs {
     /// Profile (default: agent). `rl` is for internal RL callers only.
@@ -404,7 +403,7 @@ pub struct SandboxCreateArgs {
     pub wait_timeout: u64,
 }
 
-/// `basilica sandbox exec` options.
+/// `tplr sandbox exec` options.
 #[derive(clap::Args, Debug, Clone)]
 pub struct SandboxExecArgs {
     /// Sandbox id (sb-...)
@@ -441,7 +440,7 @@ pub struct SandboxExecArgs {
     pub command: Vec<String>,
 }
 
-/// `basilica sandbox ...` subcommands.
+/// `tplr sandbox ...` subcommands.
 #[derive(Subcommand, Debug, Clone)]
 pub enum SandboxAction {
     /// Create a sandbox (billed per second until deleted or expired)
@@ -543,11 +542,11 @@ pub struct SkillsCommand {
 /// Agent skills actions
 #[derive(Subcommand, Debug, Clone)]
 pub enum SkillsAction {
-    /// Install Basilica agent skills
+    /// Install Templar agent skills
     #[command(visible_alias = "update")]
     Install,
 
-    /// Uninstall Basilica agent skills
+    /// Uninstall Templar agent skills
     #[command(alias = "remove")]
     Uninstall,
 
@@ -734,7 +733,7 @@ pub enum TokenAction {
         /// Name for the API key (will prompt if not provided)
         name: Option<String>,
 
-        /// Mint a signed key for managed inference instead of a Basilica API token
+        /// Mint a signed key for managed inference instead of a Templar API token
         #[arg(long)]
         inference: bool,
 
@@ -812,7 +811,7 @@ pub enum VolumeAction {
         #[arg(short, long)]
         provider: Option<String>,
 
-        /// Basilica region segment (e.g., us-texas-1, ca-quebec-1, will prompt if not provided)
+        /// Templar region segment (e.g., us-texas-1, ca-quebec-1, will prompt if not provided)
         #[arg(short, long)]
         region: Option<String>,
 
@@ -948,7 +947,7 @@ pub struct ListFilters {
 /// Options for provisioning instances
 #[derive(clap::Args, Debug, Clone)]
 pub struct UpOptions {
-    /// Citadel GPU or CPU offering ID from `basilica --json ls`
+    /// Citadel GPU or CPU offering ID from `tplr --json ls`
     #[arg(
         long,
         conflicts_with_all = [
@@ -1753,18 +1752,18 @@ pub struct TauOptions {
 // ============================================================================
 // Distributed Training Command Definitions (SDK arch § 10)
 //
-// `basilica train ...` -- sibling to `basilica deploy ...` for distributed
+// `tplr train ...` -- sibling to `tplr deploy ...` for distributed
 // (NCCL collective) UDs. The shape mirrors SDK arch § 10 1:1.
 //
-// Deliberately absent: `basilica train preflight` and
-// `basilica nccl-baseline`. Per SDK arch § 7 / § 10, bench data is per-UD
-// (`basilica train up --bench on-start` followed by
-// `basilica train bench <name>`); cross-tenant aggregated bench queries
+// Deliberately absent: `tplr train preflight` and
+// `tplr nccl-baseline`. Per SDK arch § 7 / § 10, bench data is per-UD
+// (`tplr train up --bench on-start` followed by
+// `tplr train bench <name>`); cross-tenant aggregated bench queries
 // would violate the platform's tenancy invariant. Phase 5b lock-down test:
 // `cargo test test_train_subcommands_no_preflight_or_baseline`.
 // ============================================================================
 
-/// `basilica train ...` umbrella command.
+/// `tplr train ...` umbrella command.
 #[derive(clap::Parser, Debug, Clone)]
 pub struct TrainCommand {
     #[command(subcommand)]
@@ -1857,13 +1856,12 @@ pub enum TrainRendezvousBackend {
 #[allow(clippy::large_enum_variant)]
 #[derive(Subcommand, Debug, Clone)]
 pub enum TrainAction {
-    /// Launch a distributed training UD.
+    // BYO-launcher only; source shipping is an SDK feature (SDK arch § 5 / § 10).
+    /// Launch a distributed training run.
     ///
-    /// CLI-side launches are BYO-launcher only: the user provides
-    /// `--command` (the bash one-liner the operator runs in `sh -c`).
-    /// Source-shipping (read a local .py file and embed it) is a Python
-    /// SDK feature -- use the `@basilica.distributed` decorator on the
-    /// function. See SDK arch § 5 / § 10.
+    /// The CLI runs your own launcher: pass `--command`, which runs with
+    /// `sh -c`. To ship a local Python function instead, use the Python
+    /// SDK's `@tplr.distributed` decorator.
     Up {
         /// Deployment name.
         name: String,
@@ -1872,9 +1870,8 @@ pub enum TrainAction {
         #[arg(long, value_name = "MIN:TARGET:MAX")]
         world_size: WorldSizeTriple,
 
-        /// BYO-launcher command (will be passed to `sh -c` by the
-        /// operator). Example: `--command 'torchrun --rdzv-backend=etcd-v2
-        /// --rdzv-endpoint=$BASILICA_RDZV_ENDPOINT ... /workspace/train.py'`.
+        /// Your launcher command, run with `sh -c`. Example: `--command 'torchrun --rdzv-backend=etcd-v2
+        /// --rdzv-endpoint=$TPLR_RDZV_ENDPOINT ... /workspace/train.py'`.
         /// The image is expected to contain the script.
         #[arg(long, value_name = "BASH_ONELINER")]
         command: String,
@@ -1917,13 +1914,14 @@ pub enum TrainAction {
         topology_spread: TrainTopologySpread,
 
         /// NCCL env var (`KEY=VALUE`). Repeatable.
-        /// User values win on collision with operator defaults.
+        /// Your values override the platform defaults.
         #[arg(long = "nccl-env")]
         nccl_env: Vec<String>,
 
-        /// Per-UD bench probe mode. `on-start` schedules a 2-rank NCCL
-        /// probe in the user's namespace alongside workers; `off` skips.
-        /// Counts against the namespace rank budget. SDK arch § 7.
+        // SDK arch § 7.
+        /// NCCL bench probe. `on-start` runs a 2-rank NCCL probe alongside
+        /// the workers; `off` skips it. The probe counts against your rank
+        /// budget.
         #[arg(long, value_enum, default_value_t = TrainBenchMode::Off)]
         bench: TrainBenchMode,
 
@@ -1933,9 +1931,9 @@ pub enum TrainAction {
         rendezvous_backend: TrainRendezvousBackend,
 
         /// Auto-delete after N seconds (default 24 hours).
-        /// Defensive default: distributed training jobs are cost-bearing
-        /// and should not persist unless explicitly requested. Pass
-        /// `--ttl-seconds 0` for "no auto-delete" (escape hatch).
+        /// Training runs cost money while they exist, so they are deleted
+        /// unless you ask otherwise. Pass `--ttl-seconds 0` to keep the run
+        /// until you delete it.
         #[arg(long, default_value = "86400")]
         ttl_seconds: u32,
     },
@@ -1946,22 +1944,21 @@ pub enum TrainAction {
     /// Show active distributed training jobs.
     Ps,
 
-    /// Patch `worldSize.target` for an admitted UD.
+    /// Change the target number of ranks for a running training run.
     Scale {
         /// Deployment name.
         name: String,
 
-        /// New `worldSize.target`. Must be in `[min, max]` of the spec.
+        /// New target number of ranks, between the run's `min` and `max`.
         #[arg(long)]
         target: u32,
     },
 
-    /// Get merged logs for the deployment.
+    // Per-rank filtering waits on the `/deployments/{name}/logs` endpoint
+    // (Phase 6 backend follow-up).
+    /// Show logs for a training run.
     ///
-    /// Phase 5b: per-rank filtering is not supported by the underlying
-    /// `/deployments/{name}/logs` endpoint -- all ranks' logs are
-    /// returned merged. Phase 6 backend follow-up tracks per-rank
-    /// streaming.
+    /// Logs from all ranks are merged; filtering by rank is not supported yet.
     Logs {
         /// Deployment name.
         name: String,
@@ -1975,24 +1972,25 @@ pub enum TrainAction {
         follow: bool,
     },
 
-    /// Show K8s Events for a UD.
+    /// Show scheduling and lifecycle events for a training run.
     Events {
         /// Deployment name.
         name: String,
     },
 
-    /// Show the per-UD NCCL bench probe result.
+    // Reads `status.distributed.bench.result` (SDK arch § 7); there is no
+    // shared cluster-wide bench cache by design.
+    /// Show the NCCL bench probe result for a training run.
     ///
-    /// Reads from `status.distributed.bench.result` populated when the UD
-    /// was launched with `--bench on-start`. SDK arch § 7. NEVER queries a
-    /// shared cluster-wide cache (no such surface exists by design).
+    /// Available when the run was started with `--bench on-start`.
     Bench {
         /// Deployment name.
         name: String,
     },
 
-    /// Delete a UD. Owner-references cascade to StatefulSet, rendezvous,
-    /// bench Job, NetworkPolicies, ConfigMap.
+    // Owner references cascade to the StatefulSet, rendezvous, bench Job,
+    // NetworkPolicies and ConfigMap.
+    /// Delete a training run and everything it created.
     Down {
         /// Deployment name.
         name: String,
@@ -2048,7 +2046,7 @@ mod train_command_tests {
 
     #[test]
     fn exec_has_no_timeout_by_default() {
-        let args = Args::try_parse_from(["basilica", "exec", "sleep 10"]).unwrap();
+        let args = Args::try_parse_from(["tplr", "exec", "sleep 10"]).unwrap();
 
         match args.command {
             Commands::Exec { timeout, .. } => assert_eq!(timeout, None),
@@ -2091,27 +2089,25 @@ mod train_command_tests {
     #[test]
     fn list_commands_parse_all_output_formats() {
         for value in ["auto", "compact", "wide", "json"] {
-            Args::try_parse_from(["basilica", "ls", "-o", value]).unwrap();
-            Args::try_parse_from(["basilica", "ps", "--output", value]).unwrap();
-            Args::try_parse_from(["basilica", "tokens", "list", "-o", value]).unwrap();
-            Args::try_parse_from(["basilica", "fund", "list", "-o", value]).unwrap();
-            Args::try_parse_from(["basilica", "volumes", "list", "-o", value]).unwrap();
-            Args::try_parse_from(["basilica", "summon", "ls", "-o", value]).unwrap();
+            Args::try_parse_from(["tplr", "ls", "-o", value]).unwrap();
+            Args::try_parse_from(["tplr", "ps", "--output", value]).unwrap();
+            Args::try_parse_from(["tplr", "tokens", "list", "-o", value]).unwrap();
+            Args::try_parse_from(["tplr", "fund", "list", "-o", value]).unwrap();
+            Args::try_parse_from(["tplr", "volumes", "list", "-o", value]).unwrap();
+            Args::try_parse_from(["tplr", "summon", "ls", "-o", value]).unwrap();
         }
     }
 
     #[test]
     fn output_flag_is_rejected_on_non_list_commands() {
-        let error =
-            Args::try_parse_from(["basilica", "status", "rental", "-o", "wide"]).unwrap_err();
+        let error = Args::try_parse_from(["tplr", "status", "rental", "-o", "wide"]).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::UnknownArgument);
     }
 
     #[test]
     fn global_json_conflicts_with_disagreeing_summon_output() {
-        let args =
-            Args::try_parse_from(["basilica", "--json", "summon", "ls", "--output", "compact"])
-                .unwrap();
+        let args = Args::try_parse_from(["tplr", "--json", "summon", "ls", "--output", "compact"])
+            .unwrap();
         let Commands::Deploy(command) = args.command else {
             panic!("expected deploy command");
         };
@@ -2123,7 +2119,7 @@ mod train_command_tests {
 
     #[test]
     fn global_json_accepts_implicit_auto_but_conflicts_with_explicit_auto() {
-        let args = Args::try_parse_from(["basilica", "--json", "ls"]).unwrap();
+        let args = Args::try_parse_from(["tplr", "--json", "ls"]).unwrap();
         let Commands::Ls { output, .. } = args.command else {
             panic!("expected ls command");
         };
@@ -2132,7 +2128,7 @@ mod train_command_tests {
             Ok(ResolvedOutput::Json)
         );
 
-        let args = Args::try_parse_from(["basilica", "--json", "ls", "-o", "auto"]).unwrap();
+        let args = Args::try_parse_from(["tplr", "--json", "ls", "-o", "auto"]).unwrap();
         let Commands::Ls { output, .. } = args.command else {
             panic!("expected ls command");
         };
@@ -2271,7 +2267,7 @@ mod train_command_tests {
     // -----------------------------------------------------------------
     // Subcommand presence -- LOAD-BEARING for SDK arch § 7 / § 10.
     //
-    // `basilica train preflight` and `basilica nccl-baseline` must not
+    // `tplr train preflight` and `tplr nccl-baseline` must not
     // be reachable through clap. A future agent restoring either as a
     // Rust-side CLI command will fail this assertion. This is the CLI
     // counterpart to the Python `test_basilica_client_has_no_preflight`
@@ -2300,14 +2296,14 @@ mod train_command_tests {
         // CRITICAL: the SDK arch § 7 / § 10 prohibitions.
         assert!(
             !names.contains(&"preflight"),
-            "`basilica train preflight` was removed in SDK arch § 10. Restoring \
+            "`tplr train preflight` was removed in SDK arch § 10. Restoring \
              it implies a cross-tenant aggregated bench cache, which violates \
              the platform's tenancy invariant. Per-UD bench is via \
-             `basilica train up --bench on-start` + `basilica train bench <name>`."
+             `tplr train up --bench on-start` + `tplr train bench <name>`."
         );
         assert!(
             !names.contains(&"nccl-baseline"),
-            "`basilica train nccl-baseline` was removed for the same SDK arch § 7 \
+            "`tplr train nccl-baseline` was removed for the same SDK arch § 7 \
              reason as preflight."
         );
     }
@@ -2315,15 +2311,62 @@ mod train_command_tests {
     #[test]
     fn train_top_level_command_no_nccl_baseline() {
         // The top-level Commands enum must not have a `NcclBaseline` variant
-        // either (it would surface as `basilica nccl-baseline ...`).
-        let parent = clap::Command::new("basilica");
+        // either (it would surface as `tplr nccl-baseline ...`).
+        let parent = clap::Command::new("tplr");
         let cmd = Commands::augment_subcommands(parent);
         let names: Vec<&str> = cmd.get_subcommands().map(|sc| sc.get_name()).collect();
         assert!(
             !names.contains(&"nccl-baseline"),
-            "top-level `basilica nccl-baseline` was removed in SDK arch § 10"
+            "top-level `tplr nccl-baseline` was removed in SDK arch § 10"
         );
         // Sanity: the `train` subcommand IS at the top level.
         assert!(names.contains(&"train"));
+    }
+}
+
+#[cfg(test)]
+mod fund_command_tests {
+    use super::*;
+    use crate::cli::args::Args;
+    use clap::{CommandFactory, Parser};
+
+    #[test]
+    fn fund_help_offers_card_only() {
+        let mut root = Args::command();
+        let top_help = root.render_long_help().to_string().to_lowercase();
+        let fund = root.find_subcommand_mut("fund").expect("fund subcommand");
+        let fund_help = fund.render_long_help().to_string().to_lowercase();
+        let list_help = fund
+            .find_subcommand_mut("list")
+            .expect("fund list subcommand")
+            .render_long_help()
+            .to_string()
+            .to_lowercase();
+
+        for help in [&top_help, &fund_help, &list_help] {
+            assert!(!help.contains("tao"), "help mentions tao:\n{help}");
+            assert!(
+                !help.contains("bittensor"),
+                "help mentions bittensor:\n{help}"
+            );
+        }
+        assert!(fund_help.contains("--usd"));
+        assert!(fund_help.contains("card"));
+    }
+
+    #[test]
+    fn fund_no_longer_accepts_tao() {
+        assert!(Args::try_parse_from(["tplr", "fund", "--tao"]).is_err());
+    }
+
+    #[test]
+    fn fund_usd_parses() {
+        let args = Args::try_parse_from(["tplr", "fund", "--usd", "25"]).unwrap();
+        match args.command {
+            Commands::Fund { usd, .. } => {
+                assert_eq!(usd, Some(25));
+            }
+            other => panic!("expected fund command, got {other:?}"),
+        }
     }
 }

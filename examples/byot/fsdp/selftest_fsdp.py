@@ -1,5 +1,5 @@
 """CPU self-test for byot_grpo_fsdp.py: the sharding, loading, gradient and
-gather logic on a tiny random Qwen3-MoE, no GPU and no Basilica needed.
+gather logic on a tiny random Qwen3-MoE, no GPU and no Templar needed.
 
     torchrun --nproc-per-node 2 selftest_fsdp.py      # gloo on CPU
 

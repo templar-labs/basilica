@@ -1,5 +1,5 @@
 """
-Rental utilities for Basilica SDK examples
+Rental utilities for Templar SDK examples
 
 Provides functions for SSH credential handling, key management, and rental lifecycle operations.
 """
@@ -190,7 +190,7 @@ def wait_for_rental_ready(client, rental_id: str, rental_type: str = "cpu", time
     Wait for a rental to become ready with SSH access.
 
     Args:
-        client: BasilicaClient instance
+        client: TemplarClient instance
         rental_id: The rental ID to wait for
         rental_type: Type of rental - "cpu", "gpu", or "secure_cloud" (default: "cpu")
         timeout: Maximum time to wait in seconds (default: 5 minutes)

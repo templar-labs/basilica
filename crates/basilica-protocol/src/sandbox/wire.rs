@@ -1,10 +1,21 @@
 //! Data-plane WebSocket protocol v1 (contract section 5).
 //!
 //! Transport: WSS to `https://<id>.<sandbox_domain>/v1/ws`. The client offers
-//! `Sec-WebSocket-Protocol: basilica.sandbox.v1, bearer.<token>` and the server
-//! selects [`SUBPROTOCOL`]. Non-browser clients may send
+//! `Sec-WebSocket-Protocol: tplr.sandbox.v1, basilica.sandbox.v1, bearer.<token>`
+//! ([`client_subprotocol_offer`]) and the server selects one name of v1
+//! ([`select_subprotocol`]). Non-browser clients may send
 //! `Authorization: Bearer <token>` instead. A credential is never accepted in
 //! the query string.
+//!
+//! # Two names, one protocol
+//!
+//! v1 has two names: [`TPLR_SUBPROTOCOL`] (`tplr.sandbox.v1`) and its
+//! original name [`SUBPROTOCOL`] (`basilica.sandbox.v1`). They name the same
+//! protocol. A server accepts either and echoes the one the client offered,
+//! `tplr.sandbox.v1` when both were offered. A client offers both, the new
+//! name first, and accepts either in the response, so a new client works
+//! with a server that knows only the original name, and a client that offers
+//! only the original name works with a new server.
 //!
 //! Every frame is a JSON text frame. Binary payloads travel base64-encoded
 //! (standard alphabet, with padding) in `data` fields.
@@ -56,10 +67,51 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::token::TokenScope;
 
-/// The WebSocket subprotocol a v1 server selects.
+/// The original name of the v1 WebSocket subprotocol. Every v1 server
+/// accepts it and every client still offers it, after [`TPLR_SUBPROTOCOL`].
 pub const SUBPROTOCOL: &str = "basilica.sandbox.v1";
+/// The Templar name of the v1 WebSocket subprotocol; the same protocol as
+/// [`SUBPROTOCOL`]. Servers prefer it when a client offers both names.
+pub const TPLR_SUBPROTOCOL: &str = "tplr.sandbox.v1";
+/// Every name of the v1 subprotocol, in preference order: what a client
+/// offers, and the order a server selects in.
+pub const SUBPROTOCOLS: [&str; 2] = [TPLR_SUBPROTOCOL, SUBPROTOCOL];
 /// Prefix of the subprotocol entry carrying the token: `bearer.<token>`.
 pub const BEARER_SUBPROTOCOL_PREFIX: &str = "bearer.";
+/// Whether `name` is one of the names of v1 ([`SUBPROTOCOLS`]). Names
+/// compare ASCII case-insensitively, as the router always has.
+pub fn is_v1_subprotocol(name: &str) -> bool {
+    SUBPROTOCOLS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(name.trim()))
+}
+
+/// The name of v1 a server selects from the client's offer, or `None` when
+/// it offers neither. `offered` is the `Sec-WebSocket-Protocol` header
+/// values, each a comma-separated list (a client may split its offer over
+/// several header lines). [`TPLR_SUBPROTOCOL`] wins when both names are
+/// offered, whatever their order; the `bearer.<token>` entry is never
+/// selected.
+pub fn select_subprotocol<'a>(offered: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
+    let mut best: Option<usize> = None;
+    for entry in offered.into_iter().flat_map(|value| value.split(',')) {
+        let entry = entry.trim();
+        if let Some(rank) = SUBPROTOCOLS
+            .iter()
+            .position(|known| known.eq_ignore_ascii_case(entry))
+        {
+            best = Some(best.map_or(rank, |b| b.min(rank)));
+        }
+    }
+    best.map(|rank| SUBPROTOCOLS[rank])
+}
+
+/// The `Sec-WebSocket-Protocol` value a client sends with its token: both
+/// names of v1, the Templar name first, then `bearer.<token>`.
+pub fn client_subprotocol_offer(token: &str) -> String {
+    format!("{TPLR_SUBPROTOCOL}, {SUBPROTOCOL}, {BEARER_SUBPROTOCOL_PREFIX}{token}")
+}
+
 /// The WebSocket path on a sandbox host.
 pub const WS_PATH: &str = "/v1/ws";
 /// The `id` of an event that answers no particular request (for example a
@@ -1180,8 +1232,58 @@ mod tests {
     }
 
     #[test]
+    fn a_server_selects_the_name_the_client_offered() {
+        // A new client offers both: the Templar name wins, in either order.
+        assert_eq!(
+            select_subprotocol(["tplr.sandbox.v1, basilica.sandbox.v1, bearer.a.b.c"]),
+            Some(TPLR_SUBPROTOCOL)
+        );
+        assert_eq!(
+            select_subprotocol(["basilica.sandbox.v1, bearer.x", "tplr.sandbox.v1"]),
+            Some(TPLR_SUBPROTOCOL)
+        );
+        // An old client offers only the original name and gets it back.
+        assert_eq!(
+            select_subprotocol(["basilica.sandbox.v1, bearer.a.b.c"]),
+            Some(SUBPROTOCOL)
+        );
+        assert_eq!(
+            select_subprotocol(["tplr.sandbox.v1"]),
+            Some(TPLR_SUBPROTOCOL)
+        );
+        // Names compare case-insensitively; the echo is the canonical name.
+        assert_eq!(
+            select_subprotocol(["Basilica.Sandbox.V1"]),
+            Some(SUBPROTOCOL)
+        );
+        // Neither name: nothing; a bearer entry is never selected.
+        assert_eq!(select_subprotocol(["bearer.tplr.sandbox.v1"]), None);
+        assert_eq!(
+            select_subprotocol(["basilica.sandbox.v2, tplr.sandbox.v2"]),
+            None
+        );
+        assert_eq!(select_subprotocol(std::iter::empty()), None);
+        assert!(is_v1_subprotocol(" tplr.sandbox.v1 "));
+        assert!(is_v1_subprotocol("basilica.sandbox.v1"));
+        assert!(!is_v1_subprotocol("bearer.abc"));
+    }
+
+    #[test]
+    fn a_client_offers_both_names_then_the_token() {
+        assert_eq!(
+            client_subprotocol_offer("a.b.c"),
+            "tplr.sandbox.v1, basilica.sandbox.v1, bearer.a.b.c"
+        );
+        // An old server that knows only the original name finds it.
+        let offer = client_subprotocol_offer("t");
+        assert!(offer.split(',').any(|p| p.trim() == SUBPROTOCOL));
+    }
+
+    #[test]
     fn constants_match_the_contract() {
         assert_eq!(SUBPROTOCOL, "basilica.sandbox.v1");
+        assert_eq!(TPLR_SUBPROTOCOL, "tplr.sandbox.v1");
+        assert_eq!(SUBPROTOCOLS, ["tplr.sandbox.v1", "basilica.sandbox.v1"]);
         assert_eq!(WS_PATH, "/v1/ws");
         assert_eq!(MAX_CONCURRENT_OPS, 16);
         assert_eq!(DEFAULT_EXEC_TIMEOUT_SECONDS, 600);

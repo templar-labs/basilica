@@ -24,18 +24,18 @@ of why (workers too short, probe couldn't co-schedule, etc.). For
 debug detail on a ``None`` result, inspect ``training.bench_diagnostics``.
 
 Prereqs:
-- ``BASILICA_API_TOKEN`` set.
+- ``TPLR_API_TOKEN`` set.
 - Account with access to the selected public availability zone root (or adjust the provider filter).
 - Namespace rank budget >= 4 (worker(2) + bench(2)).
 """
 
 import json
 
-import basilica
-from basilica import ProviderFilter, WorldSize
+import tplr
+from tplr import ProviderFilter, WorldSize
 
 
-@basilica.distributed(
+@tplr.distributed(
     name="dlc-example-bench",
     image="ghcr.io/templar-labs/basilica/basilica-distributed-trainer:latest",
     world_size=WorldSize(min=2, target=2, max=2),

@@ -82,11 +82,11 @@ jobs:
             suffix: linux-arm64
           # macOS Intel build (cross-compile from Apple Silicon)
           - target: x86_64-apple-darwin
-            os: macos-14 # Cross-compile from Apple Silicon (macos-13 retired)
+            os: macos-latest # Cross-compile from Apple Silicon (macos-13 and macos-14 retired)
             suffix: darwin-amd64
           # macOS Apple Silicon build
           - target: aarch64-apple-darwin
-            os: macos-14 # Use macos-14 for Apple Silicon (M1) runners
+            os: macos-latest # Apple Silicon runner (macos-14 retired)
             suffix: darwin-arm64
     runs-on: ${{ matrix.os }}
     env:

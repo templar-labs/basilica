@@ -400,7 +400,7 @@ jobs:
           rm -rf "$out"
           uv run --no-sync maturin sdist --out "$out/dist"
           tar -xzf "$out"/dist/*.tar.gz -C "$out"
-          sdist_root=$(find "$out" -mindepth 1 -maxdepth 1 -type d -name 'basilica_sdk-*')
+          sdist_root=$(find "$out" -mindepth 1 -maxdepth 1 -type d -name 'tplr_sdk-*')
           test -f "$sdist_root/crates/vendor/sqlx-core/Cargo.toml"
           test -f "$sdist_root/crates/vendor/sqlx-sqlite/Cargo.toml"
           cargo metadata --format-version 1 \

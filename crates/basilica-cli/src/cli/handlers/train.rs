@@ -16,6 +16,7 @@ use crate::cli::commands::{
     TrainAction, TrainBenchMode, TrainCommand, TrainRendezvousBackend, TrainTopologySpread,
     WorldSizeTriple,
 };
+use crate::cli::handlers::deploy::helpers::stream_logs_to_stdout;
 use crate::client::create_authenticated_client;
 use crate::config::CliConfig;
 use crate::error::CliError;
@@ -354,13 +355,8 @@ async fn handle_logs(
     let response = client
         .get_deployment_logs(name, follow, tail)
         .await
-        .map_err(map_sdk_err)?;
-    let body = response
-        .text()
-        .await
-        .map_err(|e| CliError::Internal(eyre!("Failed to read log stream: {}", e)))?;
-    println!("{}", body);
-    Ok(())
+        .map_err(CliError::Api)?;
+    stream_logs_to_stdout(response).await
 }
 
 async fn handle_events(

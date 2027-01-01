@@ -1536,7 +1536,11 @@ impl TemplarClient {
         }
         let request = self.apply_auth(request).await?;
 
-        request.send().await.map_err(ApiError::HttpClient)
+        let response = request.send().await.map_err(ApiError::HttpClient)?;
+        if !response.status().is_success() {
+            return self.handle_error_response(response).await;
+        }
+        Ok(response)
     }
 
     /// Get deployment events

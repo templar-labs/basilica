@@ -133,6 +133,7 @@ const LS_BOURSE_COLUMNS: &[AdaptiveColumn] = &[
 ];
 
 const LS_CITADEL_GPU_COLUMNS: &[AdaptiveColumn] = &[
+    AdaptiveColumn::optional("Offering ID", 0),
     AdaptiveColumn::optional("Provider", 4),
     AdaptiveColumn::required_truncatable("GPU", 1, MIN_GPU_WIDTH),
     AdaptiveColumn::required("VRAM"),
@@ -144,6 +145,7 @@ const LS_CITADEL_GPU_COLUMNS: &[AdaptiveColumn] = &[
 ];
 
 const LS_CITADEL_CPU_COLUMNS: &[AdaptiveColumn] = &[
+    AdaptiveColumn::optional("Offering ID", 0),
     AdaptiveColumn::required("Provider"),
     AdaptiveColumn::required("Size"),
     AdaptiveColumn::optional("Storage", 1),
@@ -936,6 +938,8 @@ pub fn display_secure_cloud_offerings_detailed(
 
     #[derive(Clone, Tabled)]
     struct OfferingRow {
+        #[tabled(rename = "Offering ID")]
+        id: String,
         #[tabled(rename = "Provider")]
         provider: String,
         #[tabled(rename = "GPU")]
@@ -979,6 +983,7 @@ pub fn display_secure_cloud_offerings_detailed(
                 None => "-".to_string(),
             };
             OfferingRow {
+                id: offering.id.clone(),
                 provider: offering.provider.to_string(),
                 gpu_info,
                 vram,
@@ -1002,6 +1007,7 @@ pub fn display_secure_cloud_offerings_detailed(
         rows.iter()
             .map(|row| {
                 vec![
+                    row.id.clone(),
                     row.provider.clone(),
                     row.gpu_info.clone(),
                     row.vram.clone(),
@@ -1717,6 +1723,8 @@ pub fn display_cpu_offerings_detailed(
 
     #[derive(Clone, Tabled)]
     struct CpuOfferingRow {
+        #[tabled(rename = "Offering ID")]
+        id: String,
         #[tabled(rename = "Provider")]
         provider: String,
         #[tabled(rename = "Size")]
@@ -1732,6 +1740,7 @@ pub fn display_cpu_offerings_detailed(
     let rows: Vec<CpuOfferingRow> = offerings
         .iter()
         .map(|offering| CpuOfferingRow {
+            id: offering.id.clone(),
             provider: offering.provider.clone(),
             size: format!(
                 "{} cores / {}GB",
@@ -1752,6 +1761,7 @@ pub fn display_cpu_offerings_detailed(
         rows.iter()
             .map(|row| {
                 vec![
+                    row.id.clone(),
                     row.provider.clone(),
                     row.size.clone(),
                     row.storage.clone(),
@@ -2383,6 +2393,7 @@ mod tests {
         assert_eq!(
             schema(LS_CITADEL_GPU_COLUMNS),
             vec![
+                ("Offering ID", Some(0)),
                 ("Provider", Some(4)),
                 ("GPU", None),
                 ("VRAM", None),
@@ -2396,6 +2407,7 @@ mod tests {
         assert_eq!(
             schema(LS_CITADEL_CPU_COLUMNS),
             vec![
+                ("Offering ID", Some(0)),
                 ("Provider", None),
                 ("Size", None),
                 ("Storage", Some(1)),

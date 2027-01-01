@@ -971,7 +971,7 @@ impl std::fmt::Debug for RentalStartKey {
 /// Options for provisioning instances
 #[derive(clap::Args, Debug, Clone)]
 pub struct UpOptions {
-    /// Citadel GPU or CPU offering ID from `tplr --json ls`
+    /// Citadel GPU or CPU offering ID from `tplr ls -o wide` or `tplr --json ls`
     #[arg(
         long,
         conflicts_with_all = [

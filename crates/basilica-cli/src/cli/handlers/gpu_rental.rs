@@ -211,6 +211,11 @@ async fn fetch_and_filter_secure_cloud(
                     return false;
                 }
             }
+            if let Some(max_count) = filters.gpu_max {
+                if gpu.gpu_count > max_count {
+                    return false;
+                }
+            }
 
             // Filter by minimum GPU memory
             if let Some(min_memory) = filters.memory_min {
@@ -287,10 +292,14 @@ async fn fetch_and_filter_community_cloud(
             )
         })?;
 
+    let mut available_nodes = response.available_nodes;
+    if let Some(max_count) = filters.gpu_max {
+        available_nodes.retain(|node| node.node.gpu_specs.len() <= max_count as usize);
+    }
+
     // Apply client-side max price filter if specified
     let filtered_nodes: Vec<_> = if let Some(max_price) = filters.price_max {
-        response
-            .available_nodes
+        available_nodes
             .into_iter()
             .filter(|node| {
                 if let Some(rate_cents) = node.node.hourly_rate_cents {
@@ -305,7 +314,7 @@ async fn fetch_and_filter_community_cloud(
             })
             .collect()
     } else {
-        response.available_nodes
+        available_nodes
     };
 
     // Build pricing map from nodes' hourly_rate_cents field

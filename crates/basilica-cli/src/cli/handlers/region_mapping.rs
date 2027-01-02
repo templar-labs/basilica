@@ -98,6 +98,11 @@ pub fn region_to_country(region: &str) -> Option<&'static str> {
         return Some("ZA");
     }
 
+    // Finland
+    if region_upper.starts_with("FI-") || region_upper.starts_with("FIN-") {
+        return Some("FI");
+    }
+
     // Norway
     if region_upper.contains("NORWAY") || region_upper.starts_with("NO-") {
         return Some("NO");
@@ -156,6 +161,7 @@ fn map_country_string(country: &str) -> Option<&'static str> {
         "AE" | "UAE" | "UNITED ARAB EMIRATES" => Some("AE"),
         "ZA" | "SOUTH AFRICA" => Some("ZA"),
         "NO" | "NORWAY" => Some("NO"),
+        "FI" | "FINLAND" => Some("FI"),
         "EU" | "EUROPE" => Some("EU"),
         _ => None,
     }
@@ -163,26 +169,16 @@ fn map_country_string(country: &str) -> Option<&'static str> {
 
 /// Check if a region matches a country filter (case-insensitive)
 ///
-/// Performs matching in two ways:
-/// 1. Direct substring match (e.g., "US" matches "US-EAST-1")
-/// 2. Mapped country code match (e.g., "US" matches "Virginia" via region_to_country)
+/// Uses the region's mapped country, or whole words of its name if unmapped
 pub fn region_matches_country(region: &str, country_filter: &str) -> bool {
-    let filter_upper = country_filter.to_uppercase();
-    let region_upper = region.to_uppercase();
-
-    // Direct region name match (e.g., filter "US" matches region "US-EAST-1")
-    if region_upper.contains(&filter_upper) {
-        return true;
+    let wanted = map_country_string(country_filter);
+    match region_to_country(region) {
+        Some(country) if wanted == Some(country) => true,
+        Some(country) if country != "EU" && wanted != Some("EU") => false,
+        _ => region
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| word.eq_ignore_ascii_case(country_filter)),
     }
-
-    // Check mapped country code
-    if let Some(country_code) = region_to_country(region) {
-        if country_code.to_uppercase() == filter_upper {
-            return true;
-        }
-    }
-
-    false
 }
 
 #[cfg(test)]
@@ -224,6 +220,10 @@ mod tests {
         // No match
         assert!(!region_matches_country("US-EAST-1", "EU"));
         assert!(!region_matches_country("EU-WEST-1", "US"));
+        assert!(!region_matches_country("us-des-moines-1", "DE"));
+        assert!(!region_matches_country("us-chicago-2", "CA"));
+        assert!(!region_matches_country("fi-helsinki-3", "IN"));
+        assert!(region_matches_country("FIN-03", "FI"));
     }
 
     #[test]
